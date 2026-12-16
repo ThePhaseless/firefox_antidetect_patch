@@ -1,14 +1,14 @@
 diff --git a/scripts/ci/legs.py b/scripts/ci/legs.py
-index 9eb6a8d726..60d054a13d 100644
+index 495112f6a9..c549a4f9c4 100644
 --- a/scripts/ci/legs.py
 +++ b/scripts/ci/legs.py
 @@ -1,7 +1,7 @@
 -"""The two legs, as data: Linux and Windows, x86_64, both on the build node.
 +"""The three legs, as data: Linux and Windows x86_64 on the build node, linux-arm64 on GitHub's runner.
  
--linux-arm64 is gone from firefox-56 on (Federico, 2026-11-04): no arm64 archive is
+-linux-arm64 is gone from firefox-56 on: no arm64 archive is
 -built or published. The seal still reads an arm64 name, for the old tags that have one.
-+linux-arm64 is gone upstream from firefox-56 on (Federico, 2026-11-04). This fork
++linux-arm64 is gone upstream from firefox-56 on. This fork
 +builds it on GitHub's arm64 runner (arm64/ at the fork's root); the seal reads its name.
  
  Every leg runs the same steps; what differs is here and nowhere else. The
@@ -31,11 +31,55 @@ index 9eb6a8d726..60d054a13d 100644
      Leg("win-x86_64", "", "win", "x86_64-pc-windows-msvc",
          host="x86_64-unknown-linux-gnu", target="x86_64-pc-windows-msvc",
          extra_pkgs="msitools p7zip-full zip libc6-i386 lib32gcc-s1 lib32stdc++6", node=True),
+diff --git a/scripts/ci/locks/upstream-FIREFOX_159_0_RELEASE.json b/scripts/ci/locks/upstream-FIREFOX_159_0_RELEASE.json
+index 97ca0f6198..7f913c0969 100644
+--- a/scripts/ci/locks/upstream-FIREFOX_159_0_RELEASE.json
++++ b/scripts/ci/locks/upstream-FIREFOX_159_0_RELEASE.json
+@@ -1,6 +1,17 @@
+ {
+  "changeset": "5add844c26613d7e4d84c799d6e23cf987b1240d",
+  "legs": {
++  "linux-arm64": {
++   "build_task": "B572YCIUTA2a1ZDAzzTMPw",
++   "pgo": {
++    "sha256": "900cf7ba54d9ddd2c6489b5239315ef3bb7314932cc2b4a17de34e94bf173911",
++    "size": 19053704,
++    "task": "UKqb36XTQgO0jyxyO2zhcg",
++    "url": "https://firefox-ci-tc.services.mozilla.com/api/queue/v1/task/UKqb36XTQgO0jyxyO2zhcg/artifacts/public/build/profdata.tar.xz"
++   },
++   "rust_task": "XFqMrkvxSDG0RjIdqM09RA",
++   "rust_version": "1.95.0"
++  },
+   "linux-x86_64": {
+    "build_task": "WU8GJA6hTAO6VrkaZgP6Tg",
+    "pgo": {
+diff --git a/scripts/ci/red_on_old_verdict.py b/scripts/ci/red_on_old_verdict.py
+index 9f7fa2db49..4fd2c8131c 100644
+--- a/scripts/ci/red_on_old_verdict.py
++++ b/scripts/ci/red_on_old_verdict.py
+@@ -96,7 +96,7 @@ def junit_of(reports: list, leg: str, judge) -> str:
+ def write_junit(reports_dir: Path, out: Path, judge) -> list:
+     """junitpart-gtest-red-on-old-<leg>/gtest.xml under `out`, for every leg that has reports; the artifacts the run uploads (their names start with junit-)."""
+     written = []
+-    for leg in legs.LEGS:
++    for leg in [l for l in legs.LEGS if l.node]:
+         reports = reports_of(Path(reports_dir) / ("gtest-reports-%s" % leg.leg))
+         if reports:
+             path = Path(out) / ("junitpart-gtest-red-on-old-%s" % leg.leg) / "gtest.xml"
+@@ -116,7 +116,7 @@ def judge(reports_dir: Path, build: str, gtests: dict, node: str, watches: list)
+     lost = [w for w in watches if w in NODE_LOST]
+     if lost:
+         problems.append("a node was lost (the watch said %s)" % ", ".join(lost))
+-    for leg in legs.LEGS:
++    for leg in [l for l in legs.LEGS if l.node]:
+         result = gtests.get(leg.leg, "")
+         if result != "success":
+             problems.append("%s: the gtest job ended %s" % (leg.leg, result or "with no result"))
 diff --git a/scripts/ci/test_ci.py b/scripts/ci/test_ci.py
-index b4443f0cba..c74c648326 100644
+index 58d7cfb806..ded99f17dd 100644
 --- a/scripts/ci/test_ci.py
 +++ b/scripts/ci/test_ci.py
-@@ -59,7 +59,7 @@ ac_add_options --disable-debug-symbols
+@@ -67,7 +67,7 @@ export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }-Werror=thread-safety-analysis"
  
  
  def fake_pgo(leg, out):
@@ -44,21 +88,21 @@ index b4443f0cba..c74c648326 100644
      return ["ac_add_options --enable-profile-use=cross",
              "ac_add_options --with-pgo-profile-path=%s/merged.profdata" % out,
              "ac_add_options --with-pgo-jarlog=%s/en-US.log" % out,
-@@ -75,6 +75,7 @@ def expected(leg, cache):
-     lines += fake_pgo(leg, "pgo")
-     lines += ["export CFLAGS=-Wno-backend-plugin", "export CXXFLAGS=-Wno-backend-plugin"]
+@@ -86,6 +86,7 @@ def expected(leg, cache):
+     lines += ['export CFLAGS="${CFLAGS:+$CFLAGS }-Wno-backend-plugin"',
+               'export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }-Wno-backend-plugin"']
      lines += {"linux-x86_64": ["ac_add_options --host=x86_64-unknown-linux-gnu"],
 +              "linux-arm64": [],
                "win-x86_64": ["ac_add_options --target=x86_64-pc-windows-msvc",
                               "ac_add_options --host=x86_64-unknown-linux-gnu",
                               "ac_add_options --with-redist"]}[leg]
-@@ -153,16 +154,18 @@ def main() -> int:
+@@ -130,16 +131,18 @@ def main() -> int:
      names = {l.leg: l.asset("157.0.1") for l in legs.LEGS}
      cases.append(("asset names as the release has always published them", names == {
          "linux-x86_64": "firefox-157.0.1-stealth-linux-x86_64.tar.gz",
 +        "linux-arm64": "firefox-157.0.1-stealth-linux-arm64.tar.gz",
          "win-x86_64": "firefox-157.0.1-stealth-win-x86_64.zip"}))
--    # Federico, 2026-11-04: no linux-arm64 from firefox-56 on, and always both legs.
+-    # No linux-arm64 from firefox-56 on, and always both legs.
 -    cases.append(("two legs, Linux and Windows x86_64, both on the node, no arm64",
 -                  [l.leg for l in legs.LEGS] == ["linux-x86_64", "win-x86_64"] and all(l.node and not l.runner for l in legs.LEGS)))
 +    # Upstream has no linux-arm64 from firefox-56 on; this fork builds it on GitHub's arm64 runner.
@@ -73,38 +117,27 @@ index b4443f0cba..c74c648326 100644
  
 -    for leg in ("linux-x86_64", "win-x86_64"):
 +    for leg in ("linux-x86_64", "linux-arm64", "win-x86_64"):
-         for cache in ("gha", "off"):
+         for cache in ("disk", "off"):
              got = mozconfig.active(compose(leg, cache))
              cases.append(("the decided flags, %s, compile_cache=%s" % (leg, cache), got == expected(leg, cache)))
+diff --git a/scripts/ci/test_hook_tests_judge_job.py b/scripts/ci/test_hook_tests_judge_job.py
+index 464d4bd064..0ae0f5b4ea 100644
+--- a/scripts/ci/test_hook_tests_judge_job.py
++++ b/scripts/ci/test_hook_tests_judge_job.py
+@@ -114,7 +114,7 @@ def cases() -> list:
+         and all("inputs.reuse_run_id || github.run_id" in str(w.get("run-id", "")) for w in reports) and job.get("permissions", {}).get("actions") == "read")
+     add("hook-tests-judge: each gtest report is downloaded by its artifact's name, gtest-reports-<leg> for every leg of the tree, into the folder the judge reads "
+         "(a pattern with a run-id saw one page of 100 artifacts: run 45381665911 lost the win report)",
+-        sorted(w["name"] for w in reports) == sorted("gtest-reports-%s" % l.leg for l in legs.LEGS)
++        sorted(w["name"] for w in reports) == sorted("gtest-reports-%s" % l.leg for l in legs.LEGS if l.node)
+         and all(w.get("path") == "gtest-reports/%s" % w["name"] and "pattern" not in w and w.get("github-token") for w in reports))
+     add("hook-tests-judge: the judge is handed the plan's filter and gtests, and the table of platform-only suites of the candidate's gtest_run.py",
+         steps["Every named test exists in this run and passed"]["env"] == {"GTESTS": "${{ inputs.gtests }}", "GTEST_FILTER_INPUT": "${{ inputs.gtest_filter }}"}
 diff --git a/scripts/ci/test_release_builder.py b/scripts/ci/test_release_builder.py
-index f0f5dd2e01..6286830af7 100644
+index 909416e7b2..ccb4445900 100644
 --- a/scripts/ci/test_release_builder.py
 +++ b/scripts/ci/test_release_builder.py
-@@ -2,8 +2,8 @@
- """Who compiles what in release.yml, read from the file itself.
- 
- The x86_64 legs compile on a build node and nowhere else: no input chooses, no
--expression falls back, no leg names a hosted runner. No linux-arm64 from firefox-56 on
--(Federico, 2026-11-04): two legs, always both. Gates and tests stay on GitHub's runners. And the
-+expression falls back, no leg names a hosted runner. linux-arm64 (this fork's, upstream has
-+none from firefox-56 on) stays on GitHub's runners, because the node is x86. Gates and tests stay on GitHub's runners. And the
- guards around that: secrets behind an environment, labels of one run and one leg, no
- workflow on our branches that a pull request starts reaching them, no cache entry the
- node writes and GitHub's runners read.
-@@ -177,6 +177,12 @@ def printed_names(source: str) -> list:
-     return found
- 
- 
-+def same_entry(a: str, b: str) -> bool:
-+    """Whether a key or prefix can reach an entry of the other: up to the first expression."""
-+    a, b = a.split("*")[0], b.split("*")[0]
-+    return a.startswith(b) or b.startswith(a)
-+
-+
- def group_no_fallback(doc, jobs, build, steps) -> list:
-     out = []
-     inputs = doc[True]["workflow_dispatch"]["inputs"]
-@@ -185,9 +191,9 @@ def group_no_fallback(doc, jobs, build, steps) -> list:
+@@ -274,9 +274,9 @@ def group_no_fallback(doc, jobs, build, steps) -> list:
      text = WORKFLOW.read_text(encoding="utf-8")
      out.append(("no fallback: nothing in the workflow reads one", "outputs.builder" not in text and "inputs.builder" not in text and "--builder" not in text))
      out.append(("no fallback: an x86_64 leg names no runner at all, so there is nothing for it to fall back to",
@@ -117,7 +150,7 @@ index f0f5dd2e01..6286830af7 100644
                  and all("node" in e for e in json.loads(legs.matrix("1.0"))["include"])))
      out.append(("no fallback: the legs' runs-on has one way to a hosted runner: the matrix's own, which the x86_64 legs do not have, and it ends empty",
                  build.get("runs-on") == RUNS_ON))
-@@ -200,9 +206,10 @@ def group_no_fallback(doc, jobs, build, steps) -> list:
+@@ -289,9 +289,10 @@ def group_no_fallback(doc, jobs, build, steps) -> list:
          for attempt in ("1", "2"):
              results[(leg.leg, attempt)] = leg.runner or (attempt == "1" and "%s-%s" % (prefix, leg.leg)) or ""
      out.append(("no fallback: an x86_64 leg gets the label its runner was registered with, or nothing on a rerun, never a hosted runner",
@@ -130,81 +163,108 @@ index f0f5dd2e01..6286830af7 100644
      out.append(("runs-on: reads no output of a matrix job, which overwrite each other: nothing in the workflow does",
                  "needs.node.outputs" not in text and "outputs" not in jobs["node"]
                  and jobs["plan"]["outputs"].get("attempt") == "${{ github.run_attempt }}"))
-@@ -229,18 +236,20 @@ def group_no_fallback(doc, jobs, build, steps) -> list:
+@@ -328,19 +329,28 @@ def group_no_fallback(doc, jobs, build, steps) -> list:
+     return out
  
  
++def same_entry(a: str, b: str) -> bool:
++    """Whether a key or prefix can reach an entry of the other: up to the first expression."""
++    a, b = a.split("*")[0], b.split("*")[0]
++    return a.startswith(b) or b.startswith(a)
++
++
  def group_cache_sharing(doc, jobs, build, steps) -> list:
--    """Finding 4: is anything the node writes read on GitHub's runners? No build leg runs
--    there since linux-arm64 left (firefox-56), and no other workflow restores a cache."""
-+    """Finding 4: is anything the node writes read by the hosted arm64 leg?"""
+     """Finding 4: is anything the node writes read on GitHub's runners? No build leg runs
+     there since linux-arm64 left (firefox-56), and no other workflow restores a cache."""
      out = []
-+    arm = next(l for l in legs.LEGS if not l.node)
-+    arm_keys = cache_keys(doc, arm, "ARM64", False)
++    arm_keys = cache_keys(doc, legs.by_name("linux-arm64"), "ARM64", False)
      node_keys = set()
      for leg in legs.LEGS:
 -        node_keys |= cache_keys(doc, leg, "X64", True)
--    out.append(("cache: the node legs have their keys", len(node_keys) >= 4))
 +        if leg.node:
 +            node_keys |= cache_keys(doc, leg, "X64", True)
-+    out.append(("cache: both sides have keys to compare", len(arm_keys) >= 2 and len(node_keys) >= 4))
+     out.append(("cache: the node legs have their keys", len(node_keys) >= 4))
      out.append(("cache: the keys a step computes start with their kind and their leg",
                  'key=toolchains-${{ matrix.leg }}-' in steps.get("Toolchains - their versions", {}).get("run", "")
                  and 'key=lavapipe-${{ matrix.leg }}-' in steps.get("WebGPU's Vulkan driver (linux-x86_64) - its inputs", {}).get("run", "")))
 -    out.append(("cache: no build leg on GitHub's runners, so none reads an entry the node writes: no executable of the node's runs there",
 -                not [l.leg for l in legs.LEGS if not l.node]))
 +    clash = [(a, n) for a in arm_keys for n in node_keys if same_entry(a, n)]
-+    out.append(("cache: the arm64 leg, on GitHub's runners, reads and writes no entry the node reads or writes: no executable of the node's runs there (%s)" % clash, not clash))
-     all_files = "\n".join(p.read_text(encoding="utf-8") for p in WORKFLOWS.glob("*.yml") if p.name != "release.yml")
-     out.append(("cache: and no other workflow restores a cache at all", "actions/cache" not in all_files))
-     lavapipe = steps.get("WebGPU's Vulkan driver (linux-x86_64) - built before", {})
-@@ -259,7 +268,8 @@ def group_cache_sharing(doc, jobs, build, steps) -> list:
-                 and "cache_rules.py worth" in steps.get("Compile cache - is this leg's upload worth it", {}).get("run", "")))
-     binary = steps.get("Compile cache - the sccache binary, if built before", {})
-     out.append(("cache: the node's sccache binary is its own entry: glibc 2.35 cannot run one built on 24.04",
--                any(k.startswith("sccache-bin-") and "-node" in k for k in node_keys)))
-+                any(k.startswith("sccache-bin-") and "-node" in k for k in node_keys)
-+                and any(k.startswith("sccache-bin-") and "-node" not in k for k in arm_keys)))
-     text = WORKFLOW.read_text(encoding="utf-8")
-     out.append(("cache: the comment on sccache's key says what its source does", "sccache's version\n          # enters their key" not in text.replace("\r\n", "\n")
-                 and "neither sccache's version nor" in text))
++    out.append(("cache: the arm64 leg, on GitHub's runners, reads and writes no entry the node reads or writes: no executable of the node's runs there (%s)" % clash,
++                bool(arm_keys) and not clash))
+     all_files = "\n".join(p.read_text(encoding="utf-8") for p in WORKFLOWS.glob("*.yml")
+                           if p.name not in ("release.yml", "linux-deps.yml", "py-deps.yml", "checks.yml"))
+     out.append(("cache: and no other workflow restores a cache at all, but linux-deps.yml and py-deps.yml (the resolvers, keyed by the image they resolved on: ci-03)", "actions/cache" not in all_files))
+@@ -714,7 +724,7 @@ def group_node_steps(doc, jobs, build, steps) -> list:
+     hosted_work = [n for n, st in steps.items() if re.search(r"\b(swapon|mkswap|zramctl|apt-get|rm -rf /usr/share)", str(st.get("run", "")))]
+     out.append(("node: no step of the build job runs only on a GitHub runner (the legs never run there: scripts/ci/legs.py), and none cleans a disk, makes a swap or reads an apt mirror "
+                 "(%s)" % (hosted_only + hosted_work),
+-                not hosted_only and not hosted_work and all(leg.node and not leg.runner for leg in legs.LEGS)))
++                not hosted_only and not hosted_work and all(not leg.runner for leg in legs.LEGS if leg.node)))
+     parallel = steps.get("The node - compile jobs from its limits", {})
+     out.append(("node: its parallelism only on it, and an empty answer stops the step (finding 16)",
+                 parallel.get("if") == "runner.environment != 'github-hosted'"
 diff --git a/scripts/test_upstream_toolchain.py b/scripts/test_upstream_toolchain.py
-index 25f1536251..79a227489c 100644
+index 22fc48f192..8c9eb6011d 100644
 --- a/scripts/test_upstream_toolchain.py
 +++ b/scripts/test_upstream_toolchain.py
-@@ -10,7 +10,7 @@
-   known-good (and 8-10: Taskcluster busy is asked again, a 404 is not)
-     6. the Rust release of the toolchain the retail build fetched;
-     7. the profile unpacked, and the mozconfig lines with the retail's LTO mode
--       (full on both legs; no linux-arm64 from firefox-56 on).
-+       (full on x86_64, thin on arm64).
+@@ -15,7 +15,7 @@ by `lock`, which a person runs once per port.
+     8. the Rust release and the profile of the lock; the only URL ever requested is the
+        locked one (a fetcher that fails on any other, the index and the chain of trust
+        included), and `rust-version` asks for nothing at all, through main() as the
+-       workflows run it; 9. the committed lock describes this tree and has both legs;
++       workflows run it; 9. the committed lock describes this tree and has every leg;
+   the generator (`lock`), against a fake Taskcluster
+     10. a profile that does not match its chain of trust, a chain of trust without a
+         sha256, a changeset with no retail build, a build that fetched no profile, a
+@@ -44,7 +44,7 @@ SOURCE = {"version": "159.0", "repo": "https://hg.mozilla.org/releases/mozilla-r
+ TAG = "FIREFOX_159_0_RELEASE"
+ RECORD_URL = "https://archive.mozilla.org/pub/firefox/candidates/159.0-candidates/build2/linux-x86_64/en-US/firefox-159.0.json"
+ RECORD = json.dumps({"moz_source_repo": SOURCE["repo"], "moz_source_stamp": SOURCE["changeset"]}).encode()
+-TASKS = {"win-x86_64": "W" * 22, "linux-x86_64": "L" * 22}
++TASKS = {"win-x86_64": "W" * 22, "linux-x86_64": "L" * 22, "linux-arm64": "A" * 22}
  
- Run it directly: `python3 scripts/test_upstream_toolchain.py`.
- """
-@@ -126,13 +126,15 @@ def main() -> int:
-         ]
-         lines = u.pgo("win-x86_64", out, fake(), SOURCE)
-         linux = u.pgo("linux-x86_64", out, fake(), SOURCE)
-+        arm = u.pgo("linux-arm64", out, fake(), SOURCE)
-         cases.append(("the profile unpacked, with the retail's LTO mode",
-                       (out / "merged.profdata").read_bytes() == b"PROF"
-                       and (out / "en-US.log").read_bytes() == b"LOG"
-                       and lines[-1] == "ac_add_options --enable-lto=full,cross"
--                      and linux[-1] == "ac_add_options --enable-lto=full,cross"))
--        cases.append(("no linux-arm64 leg from firefox-56 on: nothing to ask the retail for",
--                      sorted(u.PLATFORMS) == ["linux-x86_64", "win-x86_64"] and sorted(u.LTO) == sorted(u.PLATFORMS)))
-+                      and linux[-1] == "ac_add_options --enable-lto=full,cross"
-+                      and arm[-1] == "ac_add_options --enable-lto=cross"))
-+        cases.append(("every leg has a retail platform and an LTO mode, linux-arm64 (this fork) included",
-+                      sorted(u.PLATFORMS) == ["linux-arm64", "linux-x86_64", "win-x86_64"] and sorted(u.LTO) == sorted(u.PLATFORMS)))
+ 
+ def profile_tar(members=(("merged.profdata", b"PROF"), ("en-US.log", b"LOG"))) -> bytes:
+@@ -237,9 +237,11 @@ def main() -> int:
+         fetcher = Pinned(serves)
+         lines = u.pgo("win-x86_64", out, fetcher, SOURCE, lock)
+         linux = u.pgo("linux-x86_64", out, Pinned(serves), SOURCE, lock)
++        arm = u.pgo("linux-arm64", out, Pinned(serves), SOURCE, lock)
+         case("the profile unpacked, with the retail's LTO mode",
+              (out / "merged.profdata").read_bytes() == b"PROF" and (out / "en-US.log").read_bytes() == b"LOG"
+-             and lines[-1] == "ac_add_options --enable-lto=full,cross" and linux[-1] == "ac_add_options --enable-lto=full,cross")
++             and lines[-1] == "ac_add_options --enable-lto=full,cross" and linux[-1] == "ac_add_options --enable-lto=full,cross"
++             and arm[-1] == "ac_add_options --enable-lto=cross")
+         case("pgo requests the locked URL, once, and nothing else (no index, no chain of trust)",
+              fetcher.requested == [profile_url(win)])
+         case("the Rust release of the lock", u.rust_version("win-x86_64", SOURCE, lock) == "1.95.0")
+@@ -268,7 +270,7 @@ def main() -> int:
+ 
+         # the committed lock
+         committed = u.load_lock()
+-        case("the committed lock describes this tree and has both legs, each with a Rust release and a pinned profile",
++        case("the committed lock describes this tree and has every leg, each with a Rust release and a pinned profile",
+              sorted(committed["legs"]) == sorted(u.PLATFORMS) and all(u.leg_entry(committed, leg) for leg in u.PLATFORMS)
+              and committed["mozilla_tag"] == c.tag_of(tree["version"]))
+ 
+@@ -292,8 +294,8 @@ def main() -> int:
+         case("Taskcluster busy (503) twice, then the answer: asked again", busy_then(503, 2) == (b"OK", [15, 60]))
+         case("Taskcluster busy on every attempt: the error after the last wait", refuses_http(lambda: busy_then(503, 99)))
+         case("a 404 is an answer: not asked again", refuses_http(lambda: busy_then(404, 1)))
+-        case("no linux-arm64 leg from firefox-56 on: nothing to ask the retail for",
+-             sorted(u.PLATFORMS) == ["linux-x86_64", "win-x86_64"] and sorted(u.LTO) == sorted(u.PLATFORMS))
++        case("every leg has a retail platform and an LTO mode, linux-arm64 (this fork) included",
++             sorted(u.PLATFORMS) == ["linux-arm64", "linux-x86_64", "win-x86_64"] and sorted(u.LTO) == sorted(u.PLATFORMS))
      failures = 0
      for name, ok in cases:
          print(("ok    " if ok else "FAIL  ") + name)
 diff --git a/scripts/upstream_toolchain.py b/scripts/upstream_toolchain.py
-index ce708ebd6e..5b5862288c 100644
+index 206a3f9a9d..9933d216d6 100644
 --- a/scripts/upstream_toolchain.py
 +++ b/scripts/upstream_toolchain.py
-@@ -43,13 +43,13 @@ UPSTREAM_SOURCE = ROOT / "browser" / "config" / "upstream_source.txt"
- TC = "https://firefox-ci-tc.services.mozilla.com/api"
+@@ -52,13 +52,13 @@ TC = "https://firefox-ci-tc.services.mozilla.com/api"
+ PROFILE = "public/build/profdata.tar.xz"
  
  #: release.yml's legs -> Mozilla's build platform names.
 -PLATFORMS = {"win-x86_64": "win64", "linux-x86_64": "linux64"}

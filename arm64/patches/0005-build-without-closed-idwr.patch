@@ -1,0 +1,13 @@
+diff --git a/gfx/moz.build b/gfx/moz.build
+index 31322425c1..55c3763d98 100644
+--- a/gfx/moz.build
++++ b/gfx/moz.build
+@@ -43,8 +43,6 @@ if CONFIG["MOZ_FONTATIONS"]:
+         "fontations_glue",
+     ]
+ 
+-DIRS += ["idwr"]  # STEALTH-HOOK(fingerprint/fonts/idwr)
+-
+ TEST_DIRS += ["tests/gtest"]
+ 
+ if CONFIG["FUZZING_INTERFACES"]:
