@@ -32,7 +32,7 @@ REMOVED_BUDGET = "tools/removed-budget.json"
 GTEST_SUITES = "tools/gtest-suites.json"
 WORKFLOWS_ROOT = ".github/workflows"
 WORKFLOWS_SERIES = "platform/ci/src/.github/workflows"
-ROOT_ONLY_WORKFLOWS = frozenset({"series.yml", "noreply-identity.yml", "arm64.yml", "arm64-gate.yml", "arm64-guard.yml", "arm64-fft-harness.yml", "arm64-lavapipe-harness.yml", "arm64-py-deps.yml"})
+ROOT_ONLY_WORKFLOWS = frozenset({"series.yml", "noreply-identity.yml", "arm64.yml", "arm64-gate.yml", "arm64-guard.yml", "arm64-fft-harness.yml", "arm64-lavapipe-harness.yml"})
 
 ROOT_FILES = frozenset({SERIES, UPSTREAM, BUDGET, REMOVED_BUDGET, GTEST_SUITES})
 MIXED_NAMES = frozenset({MANIFEST, HOOKS})

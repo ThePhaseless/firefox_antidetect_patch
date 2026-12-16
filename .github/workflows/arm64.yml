@@ -126,11 +126,11 @@ jobs:
           } | tee -a "$GITHUB_OUTPUT"
 
   # The Python packages of the build job: upstream's three py-deps calls (release.yml), their
-  # wheelhouses made on the arm64 runner by the fork's copy of py-deps.yml (arm64-py-deps.yml).
+  # wheelhouses made on the arm64 runner.
   py-deps-build-core:
     needs: plan
     if: needs.plan.outputs.arm64_run_id == ''
-    uses: ./.github/workflows/arm64-py-deps.yml
+    uses: ./.github/workflows/py-deps.yml
     permissions: { contents: read }
     with:
       name: build-core
@@ -141,7 +141,7 @@ jobs:
   py-deps-build-mach:
     needs: plan
     if: needs.plan.outputs.arm64_run_id == ''
-    uses: ./.github/workflows/arm64-py-deps.yml
+    uses: ./.github/workflows/py-deps.yml
     permissions: { contents: read }
     with:
       name: build-mach
@@ -152,7 +152,7 @@ jobs:
   py-deps-build-lavapipe:
     needs: plan
     if: needs.plan.outputs.arm64_run_id == ''
-    uses: ./.github/workflows/arm64-py-deps.yml
+    uses: ./.github/workflows/py-deps.yml
     permissions: { contents: read }
     with:
       name: build-lavapipe
