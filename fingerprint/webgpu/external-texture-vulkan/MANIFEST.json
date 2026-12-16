@@ -1,6 +1,7 @@
 {
  "modified": [
   "Cargo.lock",
+  "gfx/tests/gtest/moz.build",
   "gfx/wgpu_bindings/src/lib.rs",
   "third_party/rust/naga-types/.cargo-checksum.json",
   "third_party/rust/naga-types/Cargo.toml",
@@ -38,6 +39,11 @@
   "gfx/wgpu_bindings/src/stealth_external_texture.rs": "100644",
   "third_party/rust/naga/src/common/external_texture.rs": "100644"
  },
+ "sha256": {
+  "gfx/tests/gtest/TestStealthWebGPUExternalTexture.cpp": "ba2f08d2fbc0618b8a31a4126e7c1d9ac0722815e5e2f102039a6b01a1c80fae",
+  "gfx/wgpu_bindings/src/stealth_external_texture.rs": "983aa7ec55576d9a8ea6031f4379b6d756b9ebca7171f5bf54b6ae8360768891",
+  "third_party/rust/naga/src/common/external_texture.rs": "2f4be4717e580ca04ee2cfa99146884092d8e2358679dcabb3fcfa6ff737140a"
+ },
  "inventory": [
   {
    "file": "Cargo.lock",
@@ -50,14 +56,24 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "the naga-types package's dependencies",
-   "evidence": [
-    "+ \"bytemuck\","
-   ],
    "notes": "naga-types depends on bytemuck from upstream wgpu 66e992c3a (ExternalTextureTransferFunction moved there); the lock says what the vendored Cargo.toml says.",
    "verifier": {
     "changed": [],
     "why": "Written with the backport, 2026-11-01."
    }
+  },
+  {
+   "file": "gfx/tests/gtest/moz.build",
+   "category": "build",
+   "feature": "webgpu-external-texture-vulkan",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "UNIFIED_SOURCES of gfx/tests/gtest (TestStealthWebGPUExternalTexture.cpp, after the TestStealthWebGPUDeclaration.cpp line)",
+   "notes": "Registers the gtest TestStealthWebGPUExternalTexture.cpp: the shader side of external textures on Vulkan compiles."
   },
   {
    "file": "gfx/wgpu_bindings/src/lib.rs",
@@ -67,12 +83,9 @@
    "added": 1,
    "removed": 0,
    "hunks": 1,
-   "inline_logic_lines": 1,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "the module list after RawString",
-   "evidence": [
-    "+pub mod stealth_external_texture; // STEALTH-HOOK(fingerprint/webgpu/external-texture-vulkan)"
-   ],
    "notes": "Declares our module with the function the gtest StealthWebGPUExternalTexture calls; the module is ours.",
    "verifier": {
     "changed": [],
@@ -90,7 +103,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "the hashes of the files the backport changes",
-   "evidence": [],
    "notes": "Cargo verifies vendored crates against these hashes; each changed or added file of the crate has its new sha256.",
    "verifier": {
     "changed": [],
@@ -108,7 +120,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -126,7 +137,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -144,7 +154,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -162,7 +171,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "the hashes of the files the backport changes",
-   "evidence": [],
    "notes": "Cargo verifies vendored crates against these hashes; each changed or added file of the crate has its new sha256.",
    "verifier": {
     "changed": [],
@@ -180,7 +188,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -198,7 +205,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -216,7 +222,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -230,11 +235,10 @@
    "prefs": [],
    "added": 90,
    "removed": 3,
-   "hunks": 5,
+   "hunks": 3,
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -248,11 +252,10 @@
    "prefs": [],
    "added": 2067,
    "removed": 119,
-   "hunks": 27,
+   "hunks": 9,
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -270,7 +273,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -288,7 +290,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -306,7 +307,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -324,7 +324,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -338,11 +337,10 @@
    "prefs": [],
    "added": 51,
    "removed": 18,
-   "hunks": 8,
+   "hunks": 7,
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -356,11 +354,10 @@
    "prefs": [],
    "added": 397,
    "removed": 145,
-   "hunks": 50,
+   "hunks": 24,
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -374,11 +371,10 @@
    "prefs": [],
    "added": 2,
    "removed": 0,
-   "hunks": 2,
+   "hunks": 1,
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -392,11 +388,10 @@
    "prefs": [],
    "added": 63,
    "removed": 59,
-   "hunks": 4,
+   "hunks": 3,
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -414,7 +409,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -432,7 +426,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -450,7 +443,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -468,7 +460,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "the hashes of the files the backport changes",
-   "evidence": [],
    "notes": "Cargo verifies vendored crates against these hashes; each changed or added file of the crate has its new sha256.",
    "verifier": {
     "changed": [],
@@ -486,7 +477,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -504,7 +494,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "the hashes of the files the backport changes",
-   "evidence": [],
    "notes": "Cargo verifies vendored crates against these hashes; each changed or added file of the crate has its new sha256.",
    "verifier": {
     "changed": [],
@@ -522,7 +511,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -540,7 +528,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -554,11 +541,10 @@
    "prefs": [],
    "added": 141,
    "removed": 43,
-   "hunks": 14,
+   "hunks": 10,
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -576,7 +562,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],
@@ -594,7 +579,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "the hashes of the files the backport changes",
-   "evidence": [],
    "notes": "Cargo verifies vendored crates against these hashes; each changed or added file of the crate has its new sha256.",
    "verifier": {
     "changed": [],
@@ -612,7 +596,6 @@
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "upstream wgpu code (see BACKPORT.json)",
-   "evidence": [],
    "notes": "Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.",
    "verifier": {
     "changed": [],

@@ -1,0 +1,180 @@
+[
+ {
+  "file": "browser/fonts/moz.build",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "include(\"StealthFonts.mozbuild\")  # STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "wrapper:tests/test_the_font_list_is_the_bundle_e2e.py::test_the_font_list_is_the_bundle_and_nothing_else"
+ },
+ {
+  "file": "gfx/2d/ScaledFontDWrite.cpp",
+  "function": "bool UnscaledFontDWrite::GetFontDescriptor(FontDescriptorOutput aCb,",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (StealthGetSeededDescriptor(aCb, aBaton)) return true;  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "wrapper:tests/test_a_screenshot_draws_the_text_of_the_bundled_fonts_as_the_content_does_e2e.py::test_the_text_of_a_bundled_family_is_drawn_by_the_screenshot_as_the_content_drew_it"
+ },
+ {
+  "file": "gfx/2d/UnscaledFontDWrite.h",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include <string>  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "wrapper:tests/test_a_screenshot_draws_the_text_of_the_bundled_fonts_as_the_content_does_e2e.py::test_the_text_of_a_bundled_family_is_drawn_by_the_screenshot_as_the_content_drew_it"
+ },
+ {
+  "file": "gfx/2d/UnscaledFontDWrite.h",
+  "function": "class UnscaledFontDWrite final : public UnscaledFont {",
+  "kind": "add",
+  "form": "member",
+  "line": "  void StealthSeedFilePath(const std::wstring& aPath);  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "wrapper:tests/test_a_screenshot_draws_the_text_of_the_bundled_fonts_as_the_content_does_e2e.py::test_the_text_of_a_bundled_family_is_drawn_by_the_screenshot_as_the_content_drew_it"
+ },
+ {
+  "file": "gfx/2d/UnscaledFontDWrite.h",
+  "function": "class UnscaledFontDWrite final : public UnscaledFont {",
+  "kind": "add",
+  "form": "member",
+  "line": "  bool StealthGetSeededDescriptor(FontDescriptorOutput aCb, void* aBaton);  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "wrapper:tests/test_a_screenshot_draws_the_text_of_the_bundled_fonts_as_the_content_does_e2e.py::test_the_text_of_a_bundled_family_is_drawn_by_the_screenshot_as_the_content_drew_it"
+ },
+ {
+  "file": "gfx/tests/gtest/moz.build",
+  "function": "if CONFIG[\"OS_TARGET\"] != \"Android\":",
+  "kind": "add",
+  "form": "registration",
+  "line": "include(\"StealthBundleTests.mozbuild\")  # STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "gtest:StealthBundledCollection.ContentProcessUnderBundleOnlyBuildsNone"
+ },
+ {
+  "file": "gfx/thebes/gfxDWriteFontList.h",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include <string>  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "wrapper:tests/test_a_screenshot_draws_the_text_of_the_bundled_fonts_as_the_content_does_e2e.py::test_the_text_of_a_bundled_family_is_drawn_by_the_screenshot_as_the_content_drew_it"
+ },
+ {
+  "file": "gfx/thebes/gfxDWriteFontList.h",
+  "function": "class gfxDWriteFontEntry final : public gfxFontEntry {",
+  "kind": "add",
+  "form": "member",
+  "line": "  uint16_t mBundleFaceIndex = 0;  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "wrapper:tests/test_a_screenshot_draws_the_text_of_the_bundled_fonts_as_the_content_does_e2e.py::test_the_text_of_a_bundled_family_is_drawn_by_the_screenshot_as_the_content_drew_it",
+  "quiet_anchor_why": {
+   "kind": "deferred",
+   "quieter": "gfx/thebes/gfxDWriteFontList.h:bool mHasVariations;"
+  }
+ },
+ {
+  "file": "gfx/thebes/gfxDWriteFontList.h",
+  "function": "class gfxDWriteFontEntry final : public gfxFontEntry {",
+  "kind": "add",
+  "form": "member",
+  "line": "  std::wstring mBundleFilePath;  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "wrapper:tests/test_a_screenshot_draws_the_text_of_the_bundled_fonts_as_the_content_does_e2e.py::test_the_text_of_a_bundled_family_is_drawn_by_the_screenshot_as_the_content_drew_it",
+  "quiet_anchor_why": {
+   "kind": "deferred",
+   "quieter": "gfx/thebes/gfxDWriteFontList.h:bool mHasVariationsInitialized;"
+  }
+ },
+ {
+  "file": "gfx/thebes/gfxDWriteFontList.h",
+  "function": "class gfxDWriteFontList final : public gfxPlatformFontList {",
+  "kind": "add",
+  "form": "member",
+  "line": "  already_AddRefed<gfxFontEntry> CreateStealthBundleFontEntry(mozilla::fontlist::Face* aFace, const mozilla::fontlist::Family* aFamily);  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "wrapper:tests/test_the_font_list_is_the_bundle_e2e.py::test_the_font_list_is_the_bundle_and_nothing_else"
+ },
+ {
+  "file": "gfx/thebes/gfxFontEntry.h",
+  "function": "class gfxFontEntry {",
+  "kind": "add",
+  "form": "member",
+  "line": "  bool ShouldPublishCharacterMap() const;  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "gtest:StealthFontListHooks.PublishCharacterMap"
+ },
+ {
+  "file": "gfx/thebes/gfxFontUtils.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthBundleFontList.h\"  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "gtest:StealthBundleHooks.TwoArgumentLookupReadsFaceZeroOfACollection"
+ },
+ {
+  "file": "gfx/thebes/gfxFontUtils.cpp",
+  "function": "TableDirEntry* gfxFontUtils::FindTableDirEntry(const void* aFontData,",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  const SFNTHeader* header = StealthSfntHeader(reinterpret_cast<const SFNTHeader*>(aFontData));  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "removed": "  const SFNTHeader* header = reinterpret_cast<const SFNTHeader*>(aFontData);",
+  "test": "gtest:StealthBundleHooks.TwoArgumentLookupReadsFaceZeroOfACollection"
+ },
+ {
+  "file": "gfx/thebes/gfxFontUtils.h",
+  "function": "class gfxFontUtils {",
+  "kind": "add",
+  "form": "member",
+  "line": "  static const mozilla::SFNTHeader* FindSfntOffset(const void* aFontData, uint32_t aFaceIndex);  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "gtest:StealthBundleHooks.TwoArgumentLookupReadsFaceZeroOfACollection"
+ },
+ {
+  "file": "gfx/thebes/gfxFontUtils.h",
+  "function": "class gfxFontUtils {",
+  "kind": "add",
+  "form": "member",
+  "line": "  static mozilla::TableDirEntry* FindTableDirEntry(const void* aFontData, uint32_t aTableTag, uint32_t aFaceIndex);  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "gtest:StealthBundleHooks.TwoArgumentLookupReadsFaceZeroOfACollection"
+ },
+ {
+  "file": "gfx/thebes/gfxFontUtils.h",
+  "function": "class gfxFontUtils {",
+  "kind": "add",
+  "form": "member",
+  "line": "  static hb_blob_t* GetTableFromFontData(const void* aFontData, uint32_t aTableTag, uint32_t aFaceIndex);  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "gtest:StealthBundleHooks.TwoArgumentLookupReadsFaceZeroOfACollection"
+ },
+ {
+  "file": "gfx/thebes/gfxPlatformGtk.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthBundleFontList.h\"  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "gtest:StealthBundleHooks.FallbackNamesTakeThePresentation"
+ },
+ {
+  "file": "gfx/thebes/gfxPlatformGtk.cpp",
+  "function": "void gfxPlatformGtk::GetCommonFallbackFonts(uint32_t aCh, Script aRunScript,",
+  "kind": "add",
+  "form": "notice",
+  "line": "  StealthAppendWindowsFallbackNames(aPresentation, aFontList);  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "gtest:StealthBundleHooks.FallbackNamesTakeThePresentation"
+ },
+ {
+  "file": "gfx/thebes/gfxTextRun.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthBundleFontList.h\"  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "gtest:StealthFcBundleFonts.FallbackNeverDefersUnderBundleOnly"
+ },
+ {
+  "file": "gfx/thebes/gfxTextRun.cpp",
+  "function": "already_AddRefed<gfxFont> gfxFontGroup::FindFallbackFaceForChar(",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "      StealthFallbackMayDefer(StaticPrefs::gfx_font_rendering_fallback_async()) &&  // STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "removed": "      StaticPrefs::gfx_font_rendering_fallback_async() &&",
+  "test": "gtest:StealthFcBundleFonts.FallbackNeverDefersUnderBundleOnly"
+ },
+ {
+  "file": "gfx/thebes/moz.build",
+  "function": "USE_LIBS += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "include(\"StealthBundleFontList.mozbuild\")  # STEALTH-HOOK(fingerprint/fonts/bundle)",
+  "test": "wrapper:tests/test_the_font_list_is_the_bundle_e2e.py::test_the_font_list_is_the_bundle_and_nothing_else"
+ }
+]

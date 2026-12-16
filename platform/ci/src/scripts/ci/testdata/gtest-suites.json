@@ -1,0 +1,97 @@
+[
+ {
+  "suite": "StealthAudioNoise",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthBranding",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthBundleDWrite",
+  "windows_only": true,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthBundleFTFace",
+  "windows_only": false,
+  "linux_only": true
+ },
+ {
+  "suite": "StealthBundledCollection",
+  "windows_only": true,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthFcBundleFonts",
+  "windows_only": false,
+  "linux_only": true
+ },
+ {
+  "suite": "StealthFcFontList",
+  "windows_only": false,
+  "linux_only": true
+ },
+ {
+  "suite": "StealthFontList",
+  "windows_only": true,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthFontMetrics",
+  "windows_only": false,
+  "linux_only": true
+ },
+ {
+  "suite": "StealthGLMultisample",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthGlyphCoverage",
+  "windows_only": false,
+  "linux_only": true
+ },
+ {
+  "suite": "StealthMediaDeclaration",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthSessionUdpProxy",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthTextQuality",
+  "windows_only": true,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthTimezone",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthWebGPUAdapter",
+  "windows_only": true,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthWebGPUBundledVulkan",
+  "windows_only": false,
+  "linux_only": true
+ },
+ {
+  "suite": "StealthWindowGeometry",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthWindowInputDesktop",
+  "windows_only": true,
+  "linux_only": false
+ }
+]

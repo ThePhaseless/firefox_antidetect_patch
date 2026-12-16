@@ -1,43 +1,85 @@
 {
  "modified": [
+  "dom/base/nsContentUtils.cpp",
   "dom/base/nsDOMWindowUtils.cpp",
   "dom/events/EventStateManager.cpp",
   "dom/events/EventStateManager.h",
   "dom/interfaces/base/nsIDOMWindowUtils.idl",
   "dom/ipc/CoalescedMouseData.cpp",
+  "dom/ipc/gtest/moz.build",
   "layout/base/PresShell.cpp",
+  "layout/base/gtest/moz.build",
+  "layout/xul/nsMenuPopupFrame.cpp",
+  "toolkit/actors/SelectParent.sys.mjs",
+  "toolkit/modules/moz.build",
   "widget/MouseEvents.h",
+  "widget/moz.build",
   "widget/nsGUIEventIPC.h",
   "xpcom/reflect/xptinfo/xptinfo.h"
  ],
  "added": {
   "dom/base/StealthJugglerEventId.h": "100644",
   "dom/base/StealthJugglerInput.h": "100644",
-  "layout/base/StealthJugglerAck.h": "100644"
+  "dom/base/StealthJugglerRollup.h": "100644",
+  "dom/events/StealthDragGesture.h": "100644",
+  "dom/ipc/StealthJugglerCoalesce.h": "100644",
+  "dom/ipc/gtest/TestStealthDragGesture.cpp": "100644",
+  "dom/ipc/gtest/TestStealthJugglerCoalesce.cpp": "100644",
+  "dom/ipc/gtest/TestStealthJugglerRollup.cpp": "100644",
+  "dom/ipc/gtest/TestStealthMouseEventIPC.cpp": "100644",
+  "layout/base/StealthJugglerAck.h": "100644",
+  "layout/base/gtest/TestStealthJugglerMouseAck.cpp": "100644",
+  "layout/xul/StealthMenuConsume.h": "100644",
+  "toolkit/modules/StealthSelectKeys.sys.mjs": "100644",
+  "widget/StealthMouseEventIPC.h": "100644"
+ },
+ "sha256": {
+  "dom/base/StealthJugglerEventId.h": "35664eeaf33f525a14a7a8357e0e65ffd410bb4e721eed7579da2eb6bba19ae6",
+  "dom/base/StealthJugglerInput.h": "6965ef4c51d48fb1b7795214172f65b99f5aeebe655c9c0eaf78f72e8a9c14ed",
+  "dom/base/StealthJugglerRollup.h": "948660bb400dd1e617a8c8e702ffe65d2a4f2010cc5ddbeafc6f0aa342ee4b7b",
+  "dom/events/StealthDragGesture.h": "46633291c9219c869f46d3a9b5a64a59edda078e32f01c30605f1b36bdc7344c",
+  "dom/ipc/StealthJugglerCoalesce.h": "73c162cc2a1529fc622947227e1ab4e63fd1e4a6db7024a58416a3420002dd2b",
+  "dom/ipc/gtest/TestStealthDragGesture.cpp": "7fd19be9e0b6bcf10dcc26f2962d846f75d4d36c9aa2e62027bb960c6a4b1018",
+  "dom/ipc/gtest/TestStealthJugglerCoalesce.cpp": "0745247803edfcc34ed87352f47b1adc8822cc3a482569fdbccf0ab9f7fc1151",
+  "dom/ipc/gtest/TestStealthJugglerRollup.cpp": "f30b1bf612ea6847d574d7f61c3aa75b57bc2ec5897367baec8441f18f0e9fea",
+  "dom/ipc/gtest/TestStealthMouseEventIPC.cpp": "5d95606dec0ecd2c773fbe0050d6322fe2606d418cfd8e11bce11e0013ff29ca",
+  "layout/base/StealthJugglerAck.h": "3d91ef78ba0dc60ca4494b74f26f15cd7eafb471bb2eada33075c330af145a94",
+  "layout/base/gtest/TestStealthJugglerMouseAck.cpp": "707af5953c999597284fdaa0c93c597a67e46e7298a17cf21337c2343e86153f",
+  "layout/xul/StealthMenuConsume.h": "2c0ce8e8d1a271a975bd6182603c5d5503255495eea56257d905fa066ea735ab",
+  "toolkit/modules/StealthSelectKeys.sys.mjs": "2fb3a7482bff80c87351517d06169cf2a2b8d6d08934ae7371ce50fade53aebe",
+  "widget/StealthMouseEventIPC.h": "d289cea775ec47880fba7b8cfc579abec12c41b339b1ff0bbb68e5abc78bfb9a"
  },
  "inventory": [
+  {
+   "file": "dom/base/nsContentUtils.cpp",
+   "category": "spoof",
+   "feature": "juggler-input-dispatch",
+   "prefs": [],
+   "added": 4,
+   "removed": 0,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "include of StealthJugglerEventId.h; nsContentUtils::SynthesizeMouseEvent (after mButton is set; before DispatchInputEvent)",
+   "notes": "Two one-line hooks in SynthesizeMouseEvent: StealthSetJugglerId copies the Juggler event id of the synthesized mouse data onto the event, and StealthJugglerNotAsyncSynthesized clears the async-synthesized flag of an event that carries a Juggler id, just before it is dispatched on the asynchronous route."
+  },
   {
    "file": "dom/base/nsDOMWindowUtils.cpp",
    "category": "juggler",
    "feature": "juggler-input-dispatch",
    "prefs": [],
-   "added": 146,
-   "removed": 2,
-   "hunks": 4,
-   "inline_logic_lines": 80,
+   "added": 2,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
    "hookable": "movable",
-   "anchor": "nsDOMWindowUtils::JugglerSendMouseEvent (new); nsDOMWindowUtils::JugglerSendDragEvent (new); nsDOMWindowUtils::SendWheelEvent; CanvasToDataSourceSurface",
-   "evidence": [
-    "+  *aJugglerEventId = ++sJugglerEventId;",
-    "+  event.mInputSource = dom::MouseEvent_Binding::MOZ_SOURCE_MOUSE;",
-    "+    wheelEvent.mTimeStamp = nsContentUtils::InputEventBirth(aLatency);"
-   ],
-   "notes": "Four pieces in one file. (1) juggler: JugglerSendMouseEvent (new, about 45 lines) with a plain static counter sJugglerEventId. (2) juggler: JugglerSendDragEvent (new, about 60 lines) dispatches WidgetDragEvent directly and sets the drag session action from the modifier keys (B212). (3) spoof, input-event-birth: SendWheelEvent gets aLatency and sets mTimeStamp (same hunk as the signature change). (4) spoof, feature canvas-noise-as-drawn: CanvasToDataSourceSurface now passes SFE_AS_DRAWN (our flag, layout/base/nsLayoutUtils.h:2392, handled at nsLayoutUtils.cpp:7452) so the browser's own reader gets the canvas without the canvas noise; it belongs with the nsLayoutUtils change, not with the Juggler input feature (call site now at nsDOMWindowUtils.cpp:1539). The two new methods can move wholesale to our file, leaving one-line XPCOM methods. JugglerSendMouseEvent's last input (aLatency) replaced aDisablePointerEvent, per the comment in the diff.",
+   "anchor": "nsDOMWindowUtils::JugglerSendMouseEvent (new); nsDOMWindowUtils::JugglerSendDragEvent (new); nsDOMWindowUtils::SendWheelEvent",
+   "notes": "Three pieces in one file. (1) juggler: JugglerSendMouseEvent (new, about 45 lines) with a plain static counter sJugglerEventId. (2) juggler: JugglerSendDragEvent (new, about 60 lines) dispatches WidgetDragEvent directly and sets the drag session action from the modifier keys (B212). (3) spoof, input-event-birth: SendWheelEvent gets aLatency and sets mTimeStamp (same hunk as the signature change). The two new methods can move wholesale to our file, leaving one-line XPCOM methods. JugglerSendMouseEvent's last input (aLatency) replaced aDisablePointerEvent, per the comment in the diff.",
    "verifier": {
     "changed": [
      "notes"
     ],
-    "why": "The unverified claim about SFE_AS_DRAWN is resolved: it is our canvas-noise bypass flag."
+    "why": "The canvas read of CompareCanvases is Mozilla's again."
    }
   },
   {
@@ -45,17 +87,12 @@
    "category": "juggler",
    "feature": "juggler-drag-gesture",
    "prefs": [],
-   "added": 19,
+   "added": 4,
    "removed": 0,
-   "hunks": 2,
-   "inline_logic_lines": 5,
+   "hunks": 3,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "EventStateManager::BeginTrackingDragGesture; EventStateManager::GenerateDragGesture",
-   "evidence": [
-    "+  mGestureDownFromJuggler = aMouseDownOrTouchDragEvent.mJugglerEventId != 0;",
-    "+    if ((mouseEvent->mJugglerEventId != 0) != mGestureDownFromJuggler) {",
-    "+      return;"
-   ],
    "notes": "B288: a drag gesture started by a Juggler press continues only with Juggler moves, so native moves during a Juggler press no longer start a native drag. The early return skips only the gesture update; the move is still dispatched (per the comment). Relies on WidgetMouseEvent::mJugglerEventId, defined outside this group (MouseEvents.h, not checked). VERIFIED: WidgetMouseEvent::mJugglerEventId is defined at widget/MouseEvents.h:249.",
    "verifier": {
     "changed": [
@@ -69,15 +106,12 @@
    "category": "juggler",
    "feature": "juggler-drag-gesture",
    "prefs": [],
-   "added": 4,
+   "added": 1,
    "removed": 0,
    "hunks": 1,
-   "inline_logic_lines": 1,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "EventStateManager (members)",
-   "evidence": [
-    "+  bool mGestureDownFromJuggler = false;"
-   ],
    "notes": "One member with a comment. It is the Mozilla-side state of the feature and cannot move out of the class.",
    "verifier": {
     "changed": [],
@@ -89,17 +123,12 @@
    "category": "juggler",
    "feature": "juggler-input-dispatch",
    "prefs": [],
-   "added": 47,
-   "removed": 1,
+   "added": 5,
+   "removed": 0,
    "hunks": 2,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "nsIDOMWindowUtils: sendWheelEvent, jugglerSendMouseEvent (new), jugglerSendDragEvent (new)",
-   "evidence": [
-    "+                      [optional] in double aLatency);",
-    "+  unsigned long jugglerSendMouseEvent(in AString aType,",
-    "+  void jugglerSendDragEvent(in AString aType,"
-   ],
    "notes": "Declarations only; parameter lines only, so inline logic is 0. Adds an optional aLatency to sendWheelEvent, a new jugglerSendMouseEvent (14 inputs, returns the event id) and a new jugglerSendDragEvent. The jugglerSendMouseEvent doc comment names 'Playwright' and an issue number; the repo rule forbids third-party or test names in comments, so reword it before commit. The comment also says 'restored from the FF146 Juggler patch'. One line removed (the old sendWheelEvent callback signature). VERIFIED: the doc comment says 'Playwright:' and 'issue #9' at dom/interfaces/base/nsIDOMWindowUtils.idl:460 (confirmed, conflicts with the no-vendor-names rule).",
    "verifier": {
     "changed": [
@@ -113,16 +142,12 @@
    "category": "juggler",
    "feature": "juggler-event-id",
    "prefs": [],
-   "added": 4,
+   "added": 3,
    "removed": 0,
-   "hunks": 1,
-   "inline_logic_lines": 2,
+   "hunks": 2,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "CoalescedMouseData::Coalesce",
-   "evidence": [
-    "+    mCoalescedInputEvent->mJugglerEventId =",
-    "+        aMouseOrPointerEvent.mJugglerEventId;"
-   ],
    "notes": "Carries the last folded event's Juggler id onto the coalesced event so a caller waiting for its move sees it land (B217).",
    "verifier": {
     "changed": [],
@@ -130,21 +155,33 @@
    }
   },
   {
+   "file": "dom/ipc/gtest/moz.build",
+   "category": "juggler",
+   "feature": "juggler-input-dispatch",
+   "prefs": [],
+   "added": 4,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "after the UNIFIED_SOURCES list (RemoteTypeTest.cpp); after the LOCAL_INCLUDES list",
+   "notes": "Builds the gtests of the drag decision, the id through IPC and copy, and the coalescing of the Juggler id; /dom/events is where StealthDragGesture.h is.",
+   "verifier": {
+    "changed": [],
+    "why": "Written with the hook, 2026-11-21."
+   }
+  },
+  {
    "file": "layout/base/PresShell.cpp",
    "category": "juggler",
    "feature": "juggler-mouse-event-id",
    "prefs": [],
-   "added": 51,
+   "added": 3,
    "removed": 0,
-   "hunks": 1,
-   "inline_logic_lines": 32,
+   "hunks": 2,
+   "inline_logic_lines": 0,
    "hookable": "movable",
    "anchor": "PresShell::HandleEvent (scope-exit lambda ackJugglerEvent)",
-   "evidence": [
-    "+  auto ackJugglerEvent = MakeScopeExit([&] {",
-    "+      os->NotifyObservers(nullptr, \"juggler-mouse-event-hit-renderer\",",
-    "+    aGUIEvent->AsMouseEvent()->mJugglerEventId = 0;"
-   ],
    "notes": "After the event is handled, notifies juggler-mouse-event-hit-renderer with 'type id' (mousemove, mousedown, mouseup, contextmenu) and clears mJugglerEventId so it fires once. The ~32-line lambda is movable behind one line here. Open questions CHECKED: WidgetMouseEvent::mJugglerEventId exists at widget/MouseEvents.h:249 (that file is in the modified list); MakeScopeExit is already available via #include \"mozilla/ScopeExit.h\" at layout/base/PresShell.cpp:65 and nsIObserverService.h at :175, so no include is needed (CONFIRMED). The comment says the ack must run after dispatch, so the scope exit must stay.",
    "verifier": {
     "changed": [
@@ -156,20 +193,90 @@
    }
   },
   {
+   "file": "layout/base/gtest/moz.build",
+   "category": "juggler",
+   "feature": "juggler-input-dispatch",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "after the UNIFIED_SOURCES list (TestUniqueOrNonOwningPtr.cpp)",
+   "notes": "Builds the gtest of StealthJugglerMouseAck (layout/base is already in its local includes).",
+   "verifier": {
+    "changed": [],
+    "why": "Written with the hook, 2026-11-21."
+   }
+  },
+  {
+   "file": "layout/xul/nsMenuPopupFrame.cpp",
+   "category": "other",
+   "feature": "juggler-input-dispatch",
+   "prefs": [],
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "nsMenuPopupFrame::ConsumeOutsideClicks",
+   "notes": "With the engine active on a non-Windows build, a menu popup answers ConsumeOutsideClicks as the Windows build does (one guard before Mozilla's XP_WIN block, plus its include); the copied branch is a mirror pinned by check 14.",
+   "verifier": {
+    "changed": [
+     "notes"
+    ],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "toolkit/actors/SelectParent.sys.mjs",
+   "category": "other",
+   "feature": "juggler-input-dispatch",
+   "prefs": [],
+   "added": 4,
+   "removed": 1,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "SelectParentHelper.populate",
+   "notes": "The select dropdown takes Windows' consumeoutsideclicks and ignorekeys when the engine is active, at the two places Mozilla branches on the platform (the popup's setup and onSearchBlur), plus the import of our module.",
+   "verifier": {
+    "changed": [
+     "notes"
+    ],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "toolkit/modules/moz.build",
+   "category": "other",
+   "feature": "juggler-input-dispatch",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "EXTRA_JS_MODULES += [",
+   "notes": "Registers StealthSelectKeys.sys.mjs, the select's ignorekeys answer.",
+   "verifier": {
+    "changed": [
+     "notes"
+    ],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
    "file": "widget/MouseEvents.h",
    "category": "juggler",
    "feature": "juggler-mouse-event-id",
    "prefs": [],
-   "added": 10,
+   "added": 2,
    "removed": 0,
    "hunks": 2,
-   "inline_logic_lines": 2,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "class WidgetMouseEventBase: member declaration (hunk 1) and its Assign copy (hunk 2)",
-   "evidence": [
-    "+  uint32_t mJugglerEventId = 0;",
-    "+    mJugglerEventId = aEvent.mJugglerEventId;"
-   ],
    "notes": "New field in a core event struct that crosses IPC; nsGUIEventIPC.h serializes it (see that entry). The comment refers to a lost ack bug (B217). Both sides are built together, so no version skew handling is needed.",
    "verifier": {
     "changed": [],
@@ -177,20 +284,29 @@
    }
   },
   {
+   "file": "widget/moz.build",
+   "category": "spoof",
+   "feature": "juggler-input-dispatch",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "EXPORTS.ipc (StealthMouseEventIPC.h, after the list with nsGUIEventIPC.h)",
+   "notes": "Exports StealthMouseEventIPC.h, which holds the read of the Juggler event id in the deserialisation of a mouse event (StealthReadJugglerEventId, the last link of the read chain)."
+  },
+  {
    "file": "widget/nsGUIEventIPC.h",
    "category": "juggler",
    "feature": "juggler-mouse-event-id",
    "prefs": [],
-   "added": 3,
+   "added": 4,
    "removed": 1,
-   "hunks": 2,
-   "inline_logic_lines": 3,
+   "hunks": 3,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "struct ParamTraits<mozilla::WidgetMouseEventBase>: the field is written after mInputSource (hunk 1) and read in ReadForDerivedClass (hunk 2)",
-   "evidence": [
-    "+    WriteParam(aWriter, aParam.mJugglerEventId);",
-    "+           ReadParam(aReader, &aResult->mInputSource) &&"
-   ],
    "notes": "IPC serialization of mJugglerEventId, read in the same order it is written. Wire format change, so the reader and writer must stay in step; both sides are built together.",
    "verifier": {
     "changed": [],
@@ -202,16 +318,12 @@
    "category": "juggler",
    "feature": "juggler-param-buffer",
    "prefs": [],
-   "added": 2,
+   "added": 1,
    "removed": 1,
    "hunks": 1,
-   "inline_logic_lines": 1,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "PARAM_BUFFER_COUNT macro",
-   "evidence": [
-    "-#  define PARAM_BUFFER_COUNT 14",
-    "+#  define PARAM_BUFFER_COUNT 15"
-   ],
    "notes": "Not a Firefox version fix: the diff comment says the count moves to 15 for jugglerSendMouseEvent, which takes 15 arguments. It is tied to that Juggler method's signature; if the method's arity changes, this value must follow. Check of the 15-argument claim: nsIDOMWindowUtils.idl:465-478 declares 14 in-parameters plus an unsigned long return value, i.e. 15 XPT params including the retval; the diff comment \"15 args\" is right only in that sense (confirmed, with this wording).",
    "verifier": {
     "changed": [

@@ -1,62 +1,122 @@
 {
  "modified": [
-  "dom/base/nsScreen.cpp",
-  "layout/base/nsPresContext.cpp"
+  "toolkit/xre/nsAppRunner.cpp",
+  "widget/gtk/ScreenHelperGTK.cpp",
+  "widget/moz.build",
+  "widget/tests/gtest/moz.build",
+  "widget/windows/ScreenHelperWin.cpp"
  ],
- "added": {},
+ "added": {
+  "widget/StealthDeclaredScreen.cpp": "100644",
+  "widget/StealthDeclaredScreen.h": "100644",
+  "widget/tests/gtest/TestStealthDeclaredScreen.cpp": "100644"
+ },
+ "sha256": {
+  "widget/StealthDeclaredScreen.cpp": "0c640d990ee71232019ed77ad837a523c0e931d7cebca81890bf852f309cfa80",
+  "widget/StealthDeclaredScreen.h": "8d25e053e6f8ebe23ded660154b42fddc07d37c64110d912ba7565b65f6e578a",
+  "widget/tests/gtest/TestStealthDeclaredScreen.cpp": "e3a163b8ca3bd01ca946ed8c20f75cccd937a53c667c353b8f1899a9525f774d"
+ },
  "inventory": [
   {
-   "file": "dom/base/nsScreen.cpp",
-   "category": "spoof",
+   "file": "toolkit/xre/nsAppRunner.cpp",
+   "category": "other",
    "feature": "screen-metrics",
-   "prefs": [
-    "zoom.stealth.screen.color_depth",
-    "zoom.stealth.screen.width",
-    "zoom.stealth.screen.height",
-    "zoom.stealth.screen.taskbar_px"
-   ],
-   "added": 56,
+   "prefs": [],
+   "added": 4,
    "removed": 0,
-   "hunks": 5,
-   "inline_logic_lines": 12,
-   "hookable": "movable",
-   "anchor": "nsScreen::PixelDepth; nsScreen::GetRect; nsScreen::GetAvailRect",
-   "evidence": [
-    "+    const int32_t declared = StaticPrefs::zoom_stealth_screen_color_depth();",
-    "+    int32_t w = mozilla::StaticPrefs::zoom_stealth_screen_width();",
-    "+              h - mozilla::StaticPrefs::zoom_stealth_screen_taskbar_px()};"
-   ],
-   "notes": "Declared color depth, screen rect and avail rect from prefs; avail height is reduced by zoom.stealth.screen_taskbar_px. GetAvailRect has about 6 logic lines and reads StaticPrefs directly, so it is movable behind one call. The file adds #include mozilla/StaticPrefs_zoom.h twice (hunk 1 and again at the end of the include block); remove one. Comments mention invisible_core and a document outside the repo (19-field-declaration-audit.md); they are project references, not code. VERIFIED: duplicate #include mozilla/StaticPrefs_zoom.h confirmed at dom/base/nsScreen.cpp:9 and :23.",
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "mDirProvider.InitializeUserPrefs();",
+   "notes": "Right after the user prefs are read (and our mark that they were), the headless screen is rebuilt from the declared screen, before any window, content process or gfx platform reads it; plus its include.",
    "verifier": {
     "changed": [
-     "prefs",
      "notes"
     ],
-    "why": "Pref names are the dotted names in StaticPrefList.yaml (zoom_stealth_screen_width -> zoom.stealth.screen.width), not underscored."
+    "why": "Written from the diff against the tag."
    }
   },
   {
-   "file": "layout/base/nsPresContext.cpp",
+   "file": "widget/gtk/ScreenHelperGTK.cpp",
    "category": "spoof",
    "feature": "screen-metrics",
-   "prefs": [],
-   "added": 13,
-   "removed": 1,
-   "hunks": 2,
-   "inline_logic_lines": 2,
-   "hookable": "already-hook",
-   "anchor": "nsPresContext::UpdateInnerSizeSpoofedForRFP",
-   "evidence": [
-    "+  if ((!mDocument->ShouldResistFingerprinting(RFPTarget::WindowOuterSize) &&",
-    "+       !mozilla::gfx::StealthEngineActive()) ||"
+   "prefs": [
+    "zoom.stealth.screen.device_width",
+    "zoom.stealth.screen.device_height",
+    "zoom.stealth.screen.color_depth",
+    "layout.css.devPixelsPerPx"
    ],
-   "notes": "The synced top-level inner size is now also filled when the stealth engine is active, not only under RFP. The comment's claim that every other reader of the field gates on RFP is MOSTLY CONFIRMED: nsScreen.cpp:100 and :161 (via GetTopWindowInnerRectForRFP, nsScreen.cpp:271), nsGlobalWindowInner.cpp:7584-7586, ScreenOrientation.cpp:706-771 and nsGlobalWindowOuter.cpp:3531-3535 all sit behind ShouldResistFingerprinting. One reader does not: dom/base/nsGlobalWindowOuter.cpp:3570 reads it under IsInStealthPopup (the intended consumer, gated on the stealth engine, not on RFP). Uses gfx::StealthEngineActive from StealthDeclarationGate.h (included here). Comment cites 70-known-bugs.md B258.",
+   "added": 4,
+   "removed": 2,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "ScreenGetterGtk refresh (async finish) and the constructor, the ScreenManager::Refresh calls",
+   "notes": "The screens Mozilla builds from the GDK monitors are the declared screen (StealthDeclaredScreens); Mozilla's own list when the engine is off.",
+   "verifier": {
+    "changed": [],
+    "why": "Written with the hook, 2026-12-01."
+   }
+  },
+  {
+   "file": "widget/moz.build",
+   "category": "spoof",
+   "feature": "screen-metrics",
+   "prefs": [
+    "zoom.stealth.screen.device_width",
+    "zoom.stealth.screen.device_height"
+   ],
+   "added": 2,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "the SOURCES and EXPORTS lists of widget/moz.build",
+   "notes": "Builds the declared screen (StealthDeclaredScreen.cpp) and exports its header for the screen helpers and nsAppRunner.",
+   "verifier": {
+    "changed": [],
+    "why": "Written with the hook, 2026-12-01."
+   }
+  },
+  {
+   "file": "widget/tests/gtest/moz.build",
+   "category": "other",
+   "feature": "screen-metrics",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "UNIFIED_SOURCES += [",
+   "notes": "Registers the gtest of the headless screen.",
    "verifier": {
     "changed": [
-     "inline_logic_lines",
      "notes"
     ],
-    "why": "Recount; the every-other-reader-gates-on-RFP claim was checked and has one exception."
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "widget/windows/ScreenHelperWin.cpp",
+   "category": "spoof",
+   "feature": "screen-metrics",
+   "prefs": [
+    "zoom.stealth.screen.device_width",
+    "zoom.stealth.screen.device_height",
+    "zoom.stealth.screen.color_depth",
+    "layout.css.devPixelsPerPx"
+   ],
+   "added": 3,
+   "removed": 1,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "ScreenHelperWin::RefreshScreens, the ScreenManager::Refresh call",
+   "notes": "The screens Mozilla builds from the host monitors are the declared screen (StealthDeclaredScreens): rect, work area, CSS scale and depth from the declaration; Mozilla's own list when the engine is off.",
+   "verifier": {
+    "changed": [],
+    "why": "Written with the hook, 2026-12-01."
    }
   }
  ]

@@ -10,7 +10,7 @@
        changes is a decision and changes this test;
     4. the repository's sccache lines go, case-insensitive (SCCACHE_CACHE_SIZE
        too), its comments stay;
-    5. compile_cache=gha without the pinned sccache's path is refused;
+    5. compile_cache=disk without the pinned sccache's path is refused;
     5b. parallelism: 4 by default with GitHub's file unchanged, on the node
         min(CPU, RAM GB / 2);
     6. every layer writes its reason into the file;
@@ -28,7 +28,10 @@
    11. a build input that moves is logged with who was running, and one whose
        content changed is refused.
 
-    python3 scripts/ci/test_ci.py
+    python3 scripts/ci/test_ci.py [--titles FILE] [--junit FILE]
+
+  --junit FILE: the junit of every case this file runs, its own and each module's (py_junit.write_cases: one testcase per case, classname `scripts.ci.<module>`, name the
+  test function, so a registry row `tree:scripts/ci/<module>.py::<test function>` has its result), written whether cases failed or not; the exit code is the cases'.
 """
 from __future__ import annotations
 
@@ -43,10 +46,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import floors_judge  # noqa: E402
 import legs  # noqa: E402
 import mozconfig  # noqa: E402
 import phase  # noqa: E402
+import py_junit  # noqa: E402
 import report  # noqa: E402
+import test_red_on_old as red_on_old  # noqa: E402
 
 BASE = """# the development machines' file
 ac_add_options --enable-release
@@ -55,6 +61,8 @@ mk_add_options 'export RUSTC_WRAPPER=sccache'
 mk_add_options 'export SCCACHE_CACHE_SIZE=50G'
 # sccache is in PATH on both machines
 ac_add_options --disable-debug-symbols
+export CFLAGS="${CFLAGS:+$CFLAGS }-Werror=thread-safety-analysis"
+export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }-Werror=thread-safety-analysis"
 """
 
 
@@ -67,13 +75,16 @@ def fake_pgo(leg, out):
 
 
 def expected(leg, cache):
-    lines = ["ac_add_options --enable-release", "ac_add_options --disable-debug-symbols"]
-    if cache == "gha":
+    lines = ["ac_add_options --enable-release", "ac_add_options --disable-debug-symbols",
+             'export CFLAGS="${CFLAGS:+$CFLAGS }-Werror=thread-safety-analysis"',
+             'export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }-Werror=thread-safety-analysis"']
+    if cache == "disk":
         lines += ["ac_add_options --with-ccache=/s/sccache", "mk_add_options 'export RUSTC_WRAPPER=/s/sccache'"]
     lines += ["ac_add_options --enable-debug-symbols=-gline-tables-only",
               "mk_add_options 'export RUSTFLAGS=-Cdebuginfo=line-tables-only'"]
     lines += fake_pgo(leg, "pgo")
-    lines += ["export CFLAGS=-Wno-backend-plugin", "export CXXFLAGS=-Wno-backend-plugin"]
+    lines += ['export CFLAGS="${CFLAGS:+$CFLAGS }-Wno-backend-plugin"',
+              'export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }-Wno-backend-plugin"']
     lines += {"linux-x86_64": ["ac_add_options --host=x86_64-unknown-linux-gnu"],
               "win-x86_64": ["ac_add_options --target=x86_64-pc-windows-msvc",
                              "ac_add_options --host=x86_64-unknown-linux-gnu",
@@ -114,47 +125,13 @@ def phase_case(tmp: Path, argv, memwatch=""):
     events = [json.loads(l) for l in (tmp / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     return code, events, (tmp / "summary.md").read_text(encoding="utf-8")
 
-
-def zram_case(run: str, find_ok: bool, hot_add_ok: bool) -> tuple:
-    """The swap step's zram block (release.yml, "Free disk + 32G swap") run by
-    bash -e, as the runner does, with sudo, modprobe and zramctl faked:
-    `zramctl --find` succeeds or exits 1, /sys/class/zram-control/hot_add
-    answers 3 or fails. Returns (the shell went on, the step summary)."""
-    lines = run.splitlines()
-    start = min(i for i, l in enumerate(lines) if "zram_swap() {" in l or "modprobe zram" in l)
-    end = next(i for i in range(start, len(lines))
-               if lines[i].strip() == "fi" and any("the disk file alone" in l for l in lines[start:i]))
-    block = "\n".join(lines[start:end + 1])
-    find = ("echo /dev/zram0; exit 0" if find_ok else
-            "echo 'zramctl: /dev/zram0: failed to reset: Device or resource busy' >&2; exit 1")
-    fake_sudo = "\n".join([
-        "#!/bin/bash",
-        'case "$1" in',
-        '  zramctl) for a; do [ "$a" = --find ] && { %s; }; done; exit 0 ;;' % find,
-        "  cat) %s ;;" % ("echo 3" if hot_add_ok else "exit 1"),
-        "  *) exit 0 ;;",
-        "esac", ""])
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        sudo = tmp / "sudo"
-        sudo.write_text(fake_sudo, newline="\n")
-        sudo.chmod(0o755)
-        summary = tmp / "summary"
-        summary.write_text("")
-        env = dict(os.environ, PATH="%s%s%s" % (tmp, os.pathsep, os.environ.get("PATH", "")),
-                   GITHUB_STEP_SUMMARY=str(summary))
-        out = subprocess.run(["bash", "-e", "-c", block + "\necho WENT-ON"], env=env,
-                             capture_output=True, text=True)
-        return "WENT-ON" in out.stdout, summary.read_text()
-
-
 def main() -> int:
     cases = []
     names = {l.leg: l.asset("157.0.1") for l in legs.LEGS}
     cases.append(("asset names as the release has always published them", names == {
         "linux-x86_64": "firefox-157.0.1-stealth-linux-x86_64.tar.gz",
         "win-x86_64": "firefox-157.0.1-stealth-win-x86_64.zip"}))
-    # Federico, 2026-11-04: no linux-arm64 from firefox-56 on, and always both legs.
+    # No linux-arm64 from firefox-56 on, and always both legs.
     cases.append(("two legs, Linux and Windows x86_64, both on the node, no arm64",
                   [l.leg for l in legs.LEGS] == ["linux-x86_64", "win-x86_64"] and all(l.node and not l.runner for l in legs.LEGS)))
     inc = json.loads(legs.matrix("157.0.1"))["include"]
@@ -163,20 +140,42 @@ def main() -> int:
                   len(inc) == 2 and all(need <= set(e) for e in inc)))
 
     for leg in ("linux-x86_64", "win-x86_64"):
-        for cache in ("gha", "off"):
+        for cache in ("disk", "off"):
             got = mozconfig.active(compose(leg, cache))
             cases.append(("the decided flags, %s, compile_cache=%s" % (leg, cache), got == expected(leg, cache)))
+    # The thread-safety analysis is an error for all our code: the base file sets it
+    # in CFLAGS/CXXFLAGS and the toolchain layer must keep it (it used to ASSIGN
+    # the two variables, which dropped it: red on that mozconfig.py).
+    def flags_after_sourcing(leg):
+        import subprocess as sp  # main() binds the name later: a local import keeps this one apart
+        path = Path(tempfile.mkdtemp()) / "mozconfig"
+        path.write_text(compose(leg, "off"), encoding="utf-8")
+        out = sp.run(
+            ["sh", "-c", 'ac_add_options() { :; }; mk_add_options() { :; }; . "$1"; printf "%s|%s" "$CFLAGS" "$CXXFLAGS"', "sh", path.as_posix()],
+            capture_output=True, text=True, env={k: v for k, v in os.environ.items()
+                                                 if k not in ("CFLAGS", "CXXFLAGS")})
+        return out.stdout.split("|") if out.returncode == 0 else None
+    for leg in ("linux-x86_64", "win-x86_64"):
+        want = "-Werror=thread-safety-analysis -Wno-backend-plugin"
+        text = compose(leg, "off")
+        cases.append(("the layer keeps the thread-safety error in CFLAGS and CXXFLAGS, %s (text)" % leg,
+                      'export CFLAGS="${CFLAGS:+$CFLAGS }-Wno-backend-plugin"' in text
+                      and 'export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }-Wno-backend-plugin"' in text
+                      and "export CFLAGS=-Wno-backend-plugin" not in text))
+        got = flags_after_sourcing(leg)
+        cases.append(("the sourced mozconfig has both flags in CFLAGS and CXXFLAGS, %s" % leg,
+                      got is None or got == [want, want]))
     text = compose("linux-x86_64", "off")
     cases.append(("sccache lines go case-insensitive, comments stay",
                   "SCCACHE_CACHE_SIZE" not in text and "# sccache is in PATH on both machines" in text))
 
     def gha_without_path():
         try:
-            compose("linux-x86_64", "gha", sccache="")
+            compose("linux-x86_64", "disk", sccache="")
         except ValueError:
             return True
         return False
-    cases.append(("compile_cache=gha without the sccache path is refused", gha_without_path()))
+    cases.append(("compile_cache=disk without the sccache path is refused", gha_without_path()))
     plain = mozconfig.compose(BASE, legs.by_name("linux-x86_64"), mozconfig.Plan("off", "", Path("pgo"), fake_pgo))
     wide = mozconfig.compose(BASE, legs.by_name("linux-x86_64"), mozconfig.Plan("off", "", Path("pgo"), fake_pgo, 30))
     cases.append(("parallelism: 4 unless the plan says otherwise, and only that line and its reason change",
@@ -253,6 +252,14 @@ def main() -> int:
     copies = sorted(p.name for p in wf.glob("*.yml")
                     if "tests/test_hidden_desktop.py" in p.read_text(encoding="utf-8") and p.name != "gate.yml")
     cases.append(("the gate's guards run in gate.yml only (copies: %s)" % (", ".join(copies) or "none"), not copies))
+    # WebGL on the engine's own GL, under X11 as every Linux session runs: candidate
+    # 42484125583 had no WebGL on the Linux gate (the surfaceless display was asked
+    # for with the X11 display), and only a guard about pixel noise said so.
+    guards = (wf / "gate.yml").read_text(encoding="utf-8")
+    cases.append(("the gate's guards run the own-GL test, by name, beside the WebGL masking one",
+                  "tests/test_webgl_draws_on_the_engine_s_own_gl_e2e.py" in guards
+                  and guards.index("test_webgl_readpixels_no_masking_signature")
+                  < guards.index("tests/test_webgl_draws_on_the_engine_s_own_gl_e2e.py") < guards.index("-m e2e -o addopts")))
 
     # The host gate asks the general question (is anything the host's?) of which the
     # font gate asked one case (is the font list the persona's?). It was to stay until
@@ -426,7 +433,7 @@ def main() -> int:
     import subprocess
     import sccache_build as sb
 
-    def fake_build(tmp, check_fails=False, cached=False, patches=("0002-b.patch", "0001-a.patch")):
+    def fake_build(tmp, check_fails=False, cached=False, patches=("0002-b.patch", "0001-a.patch"), head=None, tag="v0.18.0"):
         pdir, out, calls = tmp / "patches", tmp / "bin", []
         pdir.mkdir()
         for name in patches:
@@ -435,18 +442,22 @@ def main() -> int:
             out.mkdir()
             (out / sb.binary_name()).write_bytes(b"BIN")
 
-        def run(cmd, check=True, env=None):
+        def run(cmd, check=True, env=None, **kw):
             calls.append(cmd)
             if check_fails and "--check" in cmd:
                 raise subprocess.CalledProcessError(1, cmd)
+            if "rev-parse" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout=(head or sb.COMMITS["v0.18.0"]) + chr(10))
+            if "init" in cmd:
+                (Path(cmd[cmd.index("-C") + 1]) / ".git").mkdir(exist_ok=True)
             if cmd[0] == "cargo":
                 release = Path(cmd[cmd.index("--manifest-path") + 1]).parent / "target" / "release"
                 release.mkdir(parents=True)
                 (release / sb.binary_name()).write_bytes(b"BIN")
             return subprocess.CompletedProcess(cmd, 0)
         try:
-            exe = sb.build("v0.18.0", pdir, out, run)
-        except (subprocess.CalledProcessError, ValueError) as exc:
+            exe = sb.build(tag, pdir, out, run)
+        except (subprocess.CalledProcessError, ValueError, RuntimeError) as exc:
             exe = exc
         return exe, calls
     with tempfile.TemporaryDirectory() as t:
@@ -456,11 +467,25 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as t:
         exe, calls = fake_build(Path(t))
         applied = [Path(c[-1]).name for c in calls if c[:1] == ["git"] and "apply" in c and "--check" not in c]
-        cases.append(("sccache: cloned at the pinned tag with LF kept, every patch checked then applied in order, built --locked",
+        cases.append(("sccache: fetched at the pinned commit with LF kept, every patch checked then applied in order, built --locked",
                       isinstance(exe, Path) and exe.is_file()
-                      and calls[0][:3] == ["git", "-c", "core.autocrlf=false"] and "v0.18.0" in calls[0]
+                      and calls[0][:3] == ["git", "-c", "core.autocrlf=false"]
                       and applied == ["0001-a.patch", "0002-b.patch"]
                       and calls[-1][:2] == ["cargo", "build"] and "--locked" in calls[-1]))
+        fetches = [c for c in calls if "fetch" in c]
+        cases.append(("sccache: the source is fetched by the 40-hex commit written in the script (git fetch --depth 1 URL <sha>, checkout FETCH_HEAD), never cloned by a tag (ci-03)",
+                      len(fetches) == 1 and fetches[0][-2:] == [sb.URL, "01c35e69b97f516c2ebfbdb418b5cd6277bde280"] and "--depth" in fetches[0]
+                      and sb.COMMITS == {"v0.18.0": "01c35e69b97f516c2ebfbdb418b5cd6277bde280"}
+                      and not any("clone" in c or "--branch" in c or "v0.18.0" in c for c in calls)
+                      and any("checkout" in c and "FETCH_HEAD" in c for c in calls)))
+    with tempfile.TemporaryDirectory() as t:
+        exe, calls = fake_build(Path(t), head="0" * 40)
+        cases.append(("sccache: a checkout that is not the pinned commit is a refusal before any patch or build",
+                      isinstance(exe, RuntimeError) and not any(c[0] == "cargo" or "apply" in c for c in calls)))
+    with tempfile.TemporaryDirectory() as t:
+        exe, calls = fake_build(Path(t), tag="v9.9.9")
+        cases.append(("sccache: a tag with no commit pinned in the script is refused, nothing fetched",
+                      isinstance(exe, ValueError) and calls == []))
     with tempfile.TemporaryDirectory() as t:
         exe, calls = fake_build(Path(t), check_fails=True)
         cases.append(("sccache: a patch that no longer applies is a refusal, never a binary without it",
@@ -477,7 +502,8 @@ def main() -> int:
     pinned = re.search(r'SCCACHE_PINNED_VERSION=(\S+)"', rel).group(1)
     cases.append(("sccache: built, never downloaded, at the pinned version, keyed by its patches",
                   "sccache-action" not in rel and "sccache-build --tag v%s " % pinned in rel
-                  and "hashFiles('scripts/ci/sccache/*.patch')" in rel and "-v%s-" % pinned in rel))
+                  and "hashFiles('scripts/ci/sccache/*.patch', 'scripts/ci/sccache_build.py')" in rel and "-v%s-" % pinned in rel
+                  and "v%s" % pinned in sb.COMMITS))
     cases.append(("input watch: the build verifies the profile strictly", "--verify --strict" in rel))
     try:
         import yaml
@@ -487,7 +513,7 @@ def main() -> int:
         cases.append(("gtests: the workflow can be read (PyYAML is missing)", False))
     else:
         doc = yaml.safe_load(rel)
-        gt_input = doc[True]["workflow_dispatch"]["inputs"]["gtests"]
+        gt_inputs = doc[True]["workflow_dispatch"]["inputs"]
         gt_step = [s for s in doc["jobs"]["build"]["steps"] if s.get("name", "").startswith("Engine gtests")]
         steps = {s.get("name", ""): s for s in doc["jobs"]["build"]["steps"]}
         again = steps.get("Compile cache - restore again if the first brought nothing", {})
@@ -496,10 +522,10 @@ def main() -> int:
                       "steps.cache-restore.outputs.cache-matched-key == ''" in again.get("if", "")
                       and again.get("with", {}).get("restore-keys") == "sccache-${{ matrix.leg }}-"
                       and "builds cold" in said.get("run", "") and "GITHUB_STEP_SUMMARY" in said.get("run", "")))
-        cases.append(("gtests: an input, off by default, on every leg, as a phase",
-                      gt_input["type"] == "boolean" and gt_input["default"] is False and len(gt_step) == 1
-                      and gt_step[0]["if"] == "needs.plan.outputs.gtests == 'true' && runner.environment == 'github-hosted'"
-                      and "matrix" not in gt_step[0]["if"] and "phase gtest -- " in gt_step[0]["run"]))
+        cases.append(("gtests: no input (a candidate always runs them); the build job has no gtest step of its own (both legs compile on the node, which only builds them: a step gated to a "
+                      "GitHub runner could never run), the gtests run in the jobs gtest-linux and gtest-cross",
+                      "gtests" not in gt_inputs and not gt_step
+                      and all(j in doc["jobs"] for j in ("gtest-linux", "gtest-cross"))))
         # A cross-compiled leg's runner cannot execute what it builds (run 41232307511:
         # "Exec format error" on firefox.exe): its gtests are built there and run by a
         # job on the target's OS, which downloads exactly that leg's dist/bin.
@@ -512,32 +538,18 @@ def main() -> int:
                    if j.get("runs-on") == runners.get(leg.target)
                    and any(st.get("with", {}).get("name") == "gtest-bin-%s" % leg.leg for st in j.get("steps", []))
                    and any("gtest_run.py" in st.get("run", "") for st in j.get("steps", []))]
-            cross_ok = (cross_ok and len(ran) == 1 and "if" not in ran[0]
+            cross_ok = (cross_ok and len(ran) == 1 and ran[0].get("if") == red_on_old.GTEST_CROSS_IF
                         and all("needs.plan.outputs.gtests == 'true'" in st.get("if", "") for st in ran[0]["steps"]))
         kept = steps.get("The node - keep them", {})
         built = steps.get("The node - its gtest binaries, for a job on GitHub's runners", {})
-        cross_ok = (cross_ok and "recurse_gtest" in built.get("run", "") and "matrix.target" not in gt_step[0]["run"]
+        cross_ok = (cross_ok and "recurse_gtest" in built.get("run", "")
                     and kept.get("with", {}).get("name") == "gtest-bin-${{ matrix.leg }}")
         cases.append(("gtests: a cross-compiled leg's run on its target's OS (run 41232307511)", cross_ok))
-        # apt has no network timeout: a stalled mirror held run 41248997155's
-        # linux-x86_64 leg in `apt-get update` for 5h40, until the job's limit.
+        # The build job reads no apt mirror (run 41248997155 lost a leg to `apt-get update` for 5h40, until the job's limit): both legs run on the node, whose
+        # packages its bootstrap installs from a repository kept by image state (test_release_builder.py), and no step of the job is for a GitHub runner.
         build_steps = doc["jobs"]["build"]["steps"]
         net = [i for i, st in enumerate(build_steps) if "80-ci-network" in st.get("run", "")]
         apt_at = [i for i, st in enumerate(build_steps) if "apt-get" in st.get("run", "")]
-        conf = build_steps[net[0]]["run"] if net else ""
-        # zram is best-effort: run 41325666566's win-x86_64 leg died in the swap
-        # step on "zramctl: /dev/zram0: failed to reset: Device or resource busy".
-        # It runs the step's own shell with a fake sudo: Linux only, where the
-        # CI runs it (a Windows host's "bash" may be WSL's, without our PATH).
-        swap = steps.get("Free disk + 32G swap (Linux runners)", {}).get("run", "")
-        if sys.platform.startswith("linux"):
-            busy, busy_summary = zram_case(swap, find_ok=False, hot_add_ok=False)
-            fresh, fresh_summary = zram_case(swap, find_ok=False, hot_add_ok=True)
-            cases.append(("swap: a runner whose zram is taken gets a new device, or goes on with the disk file alone (run 41325666566)",
-                          busy and "NO usable zram" in busy_summary
-                          and fresh and "zram /dev/zram3" in fresh_summary))
-        else:
-            print("skip  swap: zram case runs on Linux only")
         # WebGPU on Linux: our lavapipe, built before the gtests and the package
         # and shipped with it (without one requestAdapter() answered null).
         names = [st.get("name", "") for st in build_steps]
@@ -553,9 +565,9 @@ def main() -> int:
                       and "lavapipe_build.py --out" in lvp.get("run", "")
                       and "obj-rel/dist/bin/lavapipe" in steps.get("WebGPU's Vulkan driver (linux-x86_64) - done", {}).get("run", "")
                       and 0 <= lvp_at < names.index("Package + validate")
-                      and lvp_at < min(i for i, n in enumerate(names) if n.startswith("Engine gtests"))
+                      and lvp_at < min(i for i, n in enumerate(names) if n.startswith("The node - its gtest binaries"))
                       and "lavapipe_build.py --key" in key.get("run", "")
-                      and len(kept) == 2 and all("compile_cache == 'gha'" in st.get("if", "") for st in kept)
+                      and len(kept) == 2 and all("compile_cache == 'disk'" in st.get("if", "") for st in kept)
                       and '"$STAGING/lavapipe/"' in pkg and "linux-x86_64" in pkg
                       and len(pins["mesa"]["sha256"]) == 64 and len(pins["llvm"]["commit"]) == 40
                       and len(sorted((HERE / "lavapipe").glob("*.patch"))) >= 4))
@@ -612,13 +624,16 @@ def main() -> int:
                       and "-      .maxStorageBufferRange                    = device->pscreen->caps.max_shader_buffer_size,\n" in honours))
         with tempfile.TemporaryDirectory() as t:
             fake = Path(t)
-            (fake / "VERSIONS.json").write_text("{}", encoding="utf-8")
-            (fake / "0001-x.patch").write_text("x", encoding="utf-8")
-            (fake / "proof").mkdir()
-            (fake / "proof" / "proof.c").write_text("a", encoding="utf-8")
-            before = lavapipe_build.inputs_key("clang", fake / "VERSIONS.json", fake)
-            (fake / "proof" / "proof.c").write_text("b", encoding="utf-8")
-            after = lavapipe_build.inputs_key("clang", fake / "VERSIONS.json", fake)
+            for name in lavapipe_build.INPUTS:
+                if "*" not in name:
+                    (fake / name).parent.mkdir(parents=True, exist_ok=True)
+                    (fake / name).write_text("{}", encoding="utf-8")
+            (fake / "scripts/ci/lavapipe/0001-x.patch").write_text("x", encoding="utf-8")
+            (fake / "scripts/ci/lavapipe/proof").mkdir()
+            (fake / "scripts/ci/lavapipe/proof/proof.c").write_text("a", encoding="utf-8")
+            before = lavapipe_build.inputs_key("clang", fake)
+            (fake / "scripts/ci/lavapipe/proof/proof.c").write_text("b", encoding="utf-8")
+            after = lavapipe_build.inputs_key("clang", fake)
         good = ("A storage buffer binding of 2147483644 bytes: first 0x12345678 last 0xdeadbeef -> OK\n"
                 "B fragment shader with 64 storage buffers and 64 storage images: 0 wrong -> OK\n")
         check = getattr(lavapipe_build, "proof_problems", None)
@@ -628,22 +643,128 @@ def main() -> int:
                       and len(check(good.splitlines()[0])) == 1
                       and "prove(lib," in (HERE / "lavapipe_build.py").read_text(encoding="utf-8")
                       and all((lvp / "proof" / f).is_file() for f in ("proof.c", "big.comp", "many.vert", "many.frag"))))
-        install = steps.get("Install Linux build tools", {})
-        cases.append(("apt: timeouts and retries before every apt-get, and the install step has a limit (run 41248997155)",
-                      len(net) == 1 and bool(apt_at) and net[0] < min(apt_at)
-                      and all(k in conf for k in ('Acquire::http::Timeout', 'Acquire::https::Timeout', 'Acquire::Retries'))
-                      and 0 < install.get("timeout-minutes", 0) <= 30))
+        # ci-03: Mesa's build tools come from the wheelhouse of scripts/ci/locks/lavapipe.txt, offline and by hash, never from the index.
+        import subprocess as _sp
+        lock_a = lvp.parent / "locks" / "lavapipe.txt"
+        lvp_build = steps.get("WebGPU's Vulkan driver (linux-x86_64) - build", {})
+        with tempfile.TemporaryDirectory() as t:
+            fake = Path(t)
+            for name in lavapipe_build.INPUTS:
+                if "*" not in name:
+                    (fake / name).parent.mkdir(parents=True, exist_ok=True)
+                    (fake / name).write_text("{}", encoding="utf-8")
+            lock = fake / "scripts/ci/locks/lavapipe.txt"
+            lock.write_text("meson==1 --hash=sha256:" + "a" * 64, encoding="utf-8")
+            key_a = lavapipe_build.inputs_key("clang", fake)
+            lock.write_text("meson==1 --hash=sha256:" + "b" * 64, encoding="utf-8")
+            key_b = lavapipe_build.inputs_key("clang", fake)
+            no_house, empty_house, seen = [], [], []
+
+            def fake_run(cmd, check=True, **kw):
+                seen.append(cmd)
+                if cmd[-1] == "--version" and "clang" in cmd[0]:
+                    return _sp.CompletedProcess(cmd, 0, stdout="clang version 22.1.8\n")
+                if cmd[0] == "glslangValidator":
+                    return _sp.CompletedProcess(cmd, 0, stdout="Glslang Version: 11:14.0.0\n")
+                if cmd[:1] == ["git"] and "init" in cmd:
+                    raise KeyboardInterrupt("stop after the build tools")
+                return _sp.CompletedProcess(cmd, 0, stdout="")
+            for house, into in ((None, no_house), (fake / "nothing", empty_house)):
+                try:
+                    lavapipe_build.build(fake / "out", fake / "clang", fake / "sysroot", 1, run=fake_run, pip_house=house)
+                except ValueError as exc:
+                    into.append(str(exc))
+            ran_before_refusal = list(seen)
+            (fake / "house").mkdir()
+            (fake / "house" / "lock.txt").write_text("x", encoding="utf-8")
+            try:
+                lavapipe_build.build(fake / "out", fake / "clang", fake / "sysroot", 1, run=fake_run, pip_house=fake / "house")
+            except KeyboardInterrupt:
+                pass
+            pip_calls = [c for c in seen if len(c) > 1 and c[1] == "install"]
+        command = lavapipe_build.pip_install_command(Path("venv"), Path("house"))
+        source = (HERE / "lavapipe_build.py").read_text(encoding="utf-8")
+        cases.append(("ci-03: lavapipe's build tools are installed from the lock's wheelhouse (--no-index --find-links HOUSE --require-hashes -r scripts/ci/locks/lavapipe.txt), never by name from the index",
+                      all(f in command for f in ("--no-index", "--find-links", "--require-hashes")) and command[command.index("--find-links") + 1] == str(Path("house"))
+                      and command[-2:] == ["-r", str(lock_a)] and not any("==" in c for c in command)
+                      and len(pip_calls) == 1 and "--no-index" in pip_calls[0] and "--require-hashes" in pip_calls[0]
+                      and '"%s==%s" % kv' not in source and 'versions["pip"]' not in source))
+        cases.append(("ci-03: a lavapipe build without its wheelhouse is refused before anything runs but the compiler's version (none given, or one with no lock.txt)",
+                      len(no_house) == 1 and len(empty_house) == 1 and "wheelhouse" in no_house[0] and "wheelhouse" in empty_house[0]
+                      and not any("venv" in c or c[0] == "glslangValidator" for c in ran_before_refusal)))
+        cases.append(("ci-03: the exact files of the build tools are in lavapipe's cache key (another lock, another library), and the lock is the one VERSIONS.json's pins make",
+                      key_a != key_b and lock_a.is_file() and lavapipe_build.PIP_LOCK == lock_a
+                      and "scripts/ci/py_deps.py" in lock_a.read_text(encoding="utf-8").splitlines()[0]
+                      and all(("%s==%s" % kv) in lock_a.read_text(encoding="utf-8") for kv in pins["pip"].items())))
+        cases.append(("ci-03: the lavapipe step of the build job hands the build the wheelhouse of its own py-deps job, downloaded before it",
+                      '--pip-house "$RUNNER_TEMP/py-deps-lavapipe"' in lvp_build.get("run", "")
+                      and any(st.get("with", {}).get("name") == "py-deps-build-lavapipe-linux" and "download-artifact" in st.get("uses", "") for st in build_steps)
+                      and [n for n in names if "py-deps-build-lavapipe job" in n] and names.index("The wheelhouse of the run's py-deps-build-lavapipe job") < names.index(lvp_build["name"])))
+        # WebGL's GL on Linux: llvmpipe behind EGL from lavapipe's tree, never
+        # the host's (before, the host's Mesa or GPU driver decided the served
+        # extensions and every pixel).
+        gl_opts = lavapipe_build.gl_meson_options()
+        changed = sorted(set(gl_opts) - set(lavapipe_build.MESON_OPTIONS))
+        done_run = steps.get("WebGPU's Vulkan driver (linux-x86_64) - done", {}).get("run", "")
+        script = (HERE / "lavapipe_build.py").read_text(encoding="utf-8")
+        cases.append(("webgl: Linux builds WebGL's GL from lavapipe's tree and options (llvmpipe behind EGL, surfaceless only, no GLX, no glvnd), proves it, and ships it in llvmpipe/",
+                      changed == ["-Degl=enabled", "-Dgallium-drivers=llvmpipe", "-Dgles2=enabled",
+                                  "-Dopengl=true", "-Dvulkan-drivers="]
+                      and all(o in gl_opts for o in ("-Dplatforms=", "-Dglx=disabled", "-Dglvnd=disabled",
+                                                    "-Dgbm=disabled", "-Dcpp_rtti=false"))
+                      and len(gl_opts) == len(lavapipe_build.MESON_OPTIONS)
+                      and 'cp "$HOME/.cache/lavapipe/gl/"* obj-rel/dist/bin/llvmpipe/' in done_run
+                      and done_run.index("wait lavapipe") < done_run.index("llvmpipe")
+                      and '"$STAGING/llvmpipe/"' in pkg and "libEGL.so.1 libGLESv2.so.2" in pkg
+                      and "prove_gl(gl," in script and (lvp / "proof" / "gl_proof.c").is_file()
+                      and lavapipe_build.gl_files("26.2.6") == ("libEGL.so.1", "libGLESv2.so.2", "libgallium-26.2.6.so")))
+        own = set(lavapipe_build.gl_files("26.2.6"))
+        egl_dyn = (" 0x1 (NEEDED)             Shared library: [libgallium-26.2.6.so]\n"
+                   " 0x1 (NEEDED)             Shared library: [libc.so.6]\n"
+                   " 0xe (SONAME)             Library soname: [libEGL.so.1]\n"
+                   " 0x1d (RUNPATH)            Library runpath: [$ORIGIN]\n")
+        gal_dyn = (" 0x1 (NEEDED)             Shared library: [libm.so.6]\n"
+                   " 0xe (SONAME)             Library soname: [libgallium-26.2.6.so]\n")
+        floor_sym = "     1: 0000000000000000     0 FUNC    GLOBAL DEFAULT  UND memcpy@GLIBC_2.14 (2)\n"
+        gl_check = lavapipe_build.check_gl_binary
+        cases.append(("webgl: the GL check refuses a host library, a search path other than $ORIGIN, a wrong SONAME and a symbol above Firefox's floor",
+                      gl_check("libEGL.so.1", egl_dyn, floor_sym, own) == []
+                      and gl_check("libgallium-26.2.6.so", gal_dyn, floor_sym, own) == []
+                      and len(gl_check("libEGL.so.1", egl_dyn + " 0x1 (NEEDED)             Shared library: [libdrm.so.2]\n",
+                                       floor_sym, own)) == 1
+                      and len(gl_check("libEGL.so.1", egl_dyn.replace("[$ORIGIN]", "[$ORIGIN/../gallium/targets/dri]"),
+                                       floor_sym, own)) == 1
+                      and len(gl_check("libgallium-26.2.6.so", gal_dyn + " 0x1d (RUNPATH)            Library runpath: [/usr/lib]\n",
+                                       floor_sym, own)) == 1
+                      and len(gl_check("libEGL.so.1", egl_dyn.replace("soname: [libEGL.so.1]", "soname: [libEGL.so]"),
+                                       floor_sym, own)) == 1
+                      and len(gl_check("libgallium-26.2.6.so", gal_dyn, floor_sym + tls_sym, own)) == 1))
+        gl_good = ("A libEGL.so.1 loads from its directory -> OK\n"
+                   "B a surfaceless display (EGL 1.5) and a GLES 3 context -> OK\n"
+                   "C llvmpipe clears and reads back (llvmpipe (LLVM 22.1.8, 128 bits): 255 0 0 255) -> OK\n"
+                   "D no GL library of the host mapped -> OK\n")
+        gl_floor = patch_text("*-gallium-gl-glibc-floor-*.patch")
+        cases.append(("webgl: every GL build draws before it is kept, a host GL library mapped beside it fails the proof, and libgallium meets glibc 2.17 as lavapipe does",
+                      check(gl_good, lavapipe_build.GL_PROOF_LINES) == []
+                      and len(check(gl_good.replace("mapped -> OK", "mapped -> FAIL"), lavapipe_build.GL_PROOF_LINES)) == 1
+                      and len(check(gl_good.splitlines()[0], lavapipe_build.GL_PROOF_LINES)) == 3
+                      and "+  files('dri_target.c', 'dri_glibc_floor.c'),\n" in gl_floor
+                      and "-Wl,-z,nodelete" in gl_floor
+                      and '+__attribute__((visibility("hidden"))) int\n+__cxa_thread_atexit_impl(' in gl_floor))
+        cases.append(("apt: the build job has no apt-get, no apt timeouts file and no install of build tools (the node's bootstrap has them: run 41248997155)",
+                      not net and not apt_at and "Install Linux build tools" not in steps))
         # The repository holds the patch series only: a job that needs the source makes
         # it with tools/engine.py materialize (the Mozilla tag + the series), and no
         # checkout names a branch of Firefox's tree any more.
         tree_jobs = set()
-        for name in ("release.yml", "publish.yml", "republish.yml"):
+        # checks.yml is the checks of every round (release.yml's `checks` job calls it): its jobs that read the tree count here.
+        for name in ("release.yml", "checks.yml", "publish.yml", "republish.yml"):
             for job_name, job in yaml.safe_load((wf / name).read_text(encoding="utf-8"))["jobs"].items():
                 if any("engine.py materialize" in s.get("run", "") for s in job.get("steps") or []):
                     tree_jobs.add("%s:%s" % (name, job_name))
-        every = "\n".join((wf / n).read_text(encoding="utf-8") for n in ("release.yml", "publish.yml", "republish.yml"))
+        every = "\n".join((wf / n).read_text(encoding="utf-8") for n in ("release.yml", "checks.yml", "publish.yml", "republish.yml"))
         cases.append(("source: every job that reads the tree materializes it from the series, none checks out a Firefox branch",
-                      tree_jobs == {"release.yml:plan", "release.yml:build", "release.yml:report",
+                      tree_jobs == {"release.yml:plan", "checks.yml:tree", "checks.yml:rebuilds", "release.yml:build", "release.yml:report",
                                     "publish.yml:publish", "republish.yml:plan"}
                       and "SOURCE_REF" not in every and "SOURCE_REPO" not in every and "source_ref" not in every
                       and "series-commit.txt" in every and "--series-commit-file" in every))
@@ -653,8 +774,82 @@ def main() -> int:
     import test_release_builder
     import test_release_path
     import test_latitude_node
-    cases += test_latitude_node.cases() + test_link_pin.cases() + test_cache_rules.cases() + test_release_builder.cases() + test_release_path.cases()
+    import test_release_checks
+    import test_gate_geoip
+    import test_gate_security_state
+    import test_gate_protocol_mirror
+    import test_workflow_steps_bind
+    import test_gate_windows_temp
+    import test_gate_legs
+    import test_fetch_closed
+    import test_xpcshell_run
+    import test_ab_package
+    import test_export_commit_names
+    import test_cargo_junit
+    import test_junit_legs
+    import test_py_junit
+    import test_py_deps
+    import test_hook_tests_judge_job
+    import test_judges_read_from_main
+    import test_release_symbols
+    import test_prebuild_judge
+    import test_red_on_old
+    import test_release_graph_unchanged
+    import test_regressions_rounds
+    import test_supersede
+    import test_core_e2e_in_gate
+    import test_floors_judge
+    import test_known_defects
+    def safe(module, brings):
+        """A module whose cases() raises does not take this file down with a traceback and no junit: it brings one errored case, red, and the others run."""
+        try:
+            return brings()
+        except (Exception, SystemExit):  # noqa: BLE001  (a module that ends its process with a code, as export_commit_names does without the series beside it, has stopped too)
+            return py_junit.stopped(module)
 
+    entries = [("test_ci", case) for case in cases]  # (module, case) of every case this file runs, for the junit
+    parts = {"test_latitude_node": safe("test_latitude_node", test_latitude_node.cases), "test_link_pin": safe("test_link_pin", test_link_pin.cases), "test_cache_rules": safe("test_cache_rules", test_cache_rules.cases),
+             "test_release_builder": safe("test_release_builder", test_release_builder.cases), "test_release_path": safe("test_release_path", test_release_path.cases),
+             "test_release_checks": safe("test_release_checks", test_release_checks.cases), "test_gate_geoip": safe("test_gate_geoip", test_gate_geoip.cases),
+             "test_gate_security_state": safe("test_gate_security_state", test_gate_security_state.cases),
+             "test_gate_protocol_mirror": safe("test_gate_protocol_mirror", test_gate_protocol_mirror.cases), "test_workflow_steps_bind": safe("test_workflow_steps_bind", test_workflow_steps_bind.cases),
+             "test_gate_windows_temp": safe("test_gate_windows_temp", test_gate_windows_temp.cases), "test_gate_legs": safe("test_gate_legs", test_gate_legs.cases),
+             "test_fetch_closed": safe("test_fetch_closed", test_fetch_closed.cases),
+             "test_xpcshell_run": safe("test_xpcshell_run", test_xpcshell_run.cases),
+             "test_ab_package": safe("test_ab_package", test_ab_package.cases), "test_export_commit_names": safe("test_export_commit_names", test_export_commit_names.cases),
+             "test_ab_package": safe("test_ab_package", test_ab_package.cases),
+             "test_xpcshell_run": safe("test_xpcshell_run", test_xpcshell_run.cases),
+             "test_cargo_junit": safe("test_cargo_junit", test_cargo_junit.cases), "test_junit_legs": safe("test_junit_legs", test_junit_legs.cases), "test_py_junit": safe("test_py_junit", test_py_junit.cases), "test_py_deps": safe("test_py_deps", test_py_deps.cases),
+             "test_gate_windows_temp": safe("test_gate_windows_temp", test_gate_windows_temp.cases), "test_gate_legs": safe("test_gate_legs", test_gate_legs.cases), "test_hook_tests_judge_job": safe("test_hook_tests_judge_job", test_hook_tests_judge_job.cases),
+             "test_judges_read_from_main": safe("test_judges_read_from_main", test_judges_read_from_main.cases),
+             "test_release_symbols": safe("test_release_symbols", test_release_symbols.cases), "test_prebuild_judge": safe("test_prebuild_judge", test_prebuild_judge.cases),
+             "test_red_on_old": safe("test_red_on_old", test_red_on_old.cases), "test_release_graph_unchanged": safe("test_release_graph_unchanged", test_release_graph_unchanged.cases),
+             "test_regressions_rounds": safe("test_regressions_rounds", test_regressions_rounds.cases),
+             "test_supersede": safe("test_supersede", test_supersede.cases),
+             "test_core_e2e_in_gate": safe("test_core_e2e_in_gate", test_core_e2e_in_gate.cases),
+             "test_floors_judge": safe("test_floors_judge", test_floors_judge.cases), "test_known_defects": safe("test_known_defects", test_known_defects.cases)}
+    for module, found in parts.items():
+        cases += found
+        entries += [(module, case) for case in found]
+    # A floor per module, EXACT, in scripts/ci/floors.json (one module per line): a module that brings fewer cases than its floor lost some, one that brings more has a case nobody counted, and
+    # both are red. The floors are a file and not a literal here so that a judge can hold them to main's: a branch lowers one only by an entry of main's scripts/ci/retired-cases.json
+    # (floors_judge.py, run by checks.yml). Raise a floor with the case that makes it rise; the message says the count a module brings.
+    floors, floors_problems = floors_judge.read_floors(HERE / "floors.json")
+    wrong = floors_judge.exact(floors, {name: len(found) for name, found in parts.items()})
+    cases.append(("the modules this file runs bring exactly the cases of their floor, scripts/ci/floors.json%s" % ("" if not (wrong or floors_problems) else ": %s" % (wrong + floors_problems)),
+                  not wrong and not floors_problems))
+    entries.append(("test_ci", cases[-1]))
+    retired, retired_problems = floors_judge.read_retired(HERE / "retired-cases.json")
+    still = [(e["module"], e["case"]) for e in retired if e["case"] in [title for title, _ in parts.get(e["module"], [])]]
+    cases.append(("no case that scripts/ci/retired-cases.json retires is still run%s" % ("" if not (still or retired_problems) else ": %s" % (still + retired_problems)), not still and not retired_problems))
+    entries.append(("test_ci", cases[-1]))
+    if "--titles" in sys.argv:
+        # the titles of the cases each module runs, for floors_judge.py: which retired case does the branch still run
+        Path(sys.argv[sys.argv.index("--titles") + 1]).write_text(json.dumps({name: [title for title, _ in found] for name, found in parts.items()}, indent=1), encoding="utf-8")
+
+    if "--junit" in sys.argv:
+        # before the verdict is printed and whatever the cases said: a registry row names one of them and needs its result, red or green
+        py_junit.write_cases(sys.argv[sys.argv.index("--junit") + 1], entries)
     failures = 0
     for name, ok in cases:
         print(("ok    " if ok else "FAIL  ") + name)

@@ -110,6 +110,14 @@ def main() -> int:
     cases.append(("the runner's tool cache, or a temporary file", lambda: {"option A", "option B"} <= set(ci_only("A=/opt/hostedtoolcache/x B=/tmp/y"))))
     cases.append(("the stand-in anywhere else on the page", lambda: "ci-linker" in t.ci_only(page(cxx_flags="-O2 --ld-path=/x/ci-linker/ld.lld", options=""), t.parse(page(options="")))))
     cases.append(("the real pages' options pass", lambda: ci_only(REAL_LINUX) == {} and ci_only(REAL_WINDOWS) == {}))
+    # The build keeps -Werror=thread-safety-analysis in CFLAGS/CXXFLAGS beside the
+    # CI's own flag (scripts/ci/mozconfig.py appends): one quoted option with two
+    # words must still read as one option with no runner path in it.
+    both = "'CFLAGS=-Werror=thread-safety-analysis -Wno-backend-plugin' 'CXXFLAGS=-Werror=thread-safety-analysis -Wno-backend-plugin'"
+    cases.append(("the real pages' options with both flags in CFLAGS and CXXFLAGS pass", lambda: (
+        ci_only(REAL_LINUX.replace("CFLAGS=-Wno-backend-plugin CXXFLAGS=-Wno-backend-plugin", both)) == {}
+        and "-Werror=thread-safety-analysis" in t.parse(page(options=REAL_LINUX.replace(
+            "CFLAGS=-Wno-backend-plugin CXXFLAGS=-Wno-backend-plugin", both)))["options"]["CFLAGS"])))
     cases.append(("a declaration cannot excuse it: judge adds it after the exceptions", lambda: _judge_refuses()))
     same_jarlog = " --with-pgo-jarlog=/home/runner/en-US.log"
     cases.append(("another rustc", lambda: "rustc version" in diff(page(rustc="1.99.0", options="--enable-rust-simd MOZ_LTO=cross" + same_jarlog))))

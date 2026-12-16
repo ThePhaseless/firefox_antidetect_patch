@@ -17,6 +17,7 @@
 #include <cstddef>
 
 #include "SharedFontList-impl.h"
+#include "StealthFontListHooks.h"
 #include "gfxFont.h"
 #include "gfxFontEntry.h"
 #include "gfxPlatform.h"
@@ -41,15 +42,6 @@
 #include "nsUnicharUtils.h"
 #include "nsUnicodeProperties.h"
 #include "nsXULAppAPI.h"
-
-#ifdef XP_DARWIN
-#  include <CoreFoundation/CoreFoundation.h>
-#  include <CoreGraphics/CoreGraphics.h>
-#  include <CoreText/CoreText.h>
-
-#  include "AppleUtils.h"
-#  include "CoreTextFontList.h"
-#endif
 
 // This is our uniform bundle-only font-list builder. It is listed under SOURCES,
 // not UNIFIED_SOURCES, in gfx/thebes/moz.build: it defines a few short-named
@@ -94,6 +86,49 @@ const mozilla::SFNTHeader* gfxFontUtils::FindSfntOffset(const void* aFontData,
     return reinterpret_cast<const SFNTHeader*>(data + faceOffset);
   }
   return sfnt;
+}
+
+// The hook in gfxFontUtils::FindTableDirEntry (Mozilla's two-argument
+// function) passes the header it was given through here. For a single-face
+// sfnt that is the same pointer; for a collection it is the sfnt header of
+// face 0, which is what the first face of the file always was for this lookup;
+// for a collection that lists no face it is an empty header (numTables is 0, so
+// nothing is found, as the null the three-argument form returned).
+const mozilla::SFNTHeader* StealthSfntHeader(const mozilla::SFNTHeader* aHeader) {
+  static const SFNTHeader sEmptyHeader = {0, 0, 0, 0, 0};
+  const SFNTHeader* face = gfxFontUtils::FindSfntOffset(aHeader, 0);
+  return face ? face : &sEmptyHeader;
+}
+
+// The table directory entry of aTag in face aFaceIndex of a collection (or in
+// the one face of a plain sfnt, whatever the index): the sfnt header of that
+// face goes to Mozilla's function, which searches its directory.
+/* static */
+mozilla::TableDirEntry* gfxFontUtils::FindTableDirEntry(const void* aFontData,
+                                                        uint32_t aTableTag,
+                                                        uint32_t aFaceIndex) {
+  const SFNTHeader* header = FindSfntOffset(aFontData, aFaceIndex);
+  if (!header) {
+    return nullptr;
+  }
+  return FindTableDirEntry(header, aTableTag);
+}
+
+// The blob of a table of face aFaceIndex. Table offsets are relative to the
+// start of the file in every face of a collection, so the blob is made from
+// aFontData and the entry's offset, as Mozilla's two-argument function does.
+/* static */
+hb_blob_t* gfxFontUtils::GetTableFromFontData(const void* aFontData,
+                                              uint32_t aTableTag,
+                                              uint32_t aFaceIndex) {
+  const mozilla::TableDirEntry* dir =
+      FindTableDirEntry(aFontData, aTableTag, aFaceIndex);
+  if (dir) {
+    return hb_blob_create(
+        reinterpret_cast<const char*>(aFontData) + dir->offset, dir->length,
+        HB_MEMORY_MODE_READONLY, nullptr, nullptr);
+  }
+  return nullptr;
 }
 
 // Split aLine on '|' into aOut, keeping empty fields (a face's psname may be
@@ -363,6 +398,7 @@ StealthBundleFontList::FileBlob::~FileBlob() {
 size_t StealthBundleFontList::SizeOfIncludingThis(
     mozilla::MallocSizeOf aMallocSizeOf) const {
   size_t n = aMallocSizeOf(this);
+  mozilla::MutexAutoLock lock(mFileCacheLock);
   // Only what this process's HEAP holds. A mapped blob reports zero on purpose:
   // its pages belong to the file and are shared with every other process that
   // mapped it, so charging them here would count the same physical memory once
@@ -378,6 +414,7 @@ size_t StealthBundleFontList::SizeOfIncludingThis(
 
 size_t StealthBundleFontList::MappedBytes() const {
   size_t n = 0;
+  mozilla::MutexAutoLock lock(mFileCacheLock);
   for (const auto& blob : mFileCache.Values()) {
     if (blob) {
       n += blob->MappedBytes();
@@ -386,10 +423,11 @@ size_t StealthBundleFontList::MappedBytes() const {
   return n;
 }
 
-// La sola funzione che sa dove stanno i file imbarcati. Prima la directory era
-// ricostruita a mano in ogni chiamante che ne aveva bisogno; adesso chi vuole i
-// byte e chi vuole il percorso passano di qui, quindi non possono divergere.
-static already_AddRefed<nsIFile> PercorsoDelFile(const nsACString& aFile) {
+// The only function that knows where the bundled files are. Before, the
+// directory was rebuilt by hand in every caller that needed it; now whoever
+// wants the bytes and whoever wants the path come through here, so they cannot
+// diverge.
+static already_AddRefed<nsIFile> ResolveBundleFilePath(const nsACString& aFile) {
   nsCOMPtr<nsIFile> path;
   if (NS_FAILED(NS_GetSpecialDirectory(NS_GRE_DIR, getter_AddRefs(path))) ||
       NS_FAILED(path->Append(u"fonts"_ns)) ||
@@ -401,7 +439,7 @@ static already_AddRefed<nsIFile> PercorsoDelFile(const nsACString& aFile) {
 
 bool StealthBundleFontList::GetFacePath(const nsACString& aFile,
                                         nsACString& aOut) {
-  nsCOMPtr<nsIFile> path = PercorsoDelFile(aFile);
+  nsCOMPtr<nsIFile> path = ResolveBundleFilePath(aFile);
   if (!path) {
     return false;
   }
@@ -411,11 +449,11 @@ bool StealthBundleFontList::GetFacePath(const nsACString& aFile,
   // the function still has to COMPILE there, and a caller that appears later
   // must get a real answer rather than a stub.
 #ifdef XP_WIN
-  nsAutoString largo;
-  if (NS_FAILED(path->GetPath(largo))) {
+  nsAutoString widePath;
+  if (NS_FAILED(path->GetPath(widePath))) {
     return false;
   }
-  CopyUTF16toUTF8(largo, aOut);
+  CopyUTF16toUTF8(widePath, aOut);
 #else
   if (NS_FAILED(path->GetNativePath(aOut))) {
     return false;
@@ -424,13 +462,43 @@ bool StealthBundleFontList::GetFacePath(const nsACString& aFile,
   return !aOut.IsEmpty();
 }
 
+bool StealthBundleFontList::IsFace(const nsACString& aPath,
+                                   uint32_t aIndex) const {
+  // The manifest names files, the descriptor carries the absolute path the
+  // list gave them. Take the last component, resolve it the way GetFacePath
+  // does and require the same path back: a path in another directory, or one
+  // with a `..` in it, does not come back equal.
+  const int32_t slash = std::max(aPath.RFindChar('/'), aPath.RFindChar('\\'));
+  const nsDependentCSubstring file(Substring(aPath, slash + 1));
+  nsAutoCString resolved;
+  if (file.IsEmpty() || !GetFacePath(file, resolved) ||
+      !resolved.Equals(aPath)) {
+    return false;
+  }
+  for (const auto& faces : mFaces.Values()) {
+    for (const auto& f : faces) {
+      if (f.mIndex == aIndex && f.mFile.Equals(file)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 already_AddRefed<StealthBundleFontList::FileBlob>
 StealthBundleFontList::GetFaceBlob(const nsACString& aFile) {
   nsCString file(aFile);
+  // One lock for the lookup, the mapping or the read, and the insert: two
+  // threads asking for the same file get the ONE blob, mapped once (without it
+  // both missed, both mapped, and the second insert replaced the first, whose
+  // address the first caller had already handed to its consumer). The lock is a
+  // leaf: only the directory service, NSPR and the stream utilities are called
+  // under it, never the font list.
+  mozilla::MutexAutoLock lock(mFileCacheLock);
   if (auto cached = mFileCache.Lookup(file)) {
     return do_AddRef(cached.Data());
   }
-  nsCOMPtr<nsIFile> path = PercorsoDelFile(aFile);
+  nsCOMPtr<nsIFile> path = ResolveBundleFilePath(aFile);
   if (!path) {
     return nullptr;
   }
@@ -489,32 +557,21 @@ StealthBundleFontList::MapFile(nsIFile* aPath) {
   return MakeAndAddRef<FileBlob>(map, addr, len);
 }
 
-// ⛔ `ReadFaceData` STAVA QUI e non c'e' piu', dal 2026-08-17. Copiava i byte del
-// blob nell'array del chiamante, "on purpose: the caller hands ownership of the
-// bytes to a platform object that frees them". Quella frase e' morta due volte:
-// il ramo FreeType passo' a `GetFaceBlob` prestando, e il 2026-08-17 anche
-// CoreText - dove peraltro non era mai stata vera, perche' `CFDataCreate` COPIA e
-// l'array moriva a fine scope senza che nessuno ne prendesse possesso.
+// NOTE: `ReadFaceData` WAS HERE and is gone, since 2026-08-17. It copied the
+// bytes of the blob into the caller's array, "on purpose: the caller hands
+// ownership of the bytes to a platform object that frees them". That sentence
+// died twice: the FreeType branch moved to `GetFaceBlob`, lending, and on
+// 2026-08-17 so did CoreText - where it had never been true anyway, because
+// `CFDataCreate` COPIES and the array died at the end of the scope with nobody
+// taking ownership of it.
 //
-// Rimossa invece di lasciata senza chiamanti: era la seconda via per gli stessi
-// byte, quella che copia, tenuta viva da una giustificazione scaduta. Lasciarla
-// li' significa che il prossimo la ritrova e reintroduce la copia senza
-// accorgersene, che e' esattamente cio' che la regola 16 vieta. Chi ha bisogno
-// dei byte chiama `GetFaceBlob` e li presta; chi ha bisogno di POSSEDERLI ne
-// faccia una copia sul posto e scriva perche'.
-
-bool StealthBundleFontList::GetPsname(const nsACString& aFile, uint16_t aIndex,
-                                      nsACString& aOut) {
-  for (const auto& faces : mFaces.Values()) {
-    for (const auto& f : faces) {
-      if (f.mIndex == aIndex && f.mFile.Equals(aFile)) {
-        aOut = f.mPsname;
-        return !aOut.IsEmpty();
-      }
-    }
-  }
-  return false;
-}
+// It was removed instead of being left without callers: it was the second way
+// to the same bytes, the one that copies, kept alive by an expired
+// justification. Leaving it there means the next person finds it and
+// reintroduces the copy without noticing, which is exactly what the
+// one-source rule forbids. Whoever needs the bytes calls `GetFaceBlob` and
+// lends them; whoever needs to OWN them makes a copy on the spot and writes
+// why.
 
 hb_blob_t* StealthBundleFontList::GetFaceNameTable(const nsACString& aFile,
                                                    uint16_t aIndex) {
@@ -531,7 +588,7 @@ hb_blob_t* StealthBundleFontList::GetFaceNameTable(const nsACString& aFile,
 bool StealthBundleFontList::GetVMetrics(const nsACString& aFile,
                                         uint16_t aIndex,
                                         StealthBundleVMetrics& aOut) {
-  // Same linear walk as GetPsname above: 133 faces, and the caller only
+  // A linear walk over the manifest faces: 133 faces, and the caller only
   // reaches this for a bundled face (a web font has no shmem face), so the
   // miss case never pays for it.
   for (const auto& faces : mFaces.Values()) {
@@ -548,7 +605,7 @@ bool StealthBundleFontList::GetVMetrics(const nsACString& aFile,
   return false;
 }
 
-// ---- Vertical metrics hooked from gfxFont (fingerprint/fonts/metrics) ----
+// ---- Vertical metrics hooked from gfxFont ----
 
 // STEALTH: host-independent vertical metrics straight from the font's own OS/2
 // sfnt table (FUnits->px), bypassing the platform backend (DWrite/FreeType/CoreText)
@@ -605,8 +662,8 @@ static bool GetStealthBundleVMetrics(gfxFontEntry* aFontEntry,
   }
   // Deliberately NOT gated on IsUserFont(). On Linux the bundle-only branch of
   // gfxFcPlatformFontList::CreateFontEntry loads each face from an in-memory
-  // buffer through FontData - the same machinery a web font uses - so
-  // every bundled face reports IsUserFont() == true. An earlier version of this
+  // buffer (StealthCreateBundleSharedFTFace) - the data-font constructor a web
+  // font uses - so every bundled face reports IsUserFont() == true. An earlier version of this
   // guard rejected all 72 of them for that reason, on the one platform the
   // metrics exist to correct.
   //
@@ -786,6 +843,22 @@ void StealthAppendWindowsFallbackNames(bool aPrefersColor,
   aFontList.AppendElement("Cambria Math");
 }
 
+// The hook of gfxPlatformGtk::GetCommonFallbackFonts passes the presentation;
+// PrefersColor is the function the upstream code below it calls on it.
+void StealthAppendWindowsFallbackNames(FontPresentation aPresentation,
+                                       nsTArray<const char*>& aFontList) {
+  StealthAppendWindowsFallbackNames(PrefersColor(aPresentation), aFontList);
+}
+
+// gfxFontGroup::FindFallbackFaceForChar (gfxTextRun.cpp) asks the same
+// predicate as GlobalFontFallback: StealthMayDeferCmapLoadingCore
+// (StealthFontListHooks.cpp), with the flag read from the font list.
+bool StealthFallbackMayDefer(bool aAsyncPref) {
+  return StealthMayDeferCmapLoadingCore(
+      gfxPlatformFontList::PlatformFontList()->StealthBundleOnly(),
+      aAsyncPref);
+}
+
 /* static */
 StealthBundleFontList* StealthBundleFontList::Get() {
   static StealthBundleFontList* sInstance = []() -> StealthBundleFontList* {
@@ -824,34 +897,23 @@ StealthBundleFontList* StealthBundleFontList::Get() {
 
 bool StealthBundleFontList::ShouldPublishCharacterMap(
     const gfxFontEntry& aEntry) {
-  if (!aEntry.mShmemFace) {
-    // Not a face from the shared list: there is no slot to publish into. This
-    // alone excludes every downloaded @font-face, which is never built from a
-    // fontlist::Face and so never has an mShmemFace.
-    return false;
-  }
-  if (aEntry.mIsLocalUserFont) {
-    // A `src: local()` reference borrows the list's face but carries the
-    // @font-face rule's own weight/stretch/style ranges; its cmap must not
-    // overwrite the slot the list's own face owns.
-    return false;
-  }
-  if (!aEntry.mIsDataUserFont) {
-    // Upstream case: an installed system face, exactly what the old
-    // `!IsUserFont()` test meant to allow.
-    return true;
-  }
-  // Bundle-only: every face in the list is instantiated from its bundle file, so
-  // mIsDataUserFont is true for all of them and the old test rejected the entire
-  // font list. Publishing is what makes the family character map a real union
-  // instead of the deliberate empty "unusable family" map, and therefore what
-  // lets IsFullyInitialized() ever become true.
-  return gfxPlatformFontList::PlatformFontList()->StealthBundleOnly();
+  // Not a face from the shared list: there is no slot to publish into. This
+  // alone excludes every downloaded @font-face, which is never built from a
+  // fontlist::Face and so never has an mShmemFace. For the rest the rule is
+  // the one the hooks of the back ends use (StealthPublishCharacterMap,
+  // StealthFontListHooks.cpp: a src:local() borrow never publishes, an
+  // installed face does, a data face only under bundle-only).
+  return aEntry.mShmemFace &&
+         StealthPublishCharacterMap(&aEntry, !aEntry.IsUserFont());
+}
+
+bool gfxFontEntry::ShouldPublishCharacterMap() const {
+  return StealthBundleFontList::ShouldPublishCharacterMap(*this);
 }
 
 // ---------------------------------------------------------------------------
-// Hooks called from gfxPlatformFontList.cpp (series folder
-// fingerprint/fonts/font-list). Declared in StealthBundleFontList.h.
+// Hooks called from gfxPlatformFontList.cpp. Declared in
+// StealthBundleFontList.h.
 // ---------------------------------------------------------------------------
 
 // Reports one number to about:memory. A free function cannot use
@@ -975,7 +1037,7 @@ void gfxPlatformFontList::RecordFaceNamesFromTable(
 }
 
 void gfxPlatformFontList::ReadFaceNamesForFamily(
-    fontlist::Family* aFamily, bool aNeedFullnamePostscriptNames) {
+    mozilla::fontlist::Family* aFamily, bool aNeedFullnamePostscriptNames) {
   // STEALTH [B317]: a platform that reads names while enumerating (fontconfig)
   // has nothing to do here for its own fonts; the bundle's faces were never
   // enumerated by any platform, so their names are read here, on every one.
@@ -1007,17 +1069,14 @@ void gfxPlatformFontList::ReadFaceNamesForFamily(
 }
 
 // STEALTH [B317]: implemented here for the bundle's faces, on every platform,
-// from the 'name' table of the bundle file; a platform's override delegates
-// here when the font list is bundle-only.
-bool gfxPlatformFontList::ReadFaceNames(const fontlist::Family* aFamily,
-                                        const fontlist::Face* aFace,
-                                        nsCString& aPSName,
-                                        nsCString& aFullName) {
-  // STEALTH [B317]: the bundle's faces, on every platform; the platform's own
-  // faces are its override's business.
-  if (!mStealthBundleOnly) {
-    return false;
-  }
+// from the 'name' table of the bundle file. The stub of
+// gfxPlatformFontList::ReadFaceNames (gfxPlatformFontList.h) calls it when the
+// font list is bundle-only, and a platform's override delegates to that stub;
+// the platform's own faces are its override's business.
+bool gfxPlatformFontList::StealthReadFaceNames(const fontlist::Family* aFamily,
+                                               const fontlist::Face* aFace,
+                                               nsCString& aPSName,
+                                               nsCString& aFullName) {
   gfxFontUtils::AutoHBBlob names(StealthBundleFontList::Get()->GetFaceNameTable(
       nsCString(aFace->mDescriptor.AsString(SharedFontList())), aFace->mIndex));
   if (!names) {
@@ -1030,10 +1089,10 @@ bool gfxPlatformFontList::ReadFaceNames(const fontlist::Family* aFamily,
   return !aPSName.IsEmpty() || !aFullName.IsEmpty();
 }
 
-void StealthGetCommonFallbackFonts(bool aBundleOnly, uint32_t aCh,
-                                   mozilla::intl::Script aRunScript,
-                                   FontPresentation aPresentation,
-                                   nsTArray<const char*>& aOut) {
+bool StealthCommonFallbackFromManifest(bool aBundleOnly, uint32_t aCh,
+                                       mozilla::intl::Script aRunScript,
+                                       FontPresentation aPresentation,
+                                       nsTArray<const char*>& aOut) {
   // This is the list that decides which font renders a character its own font
   // lacks, and it was the last per-platform font decision left.
   // gfxWindowsPlatform answers with a 93-case script switch plus a
@@ -1064,9 +1123,12 @@ void StealthGetCommonFallbackFonts(bool aBundleOnly, uint32_t aCh,
   // gfxWindowsPlatform::GetCommonFallbackFonts so the condition matches the
   // list it selects.
   //
-  // The platform call is the upstream one: it runs when not bundle-only, and
-  // when the manifest has no fallback table (a pre-v4 file; GetCommonFallback
-  // returns false before appending anything).
+  // Mozilla's own platform call has already filled the list when this runs
+  // (gfxPlatformFontList::CommonFontFallback); the hook that calls it
+  // (StealthReplaceCommonFallbackFonts) replaces that list with this one when
+  // this returns true, and keeps it when the manifest has no fallback table (a
+  // pre-v4 file: GetCommonFallback returns false before appending anything) or
+  // the font list is not bundle-only.
   if (aBundleOnly) {
     auto* bundle = StealthBundleFontList::Get();  // never null; it crashes first
     const uint32_t b = aCh >> 8;
@@ -1081,11 +1143,10 @@ void StealthGetCommonFallbackFonts(bool aBundleOnly, uint32_t aCh,
         mozilla::unicode::GetGenCategory(aCh) == nsUGenCategory::kPunctuation;
     if (bundle->GetCommonFallback(int16_t(aRunScript), PrefersColor(aPresentation),
                                   symbolish, aOut)) {
-      return;
+      return true;
     }
   }
-  gfxPlatform::GetPlatform()->GetCommonFallbackFonts(aCh, aRunScript,
-                                                     aPresentation, aOut);
+  return false;
 }
 
 // Stealth: the ONE place that decides whether a fallback search may skip a
@@ -1120,8 +1181,9 @@ bool gfxPlatformFontList::MayDeferCmapLoading() const {
   // text run that needed a fallback face within a family took this early return
   // in the content process. MayDeferCmapLoading is now the single answer for
   // both.
-  return !mStealthBundleOnly &&
-         StaticPrefs::gfx_font_rendering_fallback_async() &&
+  return StealthMayDeferCmapLoadingCore(
+             mStealthBundleOnly,
+             StaticPrefs::gfx_font_rendering_fallback_async()) &&
          !XRE_IsParentProcess();
 }
 
@@ -1175,7 +1237,7 @@ void StealthApplyAlias(bool aBundleOnly, nsACString& aKey) {
 // overhead, which is crippling for DirectWrite on Windows).
 //
 // The SetupFamilyCharMap call that follows in InitializeFamily used to carry
-// `&& !mStealthBundleOnly`, and that deroga was CORRECT for as long as no bundled
+// `&& !mStealthBundleOnly`, and that exemption was CORRECT for as long as no bundled
 // face had a character map: with every face map null, SetupFamilyCharMap takes
 // its "unusable family" branch and stores the EMPTY map deliberately so it will
 // not retry, and from there SearchAllFontsForChar returns on its second line for
@@ -1187,10 +1249,10 @@ void StealthApplyAlias(bool aBundleOnly, nsACString& aKey) {
 // retail Firefox gives 69.97 (Segoe UI Symbol, a family we bundle and could not
 // reach).
 //
-// The deroga is gone because its PREMISE is gone:
+// The exemption is gone because its PREMISE is gone:
 // gfxFontEntry::ShouldPublishCharacterMap now lets a bundled face publish into
 // the shared list, so the union computed there is a real union and not an empty
-// map. What the deroga cost while it stood is the whole reason this changed:
+// map. What the exemption cost while it stood is the whole reason this changed:
 // with no family map, IsFullyInitialized() is false for all 68 families forever,
 // so SearchAllFontsForChar could never reject a family cheaply AND every search
 // re-ran InitializeFamily through IPC because nothing was ever cached. Measured
@@ -1227,13 +1289,6 @@ void StealthLoadMissingCharacterMaps(
   }
 }
 
-void StealthSystemUIFamilies(nsTArray<nsCString>& aFamilies) {
-  // Our persona is always Windows, so `font-family: system-ui` must resolve to
-  // "Segoe UI" on every host - never the host's real menu font (Cantarell on
-  // Linux, San Francisco on macOS). Hardcoded, no external config.
-  aFamilies.AppendElement("Segoe UI"_ns);
-}
-
 // The DECLARED generic table, from zoom.stealth.fonts.generics, as
 // "generic|lang|family" records separated by newlines. It is the ONLY source:
 // an empty pref returns false here and no generic is prepended. The compiled
@@ -1251,7 +1306,7 @@ void StealthSystemUIFamilies(nsTArray<nsCString>& aFamilies) {
 // Maps the standard CSS generics to the bundled Windows fonts, per language
 // group, matching a real Windows install. Returns false for generics we don't
 // force (natural resolution against the bundle) and for system-ui, which
-// StealthSystemUIFamilies handles separately.
+// Mozilla's GetSystemUIFontFamilies computes from the declared ui.font.menu.
 //
 // `cursive` joined the list on 2026-08-07. It had been grouped with the
 // "non-text generics" and left out, and that made it a cross-OS tell: Windows
@@ -1284,6 +1339,14 @@ bool StealthDeclaredGenericFont(StyleGenericFontFamily aGeneric,
     default:
       return false;
   }
+  return StealthDeclaredGenericRow(generic, aLang, aOut);
+}
+
+// The parser of the table: the first column is the generic's name as the pref
+// writes it ("serif", ..., or a keyword that is no StyleGenericFontFamily, such
+// as "-moz-default", the family Mozilla's GetDefaultFontForPlatform asks for).
+bool StealthDeclaredGenericRow(const char* aGeneric, const char* aLang,
+                               nsACString& aOut) {
   nsAutoCString spec;
   {
     auto lock = mozilla::StaticPrefs::zoom_stealth_fonts_generics();
@@ -1292,7 +1355,7 @@ bool StealthDeclaredGenericFont(StyleGenericFontFamily aGeneric,
   if (spec.IsEmpty()) {
     return false;
   }
-  const nsDependentCString wantGeneric(generic);
+  const nsDependentCString wantGeneric(aGeneric);
   const nsDependentCString wantLang(aLang ? aLang : "");
   // Two passes: an exact langgroup match wins over the default row, so the
   // order of the records in the pref cannot change the answer.
@@ -1358,132 +1421,4 @@ void StealthPrependEmojiFamily(bool aBundleOnly,
   if (aBundleOnly) {
     aFamilies.InsertElementAt(0, "Segoe UI Emoji"_ns);
   }
-}
-
-// ---------------------------------------------------------------------------
-// CoreText back end hooks (series folder fingerprint/fonts/font-list), called
-// from CoreTextFontList.cpp.
-// ---------------------------------------------------------------------------
-
-bool StealthDropFamily(bool aBundleOnly,
-                       const nsTHashSet<nsCStringHashKey>& aBundled,
-                       const nsACString& aFamilyName) {
-  return aBundleOnly && !aBundled.Contains(aFamilyName);
-}
-
-bool StealthSetBundledFamilyNames(bool aBundleOnly,
-                                  mozilla::fontlist::FontList* aList) {
-  if (!aBundleOnly || !XRE_IsParentProcess()) {
-    return false;
-  }
-  // Uniform bundle: build the shared family list from our manifest (skipping
-  // the CoreText enumeration; host fonts never enter). Faces are provided
-  // lazily by GetFacesInitDataForFamily.
-  auto* bundle = StealthBundleFontList::Get();  // never null; it crashes first
-  if (!aList) {
-    return false;
-  }
-  nsTArray<Family::InitData> families(bundle->Families().Clone());
-  aList->SetFamilyNames(families);
-  return true;
-}
-
-#ifdef XP_DARWIN
-static void StealthCFStringToUTF16(CFStringRef aSrc, nsAString& aDest) {
-  auto len = CFStringGetLength(aSrc);
-  aDest.SetLength(len);
-  CFStringGetCharacters(aSrc, CFRangeMake(0, len),
-                        reinterpret_cast<UniChar*>(aDest.BeginWriting()));
-}
-
-RefPtr<CTFontEntry> StealthBundledCTFontEntry(
-    Face* aFace, const Family* aFamily, mozilla::fontlist::FontList* aList) {
-  // Instantiate the face straight from its bundle file:
-  // CTFontManagerCreateFontDescriptorsFromData yields one descriptor per face
-  // of a .ttc, so pick the wanted index and wrap its CGFont in a CTFontEntry.
-  auto* bundle = StealthBundleFontList::Get();  // never null; it crashes first
-  nsCString file(aFace->mDescriptor.AsString(aList));
-  // Borrow the ONE cached copy of the file instead of making two more per
-  // face - the same correction §5.2l applied to the DirectWrite path, here on
-  // CoreText. What was here copied in `ReadFaceData` and then copied AGAIN
-  // inside `CFDataCreate`, both per face: `mingliub.ttc` is 35.4 MB with two
-  // faces, so instantiating both cost ~106 MB where 35.4 are enough.
-  //
-  // The header's note that the CoreText path "hands ownership to the platform
-  // object" did not hold for this call site: `CFDataCreate` copies, so the
-  // nsTArray died at scope exit and nobody had taken ownership of anything.
-  //
-  // `kCFAllocatorNull` is the deallocator for the same reason the DirectWrite
-  // borrow is safe, and it is not an optimistic assumption: the blob lives in
-  // `mFileCache`, on a `StealthBundleFontList` that is leaked on purpose
-  // ("lives for the process") and never emptied. The bytes therefore outlive
-  // any CGFont CoreText derives from them, and CFData must NOT free them: they
-  // are not ours, and on a mapped blob they are the file's pages.
-  // `NativeFontResourceMac.cpp` builds a real deallocator instead, correctly -
-  // there the caller owns the bytes.
-  RefPtr<StealthBundleFontList::FileBlob> blob = bundle->GetFaceBlob(file);
-  if (!blob || !blob->Length()) {
-    return nullptr;
-  }
-  AutoCFTypeRef<CFDataRef> cfData(CFDataCreateWithBytesNoCopy(
-      kCFAllocatorDefault, blob->Data(), blob->Length(), kCFAllocatorNull));
-  if (!cfData) {
-    return nullptr;
-  }
-  AutoCFTypeRef<CFArrayRef> descriptors(
-      CTFontManagerCreateFontDescriptorsFromData(cfData));
-  if (!descriptors) {
-    return nullptr;
-  }
-  CFIndex descCount = CFArrayGetCount(descriptors);
-  // Pick the wanted face by PostScript name, NOT by raw array index: Apple
-  // does not document CTFontManagerCreateFontDescriptorsFromData as returning
-  // a .ttc's faces in the collection's file order, so indexing could select
-  // the wrong CJK face. Match kCTFontNameAttribute (the PostScript name)
-  // against the manifest's psname; fall back to the index only if that fails.
-  CTFontDescriptorRef desc = nullptr;
-  nsAutoCString wantPsname;
-  if (bundle->GetPsname(file, aFace->mIndex, wantPsname)) {
-    for (CFIndex i = 0; i < descCount; i++) {
-      auto* d = (CTFontDescriptorRef)CFArrayGetValueAtIndex(descriptors, i);
-      AutoCFTypeRef<CFStringRef> ps(
-          (CFStringRef)CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute));
-      if (!ps) {
-        continue;
-      }
-      nsAutoString ps16;
-      StealthCFStringToUTF16(ps, ps16);
-      if (NS_ConvertUTF16toUTF8(ps16).Equals(wantPsname)) {
-        desc = d;
-        break;
-      }
-    }
-  }
-  if (!desc) {
-    if (aFace->mIndex >= descCount) {
-      return nullptr;
-    }
-    desc = (CTFontDescriptorRef)CFArrayGetValueAtIndex(descriptors,
-                                                       aFace->mIndex);
-  }
-  AutoCFTypeRef<CTFontRef> ctFont(
-      CTFontCreateWithFontDescriptor(desc, 0.0, nullptr));
-  if (!ctFont) {
-    return nullptr;
-  }
-  AutoCFTypeRef<CGFontRef> cgFont(CTFontCopyGraphicsFont(ctFont, nullptr));
-  if (!cgFont) {
-    return nullptr;
-  }
-  nsAutoCString name(aFamily->DisplayName().AsString(aList));
-  return MakeRefPtr<CTFontEntry>(name, cgFont, aFace->mWeight, aFace->mWidth,
-                                 aFace->mStyle, true, false);
-}
-#endif  // XP_DARWIN
-
-void StealthFacesForFamily(const Family* aFamily,
-                           mozilla::fontlist::FontList* aList,
-                           nsTArray<Face::InitData>& aFaces) {
-  StealthBundleFontList::Get()->GetFaces(aFamily->DisplayName().AsString(aList),
-                                         aFaces);
 }

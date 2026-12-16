@@ -10,10 +10,15 @@
 #include <vector>
 
 #include "ClientWebGLContext.h"
+#include "GLContext.h"
+#include "WebGLContext.h"
+#include "js/String.h"
 #include "js/Value.h"
+#include "mozilla/RefPtr.h"
 #include "mozilla/StaticPrefs_webgl.h"
 #include "mozilla/StaticPrefs_zoom.h"
 #include "mozilla/dom/TypedArray.h"
+#include "mozilla/dom/WebGLRenderingContextBinding.h"
 #include "nsDependentSubstring.h"
 
 namespace mozilla {
@@ -159,6 +164,49 @@ bool StealthWebGLParameterOverride(ClientWebGLContext& aCtx, JSContext* aCx,
   return false;
 }
 
+bool StealthWebGLParameterString(const GLenum aPname,
+                                 const bool aDebugRendererInfoEnabled,
+                                 Maybe<std::string>& aAnswer) {
+  switch (aPname) {
+    case LOCAL_GL_RENDERER:
+      return StealthWebGLRendererOverride(aAnswer);
+    case dom::WEBGL_debug_renderer_info_Binding::UNMASKED_RENDERER_WEBGL:
+      return aDebugRendererInfoEnabled &&
+             StealthWebGLUnmaskedRendererOverride(aAnswer);
+    case dom::WEBGL_debug_renderer_info_Binding::UNMASKED_VENDOR_WEBGL:
+      return aDebugRendererInfoEnabled &&
+             StealthWebGLUnmaskedVendorOverride(aAnswer);
+    default:
+      return false;
+  }
+}
+
+bool StealthWebGLParameter(ClientWebGLContext& aCtx, JSContext* aCx,
+                           const GLenum aPname,
+                           JS::MutableHandle<JS::Value> aRetval,
+                           ErrorResult& aRv, const bool aDebug) {
+  if (aDebug || aCtx.IsContextLost()) {
+    return false;
+  }
+  Maybe<std::string> answer;
+  if (!StealthWebGLParameterString(
+          aPname,
+          aCtx.IsExtensionEnabled(WebGLExtensionID::WEBGL_debug_renderer_info),
+          answer)) {
+    return false;
+  }
+  // As Mozilla's StringValue: a string, or null with the error when there is no memory.
+  JSString* const str = JS_NewStringCopyN(aCx, answer->data(), answer->size());
+  if (!str) {
+    aRv.Throw(NS_ERROR_OUT_OF_MEMORY);
+    aRetval.setNull();
+    return true;
+  }
+  aRetval.setString(str);
+  StealthWebGLParameterOverride(aCtx, aCx, aPname, aRetval, aRv);
+  return true;
+}
+
 bool StealthWebGLRendererOverride(Maybe<std::string>& aRet) {
   nsAutoCString stealthRenderer;
   {
@@ -248,6 +296,19 @@ Maybe<webgl::ShaderPrecisionFormat> StealthWebGLShaderPrecision(
   return Nothing();
 }
 
+bool StealthWebGLShaderPrecisionFormat(
+    const GLenum aShaderType, const GLenum aPrecisionType,
+    already_AddRefed<WebGLShaderPrecisionFormatJS>* const aOut) {
+  const auto fake = StealthWebGLShaderPrecision(aShaderType, aPrecisionType);
+  if (!fake) {
+    return false;
+  }
+  // Born with its reference (a RefCounted starts at 0): wrapped without one,
+  // the binding's first release frees it under the JS reflector.
+  *aOut = MakeAndAddRef<WebGLShaderPrecisionFormatJS>(*fake);
+  return true;
+}
+
 Maybe<bool> StealthWebGLExtensionVerdict(const bool aIsWebGL2,
                                          const WebGLExtensionID aExt) {
   auto whitelist = GetStealthExtensionWhitelist(aIsWebGL2);
@@ -265,6 +326,54 @@ bool StealthDeclaredExtension(const bool aIsWebGL2, const WebGLExtensionID aExt,
                               const bool aServed) {
   const auto verdict = StealthWebGLExtensionVerdict(aIsWebGL2, aExt);
   return verdict ? *verdict : aServed;
+}
+
+void StealthDeclareLimits(const WebGLContext& aWebGL, webgl::Limits* aLimits) {
+  StealthDeclareExtensions(aWebGL.IsWebGL2(), aLimits->supportedExtensions);
+}
+
+bool StealthWebGLExtensionServed(const WebGLContext* const aCtx,
+                                 const WebGLExtensionID aExt) {
+  return StealthWebGLExtensionVerdict(aCtx->IsWebGL2(), aExt) == Some(true);
+}
+
+bool StealthWebGLExtensionUnserved(const WebGLContext* const aCtx,
+                                   const WebGLExtensionID aExt) {
+  return !aCtx->IsExtensionSupported(aExt);
+}
+
+bool StealthWebGLDrawBuffersIndexedMissing(const WebGLContext* const aCtx) {
+  return !aCtx->IsExtensionEnabled(WebGLExtensionID::OES_draw_buffers_indexed);
+}
+
+bool StealthWebGLPolygonOffsetClampMissing(const WebGLContext* const aCtx) {
+  return !aCtx->IsExtensionEnabled(WebGLExtensionID::EXT_polygon_offset_clamp);
+}
+
+bool StealthWebGLProvokingVertexMissing(const WebGLContext* const aCtx) {
+  return !aCtx->IsExtensionEnabled(WebGLExtensionID::WEBGL_provoking_vertex);
+}
+
+bool StealthWebGLClipControlMissing(const WebGLContext* const aCtx) {
+  return !aCtx->IsExtensionEnabled(WebGLExtensionID::EXT_clip_control);
+}
+
+void StealthGetUIntegerv(const gl::GLContext* /* aGL, never asked */,
+                         const GLenum aPname, GLuint* const aOut) {
+  // The initial value of the four stencil masks is all ones (GL ES 3.0 spec,
+  // section 4.1.4 and the state tables): a constant of the spec, the same on
+  // every machine. The host GL is never asked, so a driver that trims the
+  // masks to its stencil bits (Mesa: 255) cannot show through.
+  switch (aPname) {
+    case LOCAL_GL_STENCIL_VALUE_MASK:
+    case LOCAL_GL_STENCIL_BACK_VALUE_MASK:
+    case LOCAL_GL_STENCIL_WRITEMASK:
+    case LOCAL_GL_STENCIL_BACK_WRITEMASK:
+      *aOut = UINT32_MAX;
+      return;
+    default:
+      MOZ_CRASH("StealthGetUIntegerv answers only the four stencil masks");
+  }
 }
 
 }  // namespace mozilla

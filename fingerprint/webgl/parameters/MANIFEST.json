@@ -4,11 +4,19 @@
   "dom/canvas/WebGLContextExtensions.cpp",
   "dom/canvas/WebGLContextFramebufferOperations.cpp",
   "dom/canvas/WebGLContextGL.cpp",
-  "dom/canvas/WebGLContextValidate.cpp"
+  "dom/canvas/WebGLContextValidate.cpp",
+  "dom/canvas/gtest/moz.build",
+  "dom/canvas/moz.build"
  ],
  "added": {
   "dom/canvas/StealthWebGLParams.cpp": "100644",
-  "dom/canvas/StealthWebGLParams.h": "100644"
+  "dom/canvas/StealthWebGLParams.h": "100644",
+  "dom/canvas/gtest/TestStealthWebGLParams.cpp": "100644"
+ },
+ "sha256": {
+  "dom/canvas/StealthWebGLParams.cpp": "8751c6f6c2867f2c44aa1edf532523ac032965b053ece7844767515a33d68526",
+  "dom/canvas/StealthWebGLParams.h": "6141e95bd4bf7c0da2542378b4942ebcd70aef2df6665f7bfe4eae50cc251336",
+  "dom/canvas/gtest/TestStealthWebGLParams.cpp": "21858774920670b3e6878765a28da79068052dc76fab94962b288e6044c4da56"
  },
  "inventory": [
   {
@@ -26,17 +34,12 @@
     "zoom.stealth.webgl2.extensions",
     "webgl.sanitize-unmasked-renderer"
    ],
-   "added": 445,
-   "removed": 42,
-   "hunks": 24,
-   "inline_logic_lines": 300,
+   "added": 4,
+   "removed": 0,
+   "hunks": 4,
+   "inline_logic_lines": 0,
    "hookable": "movable",
    "anchor": "ClientWebGLContext::GetParameter, GetShaderPrecisionFormat, ReadPixels (both forms), DoReadPixels, DoReadPixelsAsync, IsSupported, GetSupportedExtensions, BufferParameter; static LookupStealthParamEntry and GetStealthExtensionWhitelist; GetImageBuffer and GetInputStream (toDataURL/toBlob projection); comment-only hunk in GetSurfaceSnapshot",
-   "evidence": [
-    "+    if (LookupStealthParamEntry(intPref, pname, body)) {",
-    "+  if (!noise || aWritten.subrect.IsEmpty() || !aWritten.byteStride) {",
-    "+  auto whitelist = GetStealthExtensionWhitelist(mIsWebGL2);"
-   ],
    "notes": "This one file carries at least five features, and the feature field above only names the main one: webgl-parameters (int, float and int2 overrides in GetParameter), webgl-renderer-vendor (renderer and vendor overrides; when the pref is set the ShouldResistFingerprinting branch is skipped), webgl-shader-precision (override in GetShaderPrecisionFormat), webgl-extension-whitelist (IsSupported and GetSupportedExtensions), and canvas-noise-projection (readPixels, PBO readPixels, toDataURL/toBlob via GetImageBuffer and GetInputStream, and the async snapshot). Split per feature before hooking. The BufferParameter extraction and the DoReadPixels Maybe return are refactors that the projection needs. The extension whitelist pref is re-read and re-parsed on every IsSupported call. The array readPixels projection does one extra read (a rectangle 1px larger); the PBO path does two extra reads (a tight read, then the 1px-larger one inside StealthProjectReadPixels) and then rewrites the buffer with BufferSubData, unbinding the pack buffer during the read and re-binding it afterwards. The async projection lives here, and HTMLCanvasElement must not project it again (cross-file contract stated in HTMLCanvasElement.h). The removed comment about Mozilla plus Base64 vendor randomisation is gone. Code comments include a dated measurement note (2026-08-24).",
    "verifier": {
     "changed": [
@@ -54,15 +57,12 @@
     "zoom.stealth.webgl.extensions",
     "zoom.stealth.webgl2.extensions"
    ],
-   "added": 3,
+   "added": 4,
    "removed": 0,
-   "hunks": 2,
-   "inline_logic_lines": 1,
+   "hunks": 3,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "WebGLContext::IsExtensionSupported, case WEBGL_provoking_vertex (ahead of Mozilla's per-platform policy)",
-   "evidence": [
-    "+      if (StealthWebGLExtensionVerdict(IsWebGL2(), ext) == Some(true)) return true;"
-   ],
    "notes": "The host serves an extension the persona declares wherever its GL has it, ahead of Mozilla's policy (ANGLE or macOS only). The page is told the persona's list on the client side; a declared extension the host refused tripped the assert in ProvokingVertex and took the main process down on Linux (2026-11-07).",
    "verifier": {
     "changed": [],
@@ -74,15 +74,12 @@
    "category": "spoof",
    "feature": "webgl-parameters",
    "prefs": [],
-   "added": 2,
+   "added": 3,
    "removed": 0,
-   "hunks": 1,
-   "inline_logic_lines": 1,
+   "hunks": 2,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "WebGLContext::ColorMask (indexed, OES_draw_buffers_indexed)",
-   "evidence": [
-    "+    if (!IsExtensionEnabled(WebGLExtensionID::OES_draw_buffers_indexed)) return;"
-   ],
    "notes": "An entry point whose extension the host never enabled returns before Mozilla's MOZ_RELEASE_ASSERT, which stays. The persona's list declares extensions the host may refuse by platform policy; until firefox-56 one call from the page aborted the host process (Linux: the main process). Read with symbols 2026-11-07.",
    "verifier": {
     "changed": [],
@@ -94,15 +91,12 @@
    "category": "spoof",
    "feature": "webgl-parameters",
    "prefs": [],
-   "added": 10,
+   "added": 7,
    "removed": 0,
-   "hunks": 5,
-   "inline_logic_lines": 5,
+   "hunks": 6,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "WebGLContext::BlendEquationSeparate / BlendFuncSeparate (indexed), PolygonOffsetClampEXT, ProvokingVertex, ClipControlEXT",
-   "evidence": [
-    "+  if (!IsExtensionEnabled(WebGLExtensionID::WEBGL_provoking_vertex)) return;"
-   ],
    "notes": "An entry point whose extension the host never enabled returns before Mozilla's MOZ_RELEASE_ASSERT, which stays. The persona's list declares extensions the host may refuse by platform policy; until firefox-56 one call from the page aborted the host process (Linux: the main process). Read with symbols 2026-11-07.",
    "verifier": {
     "changed": [],
@@ -114,20 +108,49 @@
    "category": "spoof",
    "feature": "webgl-parameters",
    "prefs": [],
-   "added": 2,
-   "removed": 0,
-   "hunks": 1,
-   "inline_logic_lines": 1,
+   "added": 7,
+   "removed": 4,
+   "hunks": 3,
+   "inline_logic_lines": 4,
    "hookable": "already-hook",
    "anchor": "WebGLContext::InitAndValidateGL (the stencil masks' starting values)",
-   "evidence": [
-    "+  mStencilValueMaskFront = mStencilValueMaskBack = mStencilWriteMaskFront = mStencilWriteMaskBack = UINT32_MAX;"
-   ],
    "notes": "The four stencil masks WebGLContext tracks start at all ones, ANGLE's value on Windows, instead of the driver's (Mesa trims to its stencil bits: 255). Placed after Mozilla's reads and their debug assertions, which stay. What a page sets is unchanged; the driver masks to its own bits either way.",
    "verifier": {
     "changed": [],
     "why": "Written with the hook, 2026-11-01."
    }
+  },
+  {
+   "file": "dom/canvas/gtest/moz.build",
+   "category": "spoof",
+   "feature": "webgl-parameters",
+   "prefs": [
+    "zoom.stealth.webgl.shader_precisions"
+   ],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "after the UNIFIED_SOURCES list (TestWebGLTextureUploadInit.cpp)",
+   "notes": "Builds TestStealthWebGLParams.cpp: the declared shader precision object is held by its references.",
+   "verifier": {
+    "changed": [],
+    "why": "Written with the hook, 2026-11-22."
+   }
+  },
+  {
+   "file": "dom/canvas/moz.build",
+   "category": "build",
+   "feature": "webgl-parameters",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "UNIFIED_SOURCES of dom/canvas (StealthWebGLParams.cpp, after the closing bracket of the list)",
+   "notes": "Registers StealthWebGLParams.cpp, which holds the getParameter overrides read from the declared \"ENUM|VALUE\" pref entries."
   }
  ]
 }

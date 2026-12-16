@@ -1,0 +1,315 @@
+[
+ {
+  "file": "dom/canvas/ClientWebGLContext.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthWebGLReadback.h\"  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_webgl_noise_active.py::test_readpixels_of_a_partial_rectangle_projects_only_what_was_written"
+ },
+ {
+  "file": "dom/canvas/ClientWebGLContext.cpp",
+  "function": "UniquePtr<uint8_t[]> ClientWebGLContext::GetImageBuffer(",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  StealthWebGLProjectReaderSnapshot(*this, snapshot, any);  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_canvas_reads_as_drawn.py::test_a_non_premultiplied_webgl_canvas_reads_the_same_through_todataurl_and_toblob",
+  "anchor": "Mozilla's `if (!snapshot) return ...;` after `RefPtr<gfx::SourceSurface> snapshot = GetSurfaceSnapshot(&any);`",
+  "why": "replaces the surface Mozilla just obtained by the noise-projected one before Mozilla reads its data; `snapshot` is a local and `any` (the alpha type) is an out-parameter that the same GetSurfaceSnapshot call fills, so the initializer cannot be wrapped without passing `any`"
+ },
+ {
+  "file": "dom/canvas/ClientWebGLContext.cpp",
+  "function": "ClientWebGLContext::GetInputStream(",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  StealthWebGLProjectReaderSnapshot(*this, snapshot, any);  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_canvas_reads_as_drawn.py::test_a_non_premultiplied_webgl_canvas_reads_the_same_through_todataurl_and_toblob",
+  "anchor": "Mozilla's `if (!snapshot) return ...;` after `RefPtr<gfx::SourceSurface> snapshot = GetSurfaceSnapshot(&any);`",
+  "why": "replaces the surface Mozilla just obtained by the noise-projected one before Mozilla reads its data; `snapshot` is a local and `any` (the alpha type) is an out-parameter that the same GetSurfaceSnapshot call fills, so the initializer cannot be wrapped without passing `any`"
+ },
+ {
+  "file": "dom/canvas/ClientWebGLContext.cpp",
+  "function": "void ClientWebGLContext::ReadPixels(GLint x, GLint y, GLsizei width,",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  StealthWebGLReadback::ProjectReadPixelsPbo(*this, desc, offset);  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_webgl_noise_active.py::test_readpixels_into_a_pixel_pack_buffer_reads_as_into_an_array",
+  "anchor": "Run<RPROC(ReadPixelsPbo)>(desc, static_cast<uint64_t>(offset));",
+  "why": "G30: it needs the read to have been sent and `desc`, which Mozilla builds from the validated parameters and the pack state; a post-step of a wrapper would run after the validation returns and would have to validate again; it is the last line of the function, the one exception of rule 5"
+ },
+ {
+  "file": "dom/canvas/ClientWebGLContext.cpp",
+  "function": "void ClientWebGLContext::ReadPixels(GLint x, GLint y, GLsizei width,",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "    bool succeeded = StealthDoReadPixels(this, desc, *range);  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "removed": "    bool succeeded = DoReadPixels(desc, *range);",
+  "test": "wrapper:tests/test_webgl_noise_active.py::test_readpixels_of_a_partial_rectangle_projects_only_what_was_written"
+ },
+ {
+  "file": "dom/canvas/ClientWebGLContext.cpp",
+  "function": "bool ClientWebGLContext::DoReadPixels(const webgl::ReadPixelsDesc& desc,",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  StealthWebGLReadback::NoteReadPixels(*this, subrect, byteStride);  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_webgl_noise_active.py::test_readpixels_of_a_partial_rectangle_projects_only_what_was_written",
+  "anchor": "the loop `for (const auto i : IntegerRange(subrect.height))` that copies the rows into the destination",
+  "why": "G5: subrect and byteStride are locals of Mozilla's body that the projection needs after the call returns; they go into the private field mStealthReadPixelsResult, and the signature of DoReadPixels is Mozilla's again; no zeroing before the call is needed on the readPixels(array) road: the field is written at the only `return true` and taken only after a success, on the same thread, with no event-loop turn in between"
+ },
+ {
+  "file": "dom/canvas/ClientWebGLContext.cpp",
+  "function": "ClientWebGLContext::DoReadPixelsAsync() {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "        promise->Resolve(StealthWebGLProjectAsyncSnapshot(*self, std::move(sourceSurface)), __func__);  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "removed": "        promise->Resolve(std::move(sourceSurface), __func__);",
+  "test": "wrapper:tests/test_webgl_noise_active.py::test_a_capturestream_frame_reads_as_todataurl"
+ },
+ {
+  "file": "dom/canvas/ClientWebGLContext.h",
+  "function": "class ClientWebGLContext final : public nsICanvasRenderingContextInternal,",
+  "kind": "add",
+  "form": "member",
+  "line": "  friend struct StealthWebGLReadback;  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_webgl_noise_active.py::test_a_realistic_webgl_render_reads_differently_per_seed"
+ },
+ {
+  "file": "dom/canvas/ClientWebGLContext.h",
+  "function": "class ClientWebGLContext final : public nsICanvasRenderingContextInternal,",
+  "kind": "add",
+  "form": "member",
+  "line": "  mutable webgl::ReadPixelsResult mStealthReadPixelsResult;  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_webgl_noise_active.py::test_readpixels_of_a_partial_rectangle_projects_only_what_was_written"
+ },
+ {
+  "file": "dom/canvas/OffscreenCanvas.cpp",
+  "function": "already_AddRefed<Promise> OffscreenCanvas::ToBlob(JSContext* aCx,",
+  "kind": "rewrite",
+  "form": "wrap-function",
+  "line": "already_AddRefed<gfx::SourceSurface> OffscreenCanvas::GetSurfaceSnapshotAsDrawn(  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "removed": "already_AddRefed<gfx::SourceSurface> OffscreenCanvas::GetSurfaceSnapshot(",
+  "test": "wrapper:tests/test_every_reader_of_a_webgl_canvas_agrees_e2e.py::test_an_offscreen_webgl_canvas_reads_as_its_element_does"
+ },
+ {
+  "file": "dom/canvas/OffscreenCanvas.h",
+  "function": "class OffscreenCanvas final : public DOMEventTargetHelper,",
+  "kind": "add",
+  "form": "wrap-function",
+  "line": "  already_AddRefed<gfx::SourceSurface> GetSurfaceSnapshotAsDrawn(gfxAlphaType* aOutAlphaType = nullptr);  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_every_reader_of_a_webgl_canvas_agrees_e2e.py::test_an_offscreen_webgl_canvas_reads_as_its_element_does"
+ },
+ {
+  "file": "dom/canvas/OffscreenCanvasDisplayHelper.cpp",
+  "function": "OffscreenCanvasDisplayHelper::TransformSurface(gfx::SourceSurface* aSurface,",
+  "kind": "rewrite",
+  "form": "wrap-function",
+  "line": "OffscreenCanvasDisplayHelper::GetSurfaceSnapshotAsDrawn() {  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "removed": "OffscreenCanvasDisplayHelper::GetSurfaceSnapshot() {",
+  "test": "wrapper:tests/test_every_reader_of_a_webgl_canvas_agrees_e2e.py::test_a_transferred_placeholder_reads_noised_like_its_worker"
+ },
+ {
+  "file": "dom/canvas/OffscreenCanvasDisplayHelper.cpp",
+  "function": "already_AddRefed<layers::Image> OffscreenCanvasDisplayHelper::GetAsImage() {",
+  "kind": "rewrite",
+  "form": "wrap-function",
+  "line": "  RefPtr<gfx::SourceSurface> surface = GetSurfaceSnapshotAsDrawn();  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "removed": "  RefPtr<gfx::SourceSurface> surface = GetSurfaceSnapshot();",
+  "test": "wrapper:tests/test_every_reader_of_a_webgl_canvas_agrees_e2e.py::test_a_transferred_placeholder_reads_noised_like_its_worker"
+ },
+ {
+  "file": "dom/canvas/OffscreenCanvasDisplayHelper.h",
+  "function": "class OffscreenCanvasDisplayHelper final {",
+  "kind": "add",
+  "form": "wrap-function",
+  "line": "  already_AddRefed<mozilla::gfx::SourceSurface> GetSurfaceSnapshotAsDrawn();  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_every_reader_of_a_webgl_canvas_agrees_e2e.py::test_a_transferred_placeholder_reads_noised_like_its_worker"
+ },
+ {
+  "file": "dom/canvas/moz.build",
+  "function": "EXPORTS.mozilla.dom += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "EXPORTS.mozilla.dom += [\"StealthCanvasUtils.h\"]  # STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "gtest:StealthCanvasUtils.ProjectsOnlyWebGLAndWebGPU"
+ },
+ {
+  "file": "dom/canvas/moz.build",
+  "function": "SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"StealthCanvasNoise.cpp\"]  # STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_webgl_noise_active.py::test_a_realistic_webgl_render_reads_differently_per_seed"
+ },
+ {
+  "file": "dom/canvas/moz.build",
+  "function": "SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"StealthOffscreenSnapshot.cpp\"]  # STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_every_reader_of_a_webgl_canvas_agrees_e2e.py::test_an_offscreen_webgl_canvas_reads_as_its_element_does"
+ },
+ {
+  "file": "dom/html/HTMLCanvasElement.cpp",
+  "function": "void HTMLCanvasElement::SetFrameCapture(",
+  "kind": "rewrite",
+  "form": "wrap-function",
+  "line": "already_AddRefed<SourceSurface> HTMLCanvasElement::GetSurfaceSnapshotAsDrawn(  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "removed": "already_AddRefed<SourceSurface> HTMLCanvasElement::GetSurfaceSnapshot(",
+  "test": "wrapper:tests/test_every_reader_of_a_webgl_canvas_agrees_e2e.py::test_every_reader_of_a_webgl_canvas_element_reads_the_same_bytes"
+ },
+ {
+  "file": "dom/html/HTMLCanvasElement.cpp",
+  "function": "already_AddRefed<SourceSurface> HTMLCanvasElement::GetSurfaceSnapshot(",
+  "kind": "rewrite",
+  "form": "wrap-function",
+  "line": "    return mOffscreenDisplay->GetSurfaceSnapshotAsDrawn();  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "removed": "    return mOffscreenDisplay->GetSurfaceSnapshot();",
+  "test": "wrapper:tests/test_every_reader_of_a_webgl_canvas_agrees_e2e.py::test_a_transferred_placeholder_reads_noised_like_its_worker"
+ },
+ {
+  "file": "dom/html/HTMLCanvasElement.h",
+  "function": "class HTMLCanvasElement final : public nsGenericHTMLElement,",
+  "kind": "add",
+  "form": "wrap-function",
+  "line": "  already_AddRefed<gfx::SourceSurface> GetSurfaceSnapshotAsDrawn(gfxAlphaType* aOutAlphaType = nullptr, gfx::DrawTarget* aTarget = nullptr);  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_every_reader_of_a_webgl_canvas_agrees_e2e.py::test_every_reader_of_a_webgl_canvas_element_reads_the_same_bytes"
+ },
+ {
+  "file": "dom/html/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"StealthCanvasSnapshot.cpp\"]  # STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_every_reader_of_a_webgl_canvas_agrees_e2e.py::test_every_reader_of_a_webgl_canvas_element_reads_the_same_bytes"
+ },
+ {
+  "file": "dom/webgpu/CanvasContext.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"mozilla/dom/StealthCanvasUtils.h\"  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_webgpu_canvas_readback_is_noised_e2e.py::test_a_webgpu_canvas_reads_noised_through_todataurl_and_toblob"
+ },
+ {
+  "file": "dom/webgpu/CanvasContext.cpp",
+  "function": "mozilla::UniquePtr<uint8_t[]> CanvasContext::GetImageBuffer(",
+  "kind": "add",
+  "form": "rewire",
+  "line": "  snapshot = CanvasUtils::StealthProjectWebGPUSnapshot(this, snapshot.forget());  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_webgpu_canvas_readback_is_noised_e2e.py::test_a_webgpu_canvas_reads_noised_through_todataurl_and_toblob",
+  "anchor": "the check `if (!snapshot) { return ...; }` of Mozilla",
+  "why": "the hook receives the local `snapshot` that Mozilla has just checked; a pure addition as on the baseline"
+ },
+ {
+  "file": "dom/webgpu/CanvasContext.cpp",
+  "function": "NS_IMETHODIMP CanvasContext::GetInputStream(",
+  "kind": "add",
+  "form": "rewire",
+  "line": "  snapshot = CanvasUtils::StealthProjectWebGPUSnapshot(this, snapshot.forget());  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "wrapper:tests/test_webgpu_canvas_readback_is_noised_e2e.py::test_a_webgpu_canvas_reads_noised_through_todataurl_and_toblob",
+  "anchor": "the check `if (!snapshot) { return ...; }` of Mozilla",
+  "why": "the hook receives the local `snapshot` that Mozilla has just checked; a pure addition as on the baseline"
+ },
+ {
+  "file": "gfx/2d/DrawTargetRecording.cpp",
+  "function": "class SourceSurfaceRecording final : public SourceSurface {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "      return StealthProjectOriginal(this, mOriginalSurface->GetDataSurface());  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "removed": "      return mOriginalSurface->GetDataSurface();",
+  "test": "gtest:StealthCanvasProjection.StandInReadsProjected"
+ },
+ {
+  "file": "gfx/2d/DrawTargetRecording.cpp",
+  "function": "class SourceSurfaceRecording final : public SourceSurface {",
+  "kind": "add",
+  "form": "member",
+  "line": "  StealthStandIn mStealth;  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "gtest:StealthCanvasProjection.StandInReadsProjected"
+ },
+ {
+  "file": "gfx/2d/DrawTargetRecording.cpp",
+  "function": "class SourceSurfaceRecording final : public SourceSurface {",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthRecordingProjectedSurface.inc.h\"  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "gtest:StealthCanvasProjection.ProjectedSurfaceRecordsOneEvent",
+  "anchor": "the closing `};` of class SourceSurfaceRecording",
+  "why": "G4: the definition of DrawTargetRecording::StealthProjectedSurface has to see SourceSurfaceRecording, a class local to this .cpp; no macro, no copy: an include in position of a file of ours"
+ },
+ {
+  "file": "gfx/2d/DrawTargetRecording.h",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthCanvasProjection.h\"  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "gtest:StealthCanvasProjection.RefusesARecordingWithoutNoise"
+ },
+ {
+  "file": "gfx/2d/DrawTargetRecording.h",
+  "function": "class DrawTargetRecording final : public DrawTarget {",
+  "kind": "add",
+  "form": "member",
+  "line": "  already_AddRefed<SourceSurface> StealthProjectedSurface(SourceSurface* aSurface, bool aPremultiplied, const StealthCanvasNoise& aNoise);  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "gtest:StealthCanvasProjection.ProjectedSurfaceRecordsOneEvent"
+ },
+ {
+  "file": "gfx/2d/RecordedEvent.h",
+  "function": "class RecordedEvent {",
+  "kind": "add",
+  "form": "member",
+  "line": "    STEALTHPROJECTSURFACE,  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "gtest:StealthCanvasProjection.RecordedEventRoundTrip",
+  "anchor": "ACCESSIBLEID, the last enumerator of Mozilla before LAST",
+  "why": "G3: an enumerator without a value of ours, numbered by the compiler, right before the sentinel LAST; recorded events travel only between processes of the same build"
+ },
+ {
+  "file": "gfx/2d/RecordedEventImpl.h",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthRecordedProjection.h\"  // STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "gtest:StealthCanvasProjection.RecordedEventRoundTrip"
+ },
+ {
+  "file": "gfx/2d/RecordedEventImpl.h",
+  "function": "inline void RecordedAccessibleId::OutputSimpleEventInfo(",
+  "kind": "rewrite",
+  "form": "wrap-function",
+  "line": "#define FOR_EACH_EVENT_MOZILLA(f) /* STEALTH-HOOK(fingerprint/canvas/noise-projection) */ \\",
+  "removed": "#define FOR_EACH_EVENT(f)                                          \\",
+  "test": "gtest:StealthCanvasProjection.RecordedEventRoundTrip"
+ },
+ {
+  "file": "gfx/2d/moz.build",
+  "function": "EXPORTS.mozilla.gfx += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "EXPORTS.mozilla.gfx += [\"StealthCanvasProjection.h\"]  # STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "gtest:StealthCanvasProjection.IsAProjection"
+ },
+ {
+  "file": "gfx/2d/moz.build",
+  "function": "EXPORTS.mozilla.gfx += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "EXPORTS.mozilla.gfx += [\"StealthRecordedProjection.h\"]  # STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "gtest:StealthCanvasProjection.RecordedEventRoundTrip"
+ },
+ {
+  "file": "gfx/2d/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"StealthCanvasProjection.cpp\"]  # STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "gtest:StealthCanvasProjection.IsAProjection"
+ },
+ {
+  "file": "gfx/tests/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"TestStealthCanvasProjection.cpp\"]  # STEALTH-HOOK(fingerprint/canvas/noise-projection)",
+  "test": "gtest:StealthCanvasProjection.IsAProjection"
+ }
+]

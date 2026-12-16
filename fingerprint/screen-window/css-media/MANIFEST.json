@@ -5,6 +5,9 @@
  "added": {
   "layout/style/StealthMediaFeatures.h": "100644"
  },
+ "sha256": {
+  "layout/style/StealthMediaFeatures.h": "d0f39f1a82a9c9be9684caf32d6b45c32d630b33a8139760be0b5682174a2a86"
+ },
  "inventory": [
   {
    "file": "layout/style/nsMediaFeatures.cpp",
@@ -16,17 +19,12 @@
     "zoom.stealth.pointer.primary",
     "zoom.stealth.pointer.all"
    ],
-   "added": 37,
+   "added": 3,
    "removed": 0,
-   "hunks": 4,
-   "inline_logic_lines": 11,
+   "hunks": 2,
+   "inline_logic_lines": 0,
    "hookable": "movable",
    "anchor": "GetDeviceSize (device-size block) and GetPointerCapabilities (stealth branch)",
-   "evidence": [
-    "+    if (w > 0 && h > 0) return CSSPixel::ToAppUnits(CSSIntSize(w, h));",
-    "+  if (mozilla::gfx::StealthEngineActive()) {",
-    "+      mozilla::gfx::StealthAssertDeclarationsComplete();"
-   ],
    "notes": "Two declared sub-features under one file. Device size: returns the declared width/height when both prefs are above 0, with no StealthEngineActive gate (the pointer branch has one: inconsistent, CONFIRMED from the diff); the same ungated pattern is used in dom/base/nsScreen.cpp:93-96, so it is the house pattern for these two prefs rather than a one-off. Pointer capabilities: declared primary and union bitmasks, checked by StealthAssertDeclarationsComplete (StealthDeclarationGate.h, included here). The pointer block (~8 logic lines) is movable behind one call. The comment documents the old compiled Fine|Hover and why it was replaced.",
    "verifier": {
     "changed": [

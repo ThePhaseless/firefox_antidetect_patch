@@ -1,16 +1,62 @@
+diff --git a/gfx/2d/moz.build b/gfx/2d/moz.build
+index 2abc9c45814d6931ad1edcb9daacab750909d597..e18eafe72a563367de6081df7b032ffa15067db2 100644
+--- a/gfx/2d/moz.build
++++ b/gfx/2d/moz.build
+@@ -60,6 +60,7 @@ EXPORTS.mozilla.gfx += [
+     "Types.h",
+     "UserData.h",
+ ]
++EXPORTS.mozilla.gfx += ["StealthRefuse.h"]  # STEALTH-HOOK(platform/declaration-gate)
+ 
+ if CONFIG["MOZ_WIDGET_TOOLKIT"] in ("cocoa", "uikit"):
+     EXPORTS.mozilla.gfx += [
+diff --git a/gfx/thebes/moz.build b/gfx/thebes/moz.build
+index ab172d9588a03526bb904289ee451ab652dbfdaa..0637b85b23dc5ec650ebccc1afa237f334f9f0a0 100644
+--- a/gfx/thebes/moz.build
++++ b/gfx/thebes/moz.build
+@@ -243,6 +243,7 @@ USE_LIBS += [
+ ]
+ 
+ include("/ipc/chromium/chromium-config.mozbuild")
++include("StealthDeclarationGate.mozbuild")  # STEALTH-HOOK(platform/declaration-gate)
+ 
+ FINAL_LIBRARY = "xul"
+ 
+diff --git a/toolkit/xre/nsAppRunner.cpp b/toolkit/xre/nsAppRunner.cpp
+index 003fc8545a7a8940dad6c34c3e15f8eb26928f68..3f0b4c204bbc1c24ecde63d86a52e95f26c7dcb9 100644
+--- a/toolkit/xre/nsAppRunner.cpp
++++ b/toolkit/xre/nsAppRunner.cpp
+@@ -359,6 +359,7 @@ constinit std::unique_ptr<WaylandProxy> gWaylandProxy;
+ 
+ #include "BinaryPath.h"
+ 
++#include "StealthGfxFeatureStatus.h"  // STEALTH-HOOK(platform/declaration-gate)
+ #ifdef FUZZING
+ #  include "FuzzerRunner.h"
+ 
+@@ -6203,6 +6204,8 @@ nsresult XREMain::XRE_mainRun() {
+     // ready in time for early consumers, such as the component loader.
+     mDirProvider.InitializeUserPrefs();
+ 
++    mozilla::gfx::StealthMarkUserPrefsRead();  // STEALTH-HOOK(platform/declaration-gate)
++    mozilla::widget::StealthFireHostGLProbeIfStock();  // STEALTH-HOOK(platform/declaration-gate)
+     // Now that preferences are loaded the profile service may be able to
+     // determine the correct startup profile.
+     mProfileSvc->UpdateCurrentProfile();
 diff --git a/widget/GfxInfoBase.cpp b/widget/GfxInfoBase.cpp
-index 9ebeb94673c98bde3238c03208d6fa9408c21452..1768d2e8a353df6fdeffc692146cbb156100e71a 100644
+index 9ebeb94673c98bde3238c03208d6fa9408c21452..469cee301a37656e89d1d72693912d9670930378 100644
 --- a/widget/GfxInfoBase.cpp
 +++ b/widget/GfxInfoBase.cpp
-@@ -4,6 +4,7 @@
-  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+@@ -40,6 +40,8 @@
+ #include "nsVersionComparator.h"
+ #include "nsXULAppAPI.h"
  
- #include "GfxInfoBase.h"
 +#include "StealthGfxFeatureStatus.h"  // STEALTH-HOOK(platform/declaration-gate)
- 
- #include <mutex>  // std::call_once
- 
-@@ -589,6 +590,7 @@ GfxInfoBase::GetFeatureStatus(int32_t aFeature, nsACString& aFailureId,
++
+ #ifdef MOZ_WIDGET_ANDROID
+ #  include "AndroidBuild.h"
+ #  include "nsContentUtils.h"
+@@ -589,6 +591,7 @@ GfxInfoBase::GetFeatureStatus(int32_t aFeature, nsACString& aFailureId,
      MOZ_ASSERT_UNREACHABLE("Checking retired feature!");
      return NS_ERROR_INVALID_ARG;
    }
@@ -18,7 +64,7 @@ index 9ebeb94673c98bde3238c03208d6fa9408c21452..1768d2e8a353df6fdeffc692146cbb15
  
    // Ignore the gfx.blocklist.all pref on release and beta.
  #if defined(RELEASE_OR_BETA)
-@@ -1232,6 +1234,7 @@ nsresult GfxInfoBase::GetFeatureStatusImpl(
+@@ -1232,6 +1235,7 @@ nsresult GfxInfoBase::GetFeatureStatusImpl(
  NS_IMETHODIMP
  GfxInfoBase::GetFeatureSuggestedDriverVersion(int32_t aFeature,
                                                nsAString& aVersion) {
@@ -26,7 +72,7 @@ index 9ebeb94673c98bde3238c03208d6fa9408c21452..1768d2e8a353df6fdeffc692146cbb15
    nsCString version;
    if (GetPrefValueForDriverVersion(version)) {
      aVersion = NS_ConvertASCIItoUTF16(version);
-@@ -1259,6 +1262,7 @@ GfxInfoBase::GetFeatureSuggestedDriverVersionStr(const nsAString& aFeature,
+@@ -1259,6 +1263,7 @@ GfxInfoBase::GetFeatureSuggestedDriverVersionStr(const nsAString& aFeature,
  
  void GfxInfoBase::EvaluateDownloadedBlocklist(
      nsTArray<RefPtr<GfxDriverInfo>>& aDriverInfo) {
@@ -34,3 +80,44 @@ index 9ebeb94673c98bde3238c03208d6fa9408c21452..1768d2e8a353df6fdeffc692146cbb15
    // If the list is empty, then we don't actually want to call
    // GetFeatureStatusImpl since we will use the static list instead. In that
    // case, all we want to do is make sure the pref is removed.
+diff --git a/widget/gtk/GfxInfo.cpp b/widget/gtk/GfxInfo.cpp
+index cac1557e2f595204473e75e8977055e6a121a810..c8b6fc9524253946ded1b441078aa7098c2c94a7 100644
+--- a/widget/gtk/GfxInfo.cpp
++++ b/widget/gtk/GfxInfo.cpp
+@@ -37,6 +37,8 @@
+ #include "nsWhitespaceTokenizer.h"
+ #include "prenv.h"
+ 
++#include "StealthGfxFeatureStatus.h"  // STEALTH-HOOK(platform/declaration-gate)
++
+ #ifdef MOZ_WAYLAND
+ #  include "nsWaylandDisplay.h"
+ #endif
+@@ -252,6 +254,7 @@ void GfxInfo::GetData() {
+   GfxInfo::FireGLXTestProcess();
+ 
+   GfxInfoBase::GetData();
++  if (gfx::StealthFillGtkGfxInfoWithoutHost(mTestType, mGlxTestError, mAdapterRAM, mIsWayland, mIsXWayland)) return;  // STEALTH-HOOK(platform/declaration-gate)
+ 
+   char* glxData = nullptr;
+   auto free = mozilla::MakeScopeExit([&] { g_free((void*)glxData); });
+@@ -695,6 +698,7 @@ int GfxInfo::FireTestProcess(const nsAString& aBinaryFile, int* aOutPipe,
+ }
+ 
+ bool GfxInfo::FireGLXTestProcess() {
++  if (gfx::StealthNoHostGLProbe()) return false;  // STEALTH-HOOK(platform/declaration-gate)
+   if (sGLXTestPID != 0) {
+     return true;
+   }
+diff --git a/widget/gtk/moz.build b/widget/gtk/moz.build
+index e4be8ea072892ced0d3d6191f2ce122929e3b335..f9d5cbab9ce319df7bc05edcdc1772fcd276b6c1 100644
+--- a/widget/gtk/moz.build
++++ b/widget/gtk/moz.build
+@@ -117,6 +117,7 @@ SOURCES += [
+     "nsNativeThemeGTK.cpp",  # conflicts with X11 headers
+     "nsWindow.cpp",  # conflicts with X11 headers
+ ]
++SOURCES += ["StealthHostGLProbe.cpp"]  # STEALTH-HOOK(platform/declaration-gate)
+ 
+ if CONFIG["MOZ_WAYLAND"]:
+     UNIFIED_SOURCES += [

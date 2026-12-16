@@ -1,30 +1,59 @@
 {
  "modified": [
+  "dom/html/HTMLCanvasElement.h",
+  "layout/base/gtest/moz.build",
   "layout/base/nsLayoutUtils.cpp",
+  "layout/base/nsLayoutUtils.h",
   "layout/painting/nsImageRenderer.cpp",
   "widget/nsBaseDragService.cpp",
   "widget/windows/TaskbarPreview.cpp"
  ],
  "added": {
-  "dom/base/StealthCanvasAsDrawn.h": "100644",
-  "layout/base/StealthSurfaceFlags.h": "100644"
+  "layout/base/StealthSurfaceFlags.h": "100644",
+  "layout/base/gtest/TestStealthSurfaceFlags.cpp": "100644"
+ },
+ "sha256": {
+  "layout/base/StealthSurfaceFlags.h": "73b2e5d7cc7c4c5105619645a90f3e8c5972f4f6671d1d001b39993236ce39fa",
+  "layout/base/gtest/TestStealthSurfaceFlags.cpp": "167864808e721df769c16c0236bdb7b8db500bc686bd83630a7c23c6b3a3edbd"
  },
  "inventory": [
+  {
+   "file": "dom/html/HTMLCanvasElement.h",
+   "category": "spoof",
+   "feature": "canvas-as-drawn-readers",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "class HTMLCanvasElement (members, after the declaration of the snapshot function above it, before SurfaceSnapshotPromise)",
+   "notes": "Declares the member StealthGetSurfaceSnapshot(aSurfaceFlags, aOutAlphaType, aTarget), defined inline in our StealthSurfaceFlags.h: it takes the canvas as drawn when the caller set kStealthSfeAsDrawn, else Mozilla's GetSurfaceSnapshot, with the same arguments."
+  },
+  {
+   "file": "layout/base/gtest/moz.build",
+   "category": "juggler",
+   "feature": "canvas-as-drawn-readers",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "UNIFIED_SOURCES of layout/base/gtest (TestStealthSurfaceFlags.cpp, after the TestStealthJugglerMouseAck.cpp line)",
+   "notes": "Registers the gtest TestStealthSurfaceFlags.cpp: the as-drawn flag is on no bit of Mozilla's SFE flags and is wanted for itself and nothing else."
+  },
   {
    "file": "layout/base/nsLayoutUtils.cpp",
    "category": "spoof",
    "feature": "canvas-as-drawn-readers",
    "prefs": [],
-   "added": 4,
+   "added": 3,
    "removed": 1,
-   "hunks": 1,
-   "inline_logic_lines": 2,
+   "hunks": 2,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "nsLayoutUtils::SurfaceFromElement(HTMLCanvasElement*, uint32_t, RefPtr<DrawTarget>&)",
-   "evidence": [
-    "+      (aSurfaceFlags & SFE_AS_DRAWN)",
-    "+          ? aElement->GetSurfaceSnapshotAsDrawn(pAlphaType, aTarget)"
-   ],
    "notes": "Callers with SFE_AS_DRAWN get GetSurfaceSnapshotAsDrawn (no canvas noise); all others keep GetSurfaceSnapshot. The dependency CHECKED: HTMLCanvasElement::GetSurfaceSnapshotAsDrawn is declared at dom/html/HTMLCanvasElement.h:242 and defined at dom/html/HTMLCanvasElement.cpp:1566, both in the modified list.",
    "verifier": {
     "changed": [
@@ -35,20 +64,33 @@
    }
   },
   {
+   "file": "layout/base/nsLayoutUtils.h",
+   "category": "spoof",
+   "feature": "canvas-as-drawn-readers",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "class nsLayoutUtils, after the SurfaceFromElement(HTMLCanvasElement*, ...) declaration",
+   "notes": "Declares the template through which the two readers that show a canvas ask for its snapshot as drawn; the definition is in our own file.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
    "file": "layout/painting/nsImageRenderer.cpp",
    "category": "spoof",
    "feature": "canvas-as-drawn-readers",
    "prefs": [],
    "added": 3,
    "removed": 1,
-   "hunks": 1,
-   "inline_logic_lines": 2,
+   "hunks": 2,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "nsImageRenderer::PrepareImage",
-   "evidence": [
-    "-    mImageElementSurface = nsLayoutUtils::SurfaceFromElement(paintElement);",
-    "+        paintElement, nsLayoutUtils::SFE_AS_DRAWN);"
-   ],
    "notes": "-moz-element painting takes the as-drawn path, so the element is shown without canvas noise, like on screen. Category spoof because what it renders is what a page sees.",
    "verifier": {
     "changed": [
@@ -62,16 +104,12 @@
    "category": "other",
    "feature": "canvas-snapshot-readback",
    "prefs": [],
-   "added": 2,
+   "added": 1,
    "removed": 1,
    "hunks": 1,
-   "inline_logic_lines": 1,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "nsBaseDragSession::DrawDragForImage (hunk header line 1139)",
-   "evidence": [
-    "-    *aSurface = aCanvas->GetSurfaceSnapshot();",
-    "+    *aSurface = aCanvas->GetSurfaceSnapshotAsDrawn();"
-   ],
    "notes": "Not spoof: GetSurfaceSnapshot applies CanvasUtils::StealthProjectSnapshot noise for WebGL/WebGPU contexts (dom/canvas/OffscreenCanvasDisplayHelper.cpp:459-478) and GetSurfaceSnapshotAsDrawn (line 481) skips it, so the drag image / taskbar preview show the real pixels; a page cannot read either. Companion of the canvas-noise feature, no page-visible effect.",
    "verifier": {
     "changed": [
@@ -85,16 +123,12 @@
    "category": "other",
    "feature": "canvas-snapshot-readback",
    "prefs": [],
-   "added": 2,
+   "added": 1,
    "removed": 1,
    "hunks": 1,
-   "inline_logic_lines": 1,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "TaskbarPreviewCallback::Done (hunk header line 332)",
-   "evidence": [
-    "-  RefPtr<gfx::SourceSurface> source = canvas->GetSurfaceSnapshot();",
-    "+  RefPtr<gfx::SourceSurface> source = canvas->GetSurfaceSnapshotAsDrawn();"
-   ],
    "notes": "Not spoof: GetSurfaceSnapshot applies CanvasUtils::StealthProjectSnapshot noise for WebGL/WebGPU contexts (dom/canvas/OffscreenCanvasDisplayHelper.cpp:459-478) and GetSurfaceSnapshotAsDrawn (line 481) skips it, so the drag image / taskbar preview show the real pixels; a page cannot read either. Companion of the canvas-noise feature, no page-visible effect.",
    "verifier": {
     "changed": [

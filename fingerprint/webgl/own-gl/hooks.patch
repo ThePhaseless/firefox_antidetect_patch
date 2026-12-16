@@ -1,0 +1,50 @@
+diff --git a/gfx/gl/GLContextProviderLinux.cpp b/gfx/gl/GLContextProviderLinux.cpp
+index 87bfa48d504268ce4e728c9ade75ae7a63a60736..80a63a082507565f8692b3c3e0442bef7f571e1e 100644
+--- a/gfx/gl/GLContextProviderLinux.cpp
++++ b/gfx/gl/GLContextProviderLinux.cpp
+@@ -6,6 +6,8 @@
+ #include "mozilla/gfx/gfxVars.h"
+ #include "prenv.h"
+ 
++#include "StealthOwnGL.h"  // STEALTH-HOOK(fingerprint/webgl/own-gl)
++
+ namespace mozilla::gl {
+ 
+ using namespace mozilla::gfx;
+@@ -33,6 +35,7 @@ already_AddRefed<GLContext> GLContextProviderLinux::CreateForCompositorWidget(
+ /*static*/
+ already_AddRefed<GLContext> GLContextProviderLinux::CreateHeadless(
+     const GLContextCreateDesc& desc, nsACString* const out_failureId) {
++  if (StealthOwnGLRequired()) return StealthOwnGLCreateHeadless(desc, out_failureId);  // STEALTH-HOOK(fingerprint/webgl/own-gl)
+   if (gfxVars::UseEGL() ||
+       bool(desc.flags & CreateContextFlags::FORBID_HARDWARE)) {
+     // We request EGL if software is required, because we don't know
+diff --git a/gfx/gl/GLLibraryEGL.cpp b/gfx/gl/GLLibraryEGL.cpp
+index 470d9645a892f271545504ec906ddddd2fcd86af..3aff3b2f73eace1a598cfdc8670d2386cca31828 100644
+--- a/gfx/gl/GLLibraryEGL.cpp
++++ b/gfx/gl/GLLibraryEGL.cpp
+@@ -46,6 +46,8 @@
+ 
+ #include <mutex>  // for call_once
+ 
++#include "StealthOwnGL.h"  // STEALTH-HOOK(fingerprint/webgl/own-gl)
++
+ namespace mozilla {
+ namespace gl {
+ 
+@@ -521,6 +523,7 @@ bool GLLibraryEGL::Init(nsACString* const out_failureId) {
+   MOZ_RELEASE_ASSERT(!mSymbols.fTerminate);
+ 
+   mozilla::ScopedGfxFeatureReporter reporter("EGL");
++  if (StealthOwnGLRefused(&mEGLLibrary, &mGLLibrary, out_failureId)) return false;  // STEALTH-HOOK(fingerprint/webgl/own-gl)
+ 
+ #ifdef XP_WIN
+   if (!mEGLLibrary) {
+@@ -962,6 +965,7 @@ std::shared_ptr<EglDisplay> GLLibraryEGL::CreateDisplay(
+ std::shared_ptr<EglDisplay> GLLibraryEGL::CreateDisplayLocked(
+     const EGLCreateDisplayFlags& aFlags, nsACString* const out_failureId,
+     const StaticMutexAutoLock& aProofOfLock) {
++  if (StealthOwnGLRequired()) return StealthOwnGLSurfacelessDisplay(*this, aProofOfLock);  // STEALTH-HOOK(fingerprint/webgl/own-gl)
+   std::shared_ptr<EglDisplay> ret;
+ 
+   MOZ_ASSERT(!(aFlags.mForceAccel && aFlags.mForceSoftware),

@@ -4,20 +4,28 @@ The layout is one folder per feature, grouped by what the feature does:
 
     platform/     the build, the branding, the repo's own tooling
     stillborn/    Firefox services we kill at birth (updater, telemetry, ...)
-    network/      proxies, SOCKS, DNS
+    network/      proxies, SOCKS, DoH
     automation/   what the Juggler protocol needs from Gecko
     fingerprint/  what a page can observe, one folder per surface
     port/         fixes tied to one Firefox version, each with its reason to expire
 
 GROUP_ORDER is also the order the series is applied in.
 
-FEATURES maps the feature names of the inventory (tools/inventory.json, one
-record per Mozilla file we modify) to their folder. OWN_FILES maps the files we add
-to Firefox's tree, by path, to the folder that owns them.
+FEATURES maps the feature names of the inventory (the `inventory` of each folder's MANIFEST.json, one
+record per Mozilla file the folder holds lines of) to their folder. The files we add to Firefox's tree have no table:
+the folder that holds `<folder>/src/<path>` owns it (own_file_folder); a file the series has not seen yet is
+placed once, by `export --own <path>=<folder>`.
 """
 from __future__ import annotations
 
 import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from failure import fail  # noqa: E402
+
+RULE = "series-01-export-is-the-only-writer"      # layout.py is one of the files edited by hand; the export stops until it names the owner
 
 GROUP_ORDER = ["platform", "stillborn", "network", "automation", "fingerprint", "port"]
 
@@ -30,6 +38,7 @@ FEATURES = {
     "hidden-desktop-window-capture": "platform/hidden-desktop",
     "script-cache-adopt-written": "platform/script-cache",
     "startup-cache-foreground-writes": "platform/startup-cache",
+    "wr-shared-fonts-cleared-with-namespace": "platform/webrender-memory",
     "untrusted-modules-own-binaries": "platform/untrusted-modules",
     "gfx-feature-status-declared": "platform/declaration-gate",
     "stealth-prefs-content-sync": "platform/prefs",
@@ -38,18 +47,26 @@ FEATURES = {
     "stealth-pref-defaults": "platform/prefs",
     "vsdownload-download-watchdog": "platform/build-tools",
     "win-long-build-paths": "platform/build-tools",
+    # platform: commits of Mozilla's repository carried before the tag has them
+    "fontconfig-face-index": "platform/backports/fontconfig-face-index",
+    # platform: commits of mozilla/glean carried before the glean-core Mozilla vendors has them
+    "glean-init-shutdown-race": "platform/backports/glean-init-shutdown-race",
     # stillborn
     "updater-refuses": "stillborn/updater",
     "pingsender-session-route": "stillborn/telemetry",
     "api-keys-declared": "stillborn/api-keys",
+    "security-state-declared": "stillborn/security-state",
     # network
+    "ipv6-literal-connect": "network/ipv6-literal",
     "proxy-udp-egress": "network/proxy-udp",
-    "socks-udp-h3": "network/socks-udp-h3",
+    "system-proxy-default-off": "network/proxy",
     "socks-credentials": "network/socks",
-    "dns-no-local-resolution": "network/dns",
+    "doh-trr-context": "network/doh",
+    "geolocation-no-host-provider": "fingerprint/geolocation/no-host-provider",
     # automation
     "juggler-build": "automation/juggler",
     "juggler-prefs": "automation/juggler",
+    "juggler-frame-crash-context": "automation/juggler",
     "bypass-csp": "automation/bypass-csp",
     "closed-shadowroot-automation-access": "automation/shadow-root",
     "shadow-root-sandbox-access": "automation/shadow-root",
@@ -98,6 +115,7 @@ FEATURES = {
     "webgl-parameters": "fingerprint/webgl/parameters",
     "webgl-shader-output-language": "fingerprint/webgl/shader-language",
     "webgl-multisample": "fingerprint/webgl/multisample",
+    "webgl-own-gl": "fingerprint/webgl/own-gl",
     # fingerprint: audio, media
     "audio-context-values": "fingerprint/audio/context-values",
     "audio-fingerprint-noise": "fingerprint/audio/noise",
@@ -112,8 +130,7 @@ FEATURES = {
     "webgpu-adapter-declaration": "fingerprint/webgpu/adapter-declaration",
     "webgpu-external-texture-vulkan": "fingerprint/webgpu/external-texture-vulkan",
     # fingerprint: webrtc
-    "webrtc-ice-candidates": "fingerprint/webrtc/ice-candidates",
-    "webrtc-stealth-bridge": "fingerprint/webrtc/ice-candidates",
+    "webrtc-declared-network": "fingerprint/webrtc/declared-network",
     # fingerprint: screen and window
     "screen-metrics": "fingerprint/screen-window/screen",
     "window-geometry": "fingerprint/screen-window/geometry",
@@ -137,6 +154,7 @@ FEATURES = {
     # fingerprint: input
     "input-event-birth": "fingerprint/input/event-birth",
     "synthetic-input-latency": "fingerprint/input/latency",
+    "host-pointer-ignored": "fingerprint/input/host-pointer",
     # fingerprint: what scripts can read about the engine
     "stealth-branding-redirect": "fingerprint/js-surface/branding",
     "debugger-invisible-attach": "fingerprint/js-surface/debugger",
@@ -145,148 +163,58 @@ FEATURES = {
     "eval-introduction-name": "fingerprint/js-surface/eval-name",
     "blob-native-endings": "fingerprint/js-surface/line-endings",
     "plaintext-linebreak": "fingerprint/js-surface/line-endings",
+    "gzip-os-code": "fingerprint/js-surface/gzip-os-code",
 }
 
-# Files we add to Firefox's tree, first match wins.
-OWN_FILES = [
-    (r"^build/stealth_check_build_files\.", "platform/build-tools"),
-    (r"^build/stealth_check_sources\.", "platform/build-tools"),
-    (r"^modules/libpref/test/test_stealth_prefs_declared_once\.", "platform/prefs"),
-    (r"^browser/fonts/StealthFonts\.", "fingerprint/fonts/bundle"),
-    (r"^modules/libpref/init/StealthPrefs\.", "platform/prefs"),
-    (r"^modules/libpref/init/StealthPrefList\.", "platform/prefs"),
-    (r"^gfx/tests/gtest/TestStealthFcFontList\.", "fingerprint/fonts/font-list"),
-    (r"^gfx/thebes/StealthFcFontList\.", "fingerprint/fonts/font-list"),
-    (r"^dom/canvas/StealthWebGLReadback\.", "fingerprint/canvas/noise-projection"),
-    (r"^dom/canvas/StealthWebGLParams\.", "fingerprint/webgl/parameters"),
-    (r"^gfx/gl/StealthGLMultisample\.", "fingerprint/webgl/multisample"),
-    (r"^gfx/gl/gtest/TestStealthGLMultisample\.cpp$", "fingerprint/webgl/multisample"),
-    (r"^toolkit/xre/dllservices/StealthOwnBinaries\.", "platform/untrusted-modules"),
-    (r"^js/xpconnect/loader/StealthScriptCache\-inl\.", "platform/script-cache"),
-    (r"^toolkit/components/urlformatter/tests/unit/test_stealth_apikeys\.", "stillborn/api-keys"),
-    (r"^toolkit/components/urlformatter/StealthApiKeys\.sys\.", "stillborn/api-keys"),
-    (r"^juggler/tests/pingsender_route_lives_in_our_file\.test\.", "stillborn/telemetry"),
-    (r"^toolkit/components/telemetry/app/StealthPingsender\.sys\.", "stillborn/telemetry"),
-    (r"^toolkit/mozapps/update/StealthUpdate\.sys\.", "stillborn/updater"),
-    (r"^juggler/tests/updater_refuses_what_follows_the_check\.test\.", "stillborn/updater"),
-    (r"^third_party/libwebrtc/modules/desktop_capture/win/StealthWindowInputDesktop\.", "platform/hidden-desktop"),
-    (r"^netwerk/protocol/http/StealthInterception\.", "automation/network-interception"),
-    (r"^netwerk/dns/StealthDNSDeclaration\.", "network/dns"),
-    (r"^js/src/debugger/StealthDebugger\.", "fingerprint/js-surface/debugger"),
-    (r"^gfx/thebes/StealthDesignMetrics\.", "fingerprint/fonts/metrics"),
-    (r"^gfx/thebes/StealthTextMeasuring\.", "fingerprint/fonts/metrics"),
-    (r"^gfx/tests/gtest/TestStealthFontMetrics\.cpp$", "fingerprint/fonts/metrics"),
-    (r"^gfx/thebes/StealthTextQuality\.", "fingerprint/fonts/metrics"),
-    (r"^dom/serviceworkers/StealthWorkerDeclaration\.", "fingerprint/locale-time/workers"),
-    (r"^dom/security/StealthBypassCSP\.", "automation/bypass-csp"),
-    (r"^dom/media/webrtc/transport/nr_stealth_proxy_udp\.", "network/proxy-udp"),
-    (r"^dom/media/webrtc/jsapi/StealthIceGathering\.", "fingerprint/webrtc/ice-candidates"),
-    (r"^docshell/base/StealthNavigation\.", "automation/navigation"),
-    (r"^docshell/base/StealthDocShellAttrs\.", "automation/docshell-attrs"),
-    (r"^dom/canvas/StealthCanvasTextMetrics\.", "fingerprint/canvas/text-metrics"),
-    (r"^toolkit/xre/StealthPipeStdio\.", "automation/pipe"),
-    (r"^layout/base/StealthJugglerAck\.", "automation/input"),
-    (r"^js/xpconnect/wrappers/StealthHybridXray\.", "automation/hybrid-xrays"),
-    (r"^dom/canvas/StealthOffscreenSnapshot\.", "fingerprint/canvas/noise-projection"),
-    (r"^dom/base/test/gtest/TestStealthInputEventBirth\.", "fingerprint/input/event-birth"),
-    (r"^dom/base/StealthCanvasAsDrawn\.", "fingerprint/canvas/as-drawn"),
-    (r"^layout/base/StealthSurfaceFlags\.", "fingerprint/canvas/as-drawn"),
-    (r"^dom/base/StealthJugglerInput\.", "automation/input"),
-    (r"^dom/base/StealthJugglerEventId\.", "automation/input"),
-    (r"^dom/base/StealthInputEventBirth\.", "fingerprint/input/event-birth"),
-    (r"^netwerk/base/StealthSocksUdp\.", "network/proxy-udp"),
-    (r"^uriloader/exthandler/StealthDownloadInterceptor\.", "automation/downloads"),
-    (r"^uriloader/exthandler/StealthDownloadIntercept\.", "automation/downloads"),
-    (r"^toolkit/components/windowwatcher/StealthWindowPlacement\.", "fingerprint/screen-window/popup-position"),
-    (r"^toolkit/components/windowwatcher/JugglerWindowSize\.", "automation/window-size"),
-    (r"^toolkit/components/telemetry/pings/StealthPingsenderRoute\.sys\.", "stillborn/telemetry"),
-    (r"^scripts/ci/test_stealth_download_watchdog\.", "platform/build-tools"),
-    (r"^third_party/python/vsdownload/stealth_download_watchdog\.", "platform/build-tools"),
-    (r"^security/sandbox/win/src/sandboxbroker/StealthSandboxBranding\.", "fingerprint/js-surface/branding"),
-    (r"^netwerk/test/browser/browser_stealth_accept_language_list\.", "fingerprint/locale-time/accept-language"),
-    (r"^netwerk/protocol/http/StealthH3Proxy\.", "network/socks-udp-h3"),
-    (r"^netwerk/test/gtest/TestStealthSocksCredentials\.", "network/socks"),
-    (r"^netwerk/base/StealthSocksCredentials\.", "network/socks"),
-    (r"^layout/style/StealthMediaFeatures\.", "fingerprint/screen-window/css-media"),
-    (r"^js/src/vm/StealthStackFrames\.", "fingerprint/js-surface/stack-frames"),
-    (r"^gfx/2d/StealthRecordedProjection\.", "fingerprint/canvas/noise-projection"),
-    (r"^dom/workers/StealthWorkerDeclaration\.", "fingerprint/locale-time/workers"),
-    (r"^dom/media/webspeech/synth/test/test_stealth_voices\.", "fingerprint/media/speech-voices"),
-    (r"^dom/media/webspeech/synth/StealthSpeechVoice\.", "fingerprint/media/speech-voices"),
-    (r"^dom/media/webspeech/synth/StealthSpeechVoices\.", "fingerprint/media/speech-voices"),
-    (r"^dom/media/StealthMediaEnumeration\.", "fingerprint/media/enumeration"),
-    (r"^dom/webgpu/StealthWebGPUDeclaration\.", "fingerprint/webgpu/adapter-declaration"),
-    (r"^gfx/idwr/", "fingerprint/fonts/idwr"),
-    (r"^gfx/tests/gtest/TestStealthWebGPUDeclaration\.", "fingerprint/webgpu/adapter-declaration"),
-    (r"^gfx/wgpu_bindings/src/stealth_webgpu_adapter\.rs$", "fingerprint/webgpu/adapter-declaration"),
-    (r"^gfx/wgpu_bindings/src/stealth_webgpu_env\.rs$", "fingerprint/webgpu/adapter-declaration"),
-    (r"^gfx/wgpu_bindings/src/stealth_external_texture\.rs$", "fingerprint/webgpu/external-texture-vulkan"),
-    (r"^gfx/tests/gtest/TestStealthWebGPUExternalTexture\.cpp$", "fingerprint/webgpu/external-texture-vulkan"),
-    # A file upstream added, carried by the backport (its BACKPORT.json).
-    (r"^third_party/rust/naga/src/common/external_texture\.rs$", "fingerprint/webgpu/external-texture-vulkan"),
-    (r"^dom/html/StealthCanvasSnapshot\.", "fingerprint/canvas/noise-projection"),
-    (r"^dom/canvas/StealthWebGLShaderLanguage\.", "fingerprint/webgl/shader-language"),
-    (r"^dom/canvas/StealthCanvasNoise\.", "fingerprint/canvas/noise-projection"),
-    (r"^dom/base/test/browser_stealth_language_workers\.", "fingerprint/locale-time/workers"),
-    (r"^docshell/base/StealthNavigationEvents\.", "automation/navigation"),
-    (r"^browser/components/tests/unit/test_stealth_launch_counter\.", "platform/launch-counter"),
-    (r"^browser/components/StealthLaunchCounter\.sys\.", "platform/launch-counter"),
-    (r"^browser/app/winlauncher/StealthJugglerPipe\.", "automation/pipe"),
-    (r"^juggler/", "automation/juggler"),
-    (r"^browser/fonts/", "fingerprint/fonts/bundle"),
-    (r"^gfx/thebes/StealthBundleFontList\.", "fingerprint/fonts/bundle"),
-    (r"^gfx/thebes/StealthDWriteFontList\.", "fingerprint/fonts/bundle"),
-    (r"^gfx/thebes/StealthDeclarationGate\.", "platform/declaration-gate"),
-    (r"^gfx/2d/StealthRefuse\.h$", "platform/declaration-gate"),
-    (r"^gfx/thebes/StealthGfxFeatureStatus\.", "platform/declaration-gate"),
-    (r"^gfx/thebes/gtest/(moz\.build|TestStealthGfxFeatureStatus\.cpp|TestStealthScaleDeclaration\.cpp)$", "platform/declaration-gate"),
-    (r"^gfx/2d/StealthCanvasProjection\.", "fingerprint/canvas/noise-projection"),
-    (r"^gfx/tests/gtest/TestStealthCanvasProjection\.cpp$", "fingerprint/canvas/noise-projection"),
-    (r"^gfx/2d/StealthGlyphCoverage\.", "fingerprint/fonts/metrics"),
-    (r"^gfx/tests/gtest/TestStealthTextQuality\.cpp$", "fingerprint/fonts/metrics"),
-    (r"^gfx/tests/gtest/TestStealthBundledCollection\.cpp$", "fingerprint/fonts/font-list"),
-    (r"^toolkit/xre/dllservices/tests/gtest/TestStealthOwnBinaries\.cpp$", "platform/untrusted-modules"),
-    (r"^dom/base/StealthSessionDeclaration\.", "fingerprint/locale-time/session-declaration"),
-    (r"^dom/base/StealthShadowRoot\.", "automation/shadow-root"),
-    (r"^intl/locale/StealthSessionPrefs\.", "fingerprint/locale-time/session-declaration"),
-    (r"^js/xpconnect/src/StealthSandbox\.", "automation/hybrid-xrays"),
-    (r"^dom/quota/StealthQuotaEstimate\.", "fingerprint/hardware/storage-quota"),
-    (r"^dom/media/webaudio/StealthAudioNoise\.", "fingerprint/audio/noise"),
-    (r"^dom/media/gtest/TestStealthAudioNoise\.", "fingerprint/audio/noise"),
-    (r"^dom/media/gtest/TestStealthMediaDeclaration\.", "fingerprint/media/decode-declaration"),
-    (r"^dom/quota/test/gtest/TestStealthQuotaEstimate\.", "fingerprint/hardware/storage-quota"),
-    (r"^dom/base/StealthWindowGeometry\.", "fingerprint/screen-window/geometry"),
-    (r"^dom/events/test/gtest/TestStealthWindowGeometry\.cpp$", "fingerprint/screen-window/geometry"),
-    (r"^widget/StealthFullscreen\.", "fingerprint/screen-window/geometry"),
-    (r"^widget/gtk/StealthFullscreenGtk\.cpp$", "fingerprint/screen-window/geometry"),
-    (r"^widget/windows/StealthFullscreenWin\.", "fingerprint/screen-window/geometry"),
-    (r"^widget/tests/gtest/TestStealthFullscreen\.cpp$", "fingerprint/screen-window/geometry"),
-    (r"^dom/events/StealthScreenCoords\.", "fingerprint/screen-window/geometry"),
-    (r"^dom/media/StealthMediaDeclaration\.", "fingerprint/media/decode-declaration"),
-    (r"^dom/media/webrtc/transport/nr_stealth_bridge\.", "fingerprint/webrtc/ice-candidates"),
-    (r"^third_party/libwebrtc/api/location\.h$", "fingerprint/webrtc/ice-candidates"),
-    (r"^netwerk/protocol/res/StealthBranding\.", "fingerprint/js-surface/branding"),
-    (r"^netwerk/socket/nsSOCKSUDPIOLayer\.", "network/socks-udp-h3"),
-    (r"^browser/config/", "platform/release"),
-    (r"^\.mozconfig$", "platform/build-config"),
-    (r"^STEALTH_BRANCH_README\.md$", "platform/repo"),
-    (r"^scripts/", "platform/ci"),
-    (r"^\.github/", "platform/ci"),
-]
+
+def folders_on_disk(root: Path) -> list:
+    """The folders of a series laid out as `root/<group>/.../MANIFEST.json`, sorted (a MANIFEST.json under a src/ is a file of ours, not a folder)."""
+    root = Path(root)
+    return sorted(str(p.parent.relative_to(root)).replace("\\", "/")
+                  for p in root.glob("*/**/MANIFEST.json")
+                  if p.relative_to(root).parts[0] in GROUP_ORDER and "src" not in p.relative_to(root).parts)
 
 
-def own_file_folder(path: str) -> str:
-    for pattern, folder in OWN_FILES:
-        if re.search(pattern, path):
-            return folder
-    raise KeyError("no folder owns our file %s: add it to OWN_FILES" % path)
+def src_owners(root: Path) -> tuple:
+    """Who owns each file of ours, read from the series itself: `<folder>/src/<path>` IS the file, so the folder that holds it owns it.
+    -> ({path: folder}, [(path, folder, other folder)]): the second list is a path under the src/ of two folders (a failure of `check`)."""
+    owner, twice = {}, []
+    for folder in folders_on_disk(root):
+        src = Path(root) / folder / "src"
+        if not src.is_dir():
+            continue
+        for p in sorted(src.rglob("*")):
+            if p.is_file():
+                path = p.relative_to(src).as_posix()
+                if path in owner:
+                    twice.append((path, owner[path], folder))
+                else:
+                    owner[path] = folder
+    return owner, twice
+
+
+def own_file_folder(path: str, held: dict, declared: dict | None = None) -> str:
+    """The folder of a file of ours: the one that holds it under src/ (`held`: src_owners(root)[0]; no table: a table of the same fact is a
+    second writer). A file the series has not seen yet, or one that moves, is placed by `declared` (`export --own <path or dir/>=<folder>`,
+    the longest key wins and beats the folder that holds it). Once exported, the file is in src/ and nobody needs to say it again."""
+    keys = [key for key in (declared or {}) if path == key or (key.endswith("/") and path.startswith(key))]
+    if keys:
+        return declared[max(keys, key=len)]
+    if path in held:
+        return held[path]
+    raise KeyError(str(fail(
+        "python tools/engine.py export", "no folder owns our new file %s: it is under no folder's src/ yet" % path,
+        "name its folder once: `--own %s=<folder>` (a folder of SERIES, or a new one under %s); the export then writes the file under that folder's src/ and it is owned from then on"
+        % (path, "/".join(GROUP_ORDER)), RULE)))
 
 
 def feature_folder(feature: str) -> str:
     try:
         return FEATURES[feature]
     except KeyError:
-        raise KeyError("feature %r has no folder: add it to FEATURES" % feature) from None
+        raise KeyError(str(fail(
+            "tools/layout.py FEATURES", "the feature %r has no folder" % feature,
+            "add it to FEATURES in tools/layout.py with the folder that owns it, then export again", RULE))) from None
 
 
 def folder_sort_key(folder: str):

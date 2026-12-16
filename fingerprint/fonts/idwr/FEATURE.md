@@ -2,15 +2,22 @@
 
 Category: build
 Prefs: none read directly
-Test: TODO
+Test: the gtest `Idwr.TexturesAreDirectWrites` (gfx/idwr/tests/gtest/TestIdwr.cpp: golden textures of DirectWrite, read in libxul; its suite `Idwr.*` must be in the default gtest filter of release.yml, G20/G42). It checks the library in isolation, not the text the browser draws.
 
 ## What it does
 
-TODO: one paragraph, from the notes below.
+`gfx/idwr` is the text rasterizer of invisible_DWriteCore: DirectWrite 10.0.26100.9711
+in portable C, vendored at the commit in `gfx/idwr/moz.yaml` (fix it upstream and
+vendor again, never here). It is built into libxul on x86_64 and aarch64 (`gfx/moz.build` `DIRS += ["idwr"]`,
+`FINAL_LIBRARY = "xul"`) and is called only by its gtest `Idwr.*`: the one includer of
+`idwr/idwr.h` is `gfx/idwr/tests/gtest/TestIdwr.cpp`. Canvas and page text do not go
+through it: on Windows the system DWrite.dll rasterizes, on Linux FreeType does.
+Nothing of Mozilla's text drawing changes in this folder: it only adds the directory
+to the build.
 
 ## Hooks in Mozilla files
 
-- `gfx/moz.build` (before TEST_DIRS, already-hook): Builds gfx/idwr (invisible_DWriteCore's DirectWrite rasterizer) into libxul, on a line of its own outside Mozilla's DIRS list.
+- `gfx/moz.build` (registration, top level, before `TEST_DIRS`, a Mozilla line on each side): `DIRS += ["idwr"]`. One line with the marker, outside Mozilla's `DIRS` list. Without it libxul has no idwr and the text e2e is red.
 
 ## Our own files
 
@@ -27,7 +34,7 @@ TODO: one paragraph, from the notes below.
 - `gfx/idwr/src/cff/front.h`
 - `gfx/idwr/src/cff/glue.c`
 - `gfx/idwr/src/cff/hint.c`
-- `gfx/idwr/src/cff/interp.c`
+- `gfx/idwr/src/cff/interp_loop.c`
 - `gfx/idwr/src/cff/interp.h`
 - `gfx/idwr/src/cff/interp_procs.c`
 - `gfx/idwr/src/cff/parse.c`

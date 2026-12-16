@@ -1,0 +1,19 @@
+[
+ {
+  "file": "modules/zlib/src/moz.build",
+  "function": "AllowCompilerWarnings()",
+  "kind": "add",
+  "form": "registration",
+  "line": "include(\"StealthZlibOsCode.mozbuild\")  # STEALTH-HOOK(fingerprint/js-surface/gzip-os-code)",
+  "test": "gtest:StealthGzipHeader.HelloIsTheBytesOfRetailWindows"
+ },
+ {
+  "file": "third_party/rust/zlib-rs/src/c_api.rs",
+  "function": "impl gz_header {",
+  "kind": "rewrite",
+  "form": "declared-value",
+  "line": "            10 // STEALTH-HOOK(fingerprint/js-surface/gzip-os-code)",
+  "removed": "            3",
+  "test": "gtest:StealthGzipHeader.HelloIsTheBytesOfRetailWindows"
+ }
+]

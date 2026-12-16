@@ -3,7 +3,7 @@
 
 The x86_64 legs compile on a build node and nowhere else: no input chooses, no
 expression falls back, no leg names a hosted runner. No linux-arm64 from firefox-56 on
-(Federico, 2026-11-04): two legs, always both. Gates and tests stay on GitHub's runners. And the
+(the owner, 2026-11-04): two legs, always both. Gates and tests stay on GitHub's runners. And the
 guards around that: secrets behind an environment, labels of one run and one leg, no
 workflow on our branches that a pull request starts reaching them, no cache entry the
 node writes and GitHub's runners read.
@@ -31,15 +31,17 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import fetch_closed  # noqa: E402
 import gh_expr  # noqa: E402
 import legs  # noqa: E402
 import latitude_node  # noqa: E402
+import test_red_on_old as red_on_old  # noqa: E402
 
 WORKFLOWS = HERE.parent.parent / ".github" / "workflows"
 WORKFLOW = WORKFLOWS / "release.yml"
 RUNS_ON = ("${{ matrix.runner || (needs.plan.outputs.attempt == github.run_attempt && "
            "format('{0}-{1}', needs.plan.outputs.node_label, matrix.leg)) || '' }}")
-ENVIRONMENT = "theta-builder"
+ENVIRONMENT = "latitude-builder"
 # Everything a job on GitHub's runners may name. What a job with an expression names is
 # looked at by hand below: only `build` and the gate's matrix have one.
 HOSTED = re.compile(r"^(ubuntu-[\w.-]+|windows-[\w.-]+|macos-[\w.-]+)$")
@@ -98,7 +100,7 @@ def cache_keys(doc: dict, leg, runner_arch: str, on_node: bool) -> set:
 
 def series_root():
     """The series repository, whose root holds the workflows GitHub runs: the plan job's
-    checkout, this file's own repository, SERIES_REPO, or C:/ff/engine beside a worktree."""
+    checkout, this file's own repository, SERIES_REPO, or the `engine` directory beside the tree."""
     tree = HERE.parent.parent
     places = [Path(os.environ["SERIES_REPO"])] if os.environ.get("SERIES_REPO") else []
     places += [tree / ".series"] + list(HERE.parents[4:5]) + [tree.parent / "engine"]
@@ -117,19 +119,106 @@ def live_workflows() -> dict:
     root, with this tree's copy of each it has (tools/engine.py check holds the two equal).
     The source tree's other files, as Mozilla's pr-handler.yml, are on no branch of ours."""
     tree = tree_workflows()
-    return {p.name: tree.get(p.name) or load(p.read_text(encoding="utf-8"))
+    live = {p.name: tree.get(p.name) or load(p.read_text(encoding="utf-8"))
             for p in sorted((series_root() / ".github" / "workflows").glob("*.yml"))}
+    # A workflow this tree adds is on the series' branches as soon as it is exported: a call of it from a file already there is a call of a live workflow
+    # (py-deps.yml, called by checks.yml, which a pull request starts), whether or not the series repository checked out here has it yet.
+    for name, wf in tree.items():
+        if name != "pr-handler.yml":
+            live.setdefault(name, wf)
+    return live
+
+
+def starts_from_pull_request(wf: dict, workflows: dict, seen: tuple = ()) -> bool:
+    """Whether a pull request, a comment or the like can start this workflow. A `workflow_run`
+    only counts when a workflow it names can itself be started that way (or is not one of ours):
+    it runs when that other run ends, and release.yml has no pull-request event."""
+    events = triggers(wf) & PR_EVENTS
+    if "workflow_run" in events:
+        on = wf.get(True, wf.get("on"))
+        named = on["workflow_run"].get("workflows") if isinstance(on, dict) and isinstance(on["workflow_run"], dict) else None
+        by_name = {w.get("name"): (n, w) for n, w in workflows.items()}
+        if named and all(x in by_name and by_name[x][0] not in seen and not starts_from_pull_request(by_name[x][1], workflows, seen + (by_name[x][0],))
+                         for x in named):
+            events = events - {"workflow_run"}
+    return bool(events)
 
 
 def jobs_of_pull_requests(workflows: dict) -> list:
-    """Each job a pull request or a comment starts that does not name a hosted runner, literally."""
+    """Each job a pull request or a comment starts that does not name a hosted runner, literally. A job that calls a workflow of this repository
+    (`./.github/workflows/<name>.yml`, as series.yml calls checks.yml) starts every job of that workflow: they are held to the same rule; a call of
+    any other workflow is a job that does not name a hosted runner."""
     found = []
+
+    def matrix_hosted(wf: dict, job: dict, handed: dict) -> bool:
+        """`runs-on: ${{ matrix.runner }}` over `fromJSON(inputs.runners)`: hosted when the list the call hands over (else the input's default) is all hosted labels."""
+        matrix = (job.get("strategy") or {}).get("matrix") or {}
+        # a matrix written out in the job (`os: [ubuntu-24.04, windows-latest]`, `runs-on: ${{ matrix.os }}`) is hosted when every label it lists is
+        literal = re.fullmatch(r"\$\{\{ matrix\.(\w+) \}\}", str(job.get("runs-on", "")))
+        if literal and isinstance(matrix.get(literal.group(1)), list):
+            return bool(matrix[literal.group(1)]) and all(isinstance(l, str) and HOSTED.match(l) for l in matrix[literal.group(1)])
+        if job.get("runs-on") != "${{ matrix.runner }}" or matrix.get("runner") != "${{ fromJSON(inputs.runners) }}":
+            return False
+        on = wf.get(True, wf.get("on")) or {}
+        declared = (((on.get("workflow_call") or {}).get("inputs") or {}).get("runners") or {}).get("default", "")
+        try:
+            labels = json.loads(handed.get("runners", declared))
+        except (TypeError, ValueError):
+            return False
+        return isinstance(labels, list) and bool(labels) and all(isinstance(l, str) and HOSTED.match(l) for l in labels)
+
+    def jobs_of(name: str, wf: dict, seen: tuple, handed: dict = {}) -> None:
+        for job_name, job in wf["jobs"].items():
+            runs_on = job.get("runs-on", "")
+            called = str(job.get("uses", ""))
+            file = called.rsplit("/", 1)[-1]
+            if called.startswith("./.github/workflows/") and file in workflows and file not in seen:
+                jobs_of(file, workflows[file], seen + (file,), job.get("with") or {})
+            elif "uses" in job or not isinstance(runs_on, str) or not (HOSTED.match(runs_on) or matrix_hosted(wf, job, handed)):
+                found.append("%s:%s:%s" % (name, job_name, runs_on or job.get("uses")))
+
     for name, wf in workflows.items():
-        if triggers(wf) & PR_EVENTS:
-            for job_name, job in wf["jobs"].items():
-                runs_on = job.get("runs-on", "")
-                if "uses" in job or not isinstance(runs_on, str) or not HOSTED.match(runs_on):
-                    found.append("%s:%s:%s" % (name, job_name, runs_on or job.get("uses")))
+        if starts_from_pull_request(wf, workflows, (name,)):
+            jobs_of(name, wf, (name,))
+    return found
+
+
+def closed_key_problems(workflows: dict) -> list:
+    """The closed-source key (fetch_closed.KEY_ENV) is held in ONE place: the `env` of a step that runs fetch_closed.py, in a job of a GitHub-hosted runner, as
+    exactly `${{ secrets.<name> }}`, a step that neither traces nor dumps its environment. Anywhere else it is a problem: a job or a workflow `env`, another
+    step, a job on any label that is not a literal hosted runner (the build node's label, a matrix, an expression). A call of another workflow may hand it
+    over by name (`secrets: {<name>: ${{ secrets.<name> }}}`, never `inherit`), and a called workflow may declare it under on.workflow_call.secrets."""
+    name = fetch_closed.KEY_ENV
+    mapped = "${{ secrets.%s }}" % name
+    found = []
+    for wf_name, wf in workflows.items():
+        if name in json.dumps(wf.get("env") or {}):
+            found.append("%s: in the workflow's env" % wf_name)
+        for job_name, job in (wf.get("jobs") or {}).items():
+            where = "%s:%s" % (wf_name, job_name)
+            rest = {k: v for k, v in job.items() if k not in ("steps", "secrets")}
+            if name in json.dumps(rest):
+                found.append("%s: outside a step's env (the job's env, with, runs-on, if)" % where)
+            if "secrets" in job and name in json.dumps(job["secrets"]) and (
+                    "uses" not in job or job["secrets"] != {name: mapped} or "runs-on" in job):
+                found.append("%s: handed over other than by name to a called workflow" % where)
+            hosted = isinstance(job.get("runs-on"), str) and bool(HOSTED.match(job["runs-on"]))
+            for step in job.get("steps") or []:
+                if name not in json.dumps(step):
+                    continue
+                at = "%s:%s" % (where, step.get("name", ""))
+                bare = {k: v for k, v in step.items() if k != "env"}
+                run = str(step.get("run") or "")
+                if name in json.dumps(bare):
+                    found.append("%s: named outside its env" % at)
+                elif (step.get("env") or {}).get(name) != mapped:
+                    found.append("%s: its value is not exactly %s" % (at, mapped))
+                if not hosted:
+                    found.append("%s: its job does not name a hosted runner literally (%s)" % (at, job.get("runs-on")))
+                if "fetch_closed.py" not in run:
+                    found.append("%s: not a step that runs fetch_closed.py" % at)
+                if TRACED.search(run) or TRACED.search(str(step.get("shell", ""))) or DUMPED.search(run):
+                    found.append("%s: traces or dumps its environment" % at)
     return found
 
 
@@ -210,13 +299,24 @@ def group_no_fallback(doc, jobs, build, steps) -> list:
     command = " ".join(s.get("run", "") for s in node["steps"])
     out.append(("node: one job for the run's one node, which serves every leg that compiles on a node: no matrix, no leg to choose",
                 "strategy" not in node and node["name"] == "node" and "matrix." not in json.dumps(node)
-                and "latitude_node.py provision" in command and "--leg" not in command
+                and "latitude_node.py up" in command and "latitude_node.py prepare" in command and "--leg" not in command
                 and not any("LEG" in s.get("env", {}) for s in node["steps"])))
     out.append(("no fallback: a node job that fails fails the run: nothing swallows it, and the build needs it, so the matrix does not run at all",
-                "continue-on-error" not in node and "node" in build["needs"] and "if" not in build))
+                "continue-on-error" not in node and "node" in build["needs"] and build["if"] == red_on_old.BUILD_IF))
     out.append(("node: a rerun of failed jobs turns nothing on: it could not run on it",
-                node["if"] == "needs.plan.outputs.attempt == github.run_attempt"))
-    out.append(("no fallback: the node job's steps always run", not any("if" in s for s in node["steps"])))
+                node["if"] == red_on_old.NODE_IF and "needs.plan.outputs.attempt == github.run_attempt && needs.plan.outputs.reuse_run_id == ''" in node["if"]))
+    # The conditions a step of the node job has: the resolver and the cache's save run when the cache has no closure for this image; and the four
+    # steps that serve a RENTED node (the fetch of the closed directories, the closure's restore, resolve and save) are skipped when the node is a
+    # container on the owner's machine (vars.NODE_PROVIDER == 'local', latitude_node.py "the local node"). No condition reads a result: no step of
+    # the node can be left out because something before it failed.
+    rented = "vars.NODE_PROVIDER != 'local'"
+    out.append(("no fallback: the node job's steps always run, but the two that make and keep the closure on a cache miss, and the four of a rented "
+                "node when the node is local",
+                [s["name"] for s in node["steps"] if "if" in s] == ["The closed directories of the series, fetched here for the node",
+                                                                    "The node's closure of packages, from the cache",
+                                                                    "Resolve the closure against the node's own image", "Keep the closure"]
+                and [s["if"] for s in node["steps"] if "if" in s] == [rented, rented, rented + " && steps.closure.outputs.cache-hit != 'true'",
+                                                                      rented + " && steps.closure.outputs.cache-hit != 'true'"]))
     source = (HERE / "latitude_node.py").read_text(encoding="utf-8")
     out.append(("no fallback: nor does the re-launch ask for one", "builder" not in source.replace("test_release_builder", "")))
     gate = jobs["gate"]
@@ -241,8 +341,28 @@ def group_cache_sharing(doc, jobs, build, steps) -> list:
                 and 'key=lavapipe-${{ matrix.leg }}-' in steps.get("WebGPU's Vulkan driver (linux-x86_64) - its inputs", {}).get("run", "")))
     out.append(("cache: no build leg on GitHub's runners, so none reads an entry the node writes: no executable of the node's runs there",
                 not [l.leg for l in legs.LEGS if not l.node]))
-    all_files = "\n".join(p.read_text(encoding="utf-8") for p in WORKFLOWS.glob("*.yml") if p.name != "release.yml")
-    out.append(("cache: and no other workflow restores a cache at all", "actions/cache" not in all_files))
+    all_files = "\n".join(p.read_text(encoding="utf-8") for p in WORKFLOWS.glob("*.yml")
+                          if p.name not in ("release.yml", "linux-deps.yml", "py-deps.yml", "checks.yml"))
+    out.append(("cache: and no other workflow restores a cache at all, but linux-deps.yml and py-deps.yml (the resolvers, keyed by the image they resolved on: ci-03)", "actions/cache" not in all_files))
+    # checks.yml keeps one cache, of the job `churn` (port-07): the Mozilla release tags, one commit deep, in a bare repository of their own, keyed
+    # churn-tags-<the commits tools/churn.json records>. Nothing the node writes is read there and nothing it writes reaches the node.
+    checks_jobs = load((WORKFLOWS / "checks.yml").read_text(encoding="utf-8"))["jobs"]
+    cache_steps = {name: [st for st in j.get("steps", []) if "actions/cache" in str(st.get("uses", ""))] for name, j in checks_jobs.items()}
+    key_step = [st for st in checks_jobs["churn"]["steps"] if st.get("id") == "tags"]
+    out.append(("cache: checks.yml restores and saves one cache, the tags of the job `churn` (churn-tags-<commits>, a bare repository of their own), and no other job of it has one",
+                [n for n, c in cache_steps.items() if c] == ["churn"] and len(cache_steps["churn"]) == 2
+                and all("churn-tags.git" in str(st["with"]["path"]) for st in cache_steps["churn"])
+                and len(key_step) == 1 and "key=churn-tags-" in key_step[0]["run"]))
+    # linux-deps.yml keeps Ubuntu's .deb files of the Linux jobs (republish 45297517213: a mirror at 102 kB/s): written and read by its one job, on GitHub's
+    # ubuntu-24.04, under keys of its own (linux-deps-<image>-<list>), so nothing the node writes is read there and nothing it writes reaches the node.
+    deps_doc = load((WORKFLOWS / "linux-deps.yml").read_text(encoding="utf-8"))
+    deps_jobs = deps_doc["jobs"]
+    deps_caches = [st for j in deps_jobs.values() for st in j.get("steps", []) if str(st.get("uses", "")).startswith("actions/cache")]
+    deps_spec = " ".join(str(st.get("run", "")) for j in deps_jobs.values() for st in j.get("steps", []))
+    out.append(("cache: linux-deps.yml's entries are .deb files, on GitHub's ubuntu-24.04 only, under linux-deps-<ImageOS>-<release of the image>-<sha of the list>",
+                list(deps_jobs) == ["debs"] and deps_jobs["debs"]["runs-on"] == "ubuntu-24.04" and len(deps_caches) == 2
+                and all(st["with"]["key"] == "${{ steps.spec.outputs.key }}" and st["with"]["path"] == "/tmp/linux-deps" for st in deps_caches)
+                and 'RELEASE="${ImageVersion%%.*}"' in deps_spec and 'echo "key=linux-deps-$ImageOS-$RELEASE-$SHA"' in deps_spec))
     lavapipe = steps.get("WebGPU's Vulkan driver (linux-x86_64) - built before", {})
     tool = steps.get("Toolchains - restore", {})
     out.append(("cache: the executables' entries are the node legs' only", "matrix.leg == 'linux-x86_64'" in lavapipe.get("if", "") and tool.get("if") == "matrix.node"))
@@ -286,17 +406,68 @@ def group_cache_sharing(doc, jobs, build, steps) -> list:
     return out
 
 
+def secret_jobs_of(jobs: dict) -> list:
+    """The jobs that hold a `secrets.` other than the closed-source key's (which has its own rule: closed_key_problems)."""
+    mapped = "${{ secrets.%s }}" % fetch_closed.KEY_ENV
+    return sorted(n for n, j in jobs.items() if "secrets." in json.dumps(j).replace(mapped, ""))
+
+
+def group_closed_key(doc, jobs, build, steps) -> list:
+    """The closed-source key: only in a fetch step of a GitHub-hosted job, never on a self-hosted label; the build job holds no secret and runs no fetch."""
+    out = []
+    name = fetch_closed.KEY_ENV
+    mapped = "${{ secrets.%s }}" % name
+    fetch = {"name": "fetch", "env": {name: mapped}, "run": "python3 .series/platform/ci/src/scripts/ci/fetch_closed.py --series .series"}
+
+    def toy(job: dict, **wf) -> dict:
+        return {"toy.yml": dict({"jobs": {"j": job}}, **wf)}
+
+    good = toy({"runs-on": "ubuntu-24.04", "steps": [fetch]})
+    out.append(("closed-source key: a fetch step of a hosted job, the key in its env, is allowed", closed_key_problems(good) == []))
+    out.append(("closed-source key: RED on a job whose runner is the node's label (a self-hosted one) that names it",
+                len(closed_key_problems(toy({"runs-on": "latitude-5-1-linux-x86_64", "steps": [fetch]}))) == 1))
+    out.append(("closed-source key: RED on a job whose runner is the build's expression that names it", len(closed_key_problems(toy({"runs-on": RUNS_ON, "steps": [fetch]}))) == 1))
+    out.append(("closed-source key: RED on the key in a job's env", len(closed_key_problems(toy({"runs-on": "ubuntu-24.04", "env": {name: mapped}, "steps": [fetch]}))) == 1))
+    out.append(("closed-source key: RED on the key in the workflow's env", len(closed_key_problems(toy({"runs-on": "ubuntu-24.04", "steps": []}, env={name: mapped}))) == 1))
+    other = {"name": "other", "env": {name: mapped}, "run": "python3 build.py"}
+    out.append(("closed-source key: RED on a step that does not run fetch_closed.py", len(closed_key_problems(toy({"runs-on": "ubuntu-24.04", "steps": [other]}))) == 1))
+    pasted = {"name": "fetch", "run": "python3 fetch_closed.py %s" % mapped}
+    out.append(("closed-source key: RED on the key pasted into a script instead of the env", closed_key_problems(toy({"runs-on": "ubuntu-24.04", "steps": [pasted]})) != []))
+    traced = dict(fetch, run="set -x" + chr(10) + fetch["run"])
+    out.append(("closed-source key: RED on a fetch step that traces", len(closed_key_problems(toy({"runs-on": "ubuntu-24.04", "steps": [traced]}))) == 1))
+    wrong = dict(fetch, env={name: "${{ secrets.OTHER }}"})
+    out.append(("closed-source key: RED on a fetch step whose env is not exactly that secret", len(closed_key_problems(toy({"runs-on": "ubuntu-24.04", "steps": [wrong]}))) == 1))
+    call = {"uses": "./.github/workflows/checks.yml", "secrets": {name: mapped}}
+    out.append(("closed-source key: a call of another workflow hands it by name", closed_key_problems(toy(call)) == []))
+    out.append(("closed-source key: RED on a call that hands it with a runner of its own or with another value",
+                len(closed_key_problems(toy(dict(call, **{"runs-on": "latitude-1"})))) == 1 and len(closed_key_problems(toy(dict(call, secrets={name: "x", "y": mapped})))) == 1))
+    real = tree_workflows()
+    out.append(("closed-source key: the real workflows hold it in fetch steps of hosted jobs only%s" % ("" if not closed_key_problems(real) else ": %s" % closed_key_problems(real)),
+                closed_key_problems(real) == []))
+    out.append(("closed-source key: it is used (release.yml's node job fetches with it)",
+                any(name in json.dumps(s) for s in jobs["node"]["steps"]) and "node" not in [j for j in jobs if jobs[j].get("runs-on") != "ubuntu-24.04" and name in json.dumps(jobs[j])]))
+    out.append(("closed-source key: the build job (on the node) has no secret and runs no fetch", "secrets." not in json.dumps(build) and "fetch_closed" not in json.dumps(build)
+                and name not in json.dumps(build)))
+    return out
+
+
 def group_secrets_and_labels(doc, jobs, build, steps) -> list:
     """Finding 5, 6, 15, and fork pull requests on a public repository."""
     out = []
-    secret_jobs = sorted(n for n, j in jobs.items() if "secrets." in json.dumps(j))
-    out.append(("secrets: only on the jobs that run on GitHub's runners (%s)" % ", ".join(secret_jobs),
+    secret_jobs = secret_jobs_of(jobs)
+    out.append(("secrets: only on the jobs that run on GitHub's runners (%s; the closed-source key has its own rule below)" % ", ".join(secret_jobs),
                 secret_jobs == ["node", "stop-node", "watch-1", "watch-2"]
                 and all(jobs[n]["runs-on"] == "ubuntu-24.04" for n in secret_jobs)))
+    mapped = "${{ secrets.%s }}" % fetch_closed.KEY_ENV
+    other = {"plan": {"steps": [{"env": {"A": "${{ secrets.LATITUDE_API_KEY }}"}}]}, "report": {"steps": [{"env": {"A": mapped}}]},
+             "checks": {"uses": "./.github/workflows/checks.yml", "secrets": {fetch_closed.KEY_ENV: mapped}}}
+    out.append(("secrets: RED on any other secret in a job such as plan, report or checks, and not on the closed-source key alone",
+                secret_jobs_of(other) == ["plan"] and secret_jobs_of({"checks": {"secrets": {"OTHER": "${{ secrets.OTHER }}"}}}) == ["checks"]
+                and secret_jobs_of({"plan": {"steps": [{"env": {"A": mapped, "B": "${{ secrets.OTHER }}"}}]}}) == ["plan"]))
     out.append(("secrets: each of those jobs declares the environment that limits them to its branches",
                 all(jobs[n].get("environment") == ENVIRONMENT for n in secret_jobs)))
     out.append(("secrets: on the steps that use them, not on the job", all("secrets." not in json.dumps(jobs[n].get("env", {})) for n in secret_jobs)))
-    sweeper = load((WORKFLOWS / "theta-sweeper.yml").read_text(encoding="utf-8"))
+    sweeper = load((WORKFLOWS / "latitude-sweeper.yml").read_text(encoding="utf-8"))
     out.append(("secrets: the sweeper's job too", sweeper["jobs"]["sweep"].get("environment") == ENVIRONMENT))
     out.append(("secrets: and no job hands them on to another workflow", "secrets: inherit" not in WORKFLOW.read_text(encoding="utf-8")))
     out.append(("token: the workflow's default reads, the build job's reads, no job on the node can do more",
@@ -319,9 +490,10 @@ def group_secrets_and_labels(doc, jobs, build, steps) -> list:
                 clock and clock[0]["labels"] == ["latitude-5-1-linux-x86_64"]))
     out.append(("runner: a new attempt never matches an old runner, and two legs never share one",
                 latitude_node.leg_label(5, 1, "a") != latitude_node.leg_label(5, 2, "a") != latitude_node.leg_label(5, 2, "b")))
-    provision = jobs["node"]["steps"][-1]
-    out.append(("provision: its failure fails the step, with nothing behind a pipe to hide it", "|" not in provision.get("run", "")))
-    out.append(("provision: its token can read a run's state, which is how it tells a live run's node from a leftover",
+    prepare = jobs["node"]["steps"][-1]
+    out.append(("up and prepare: their failure fails the step, with nothing behind a pipe to hide it",
+                "|" not in prepare.get("run", "") and all("|" not in s.get("run", "") for s in jobs["node"]["steps"])))
+    out.append(("up and prepare: their token can read a run's state, which is how it tells a live run's node from a leftover",
                 jobs["node"]["permissions"].get("actions") == "read"))
     out.append(("no key travels: no job hands a node's access to another, no artifact of it, and the watch has nothing to open",
                 "node-access" not in WORKFLOW.read_text(encoding="utf-8") and not any("artifact" in s.get("uses", "") for n in ("node",) + WATCHES for s in jobs[n]["steps"])))
@@ -335,15 +507,51 @@ def group_pull_requests(doc, jobs, build, steps) -> list:
     live = live_workflows()
     out.append(("pull requests: the workflows read are those on the branches: series.yml, the only one with pull_request, and not the source tree's pr-handler.yml",
                 "series.yml" in live and "pull_request" in triggers(live["series.yml"]) and "pr-handler.yml" not in live
-                and [n for n, wf in live.items() if triggers(wf) & PR_EVENTS] == ["series.yml"]))
+                and [n for n, wf in live.items() if starts_from_pull_request(wf, live, (n,))] == ["series.yml"]))
     reachable = jobs_of_pull_requests(live)
     out.append(("pull requests: every job those start names a hosted runner, literally (%s)" % reachable, not reachable))
     out.append(("pull requests: the check sees a job on a label of ours",
                 jobs_of_pull_requests({"x.yml": {"on": ["pull_request"], "jobs": {"j": {"runs-on": "latitude-5-1-a"}}}}) == ["x.yml:j:latitude-5-1-a"]))
+    out.append(("pull requests: the check follows a call of a workflow of this repository into its jobs, and sees a label of ours there, or a call of another repository's",
+                jobs_of_pull_requests({"x.yml": {"on": ["pull_request"], "jobs": {"c": {"uses": "./.github/workflows/y.yml"}}},
+                                       "y.yml": {"on": {"workflow_call": None}, "jobs": {"j": {"runs-on": "latitude-5-1-a"}}}}) == ["y.yml:j:latitude-5-1-a"]
+                and jobs_of_pull_requests({"x.yml": {"on": ["pull_request"], "jobs": {"c": {"uses": "./.github/workflows/y.yml"}}},
+                                           "y.yml": {"on": {"workflow_call": None}, "jobs": {"j": {"runs-on": "ubuntu-24.04"}}}}) == []
+                and jobs_of_pull_requests({"x.yml": {"on": ["pull_request"], "jobs": {"c": {"uses": "o/r/.github/workflows/y.yml@main"}}}}) == ["x.yml:c:o/r/.github/workflows/y.yml@main"]))
+    out.append(("pull requests: the jobs of checks.yml, called by series.yml, are held to it, and so is release.yml's call of it (a candidate: no pull request starts release.yml)",
+                "checks.yml" in live and live["series.yml"]["jobs"]["checks"]["uses"] == "./.github/workflows/checks.yml"
+                and set(live["checks.yml"]["jobs"]) == {"py-deps-tools", "core-ref", "py-deps-core", "rules", "regressions-prove-linux", "regressions-prove-windows", "churn", "range-diff", "rebuilds", "noreply-identity", "tree"}
+                and all(HOSTED.match(j["runs-on"]) or (j["runs-on"] == "${{ matrix.os }}" and all(HOSTED.match(l) for l in j["strategy"]["matrix"]["os"]))
+                        for j in live["checks.yml"]["jobs"].values() if "uses" not in j)
+                and all(j["uses"] == "./.github/workflows/py-deps.yml" and all(HOSTED.match(r) for r in json.loads(j["with"].get("runners", '["ubuntu-24.04"]'))) for j in live["checks.yml"]["jobs"].values() if "uses" in j)
+                and triggers(live["checks.yml"]) == {"workflow_call"}))
+    # py-deps.yml's jobs run on `matrix.runner` over its `runners` input: hosted only while the list is (the default, or what the call hands over).
+    fanned = lambda default, handed: {"x.yml": {"on": ["pull_request"], "jobs": {"c": {"uses": "./.github/workflows/y.yml", "with": handed}}},
+                                      "y.yml": {"on": {"workflow_call": {"inputs": {"runners": {"default": default}}}},
+                                                "jobs": {"j": {"runs-on": "${{ matrix.runner }}", "strategy": {"matrix": {"runner": "${{ fromJSON(inputs.runners) }}"}}}}}}
+    written = lambda labels: {"x.yml": {"on": ["pull_request"], "jobs": {"c": {"uses": "./.github/workflows/y.yml"}}},
+                              "y.yml": {"on": {"workflow_call": None},
+                                        "jobs": {"j": {"runs-on": "${{ matrix.os }}", "strategy": {"matrix": {"os": json.loads(labels) if labels.startswith("[") else labels}}}}}}
+    out.append(("pull requests: a matrix of runners from an input is hosted when the list is: the default's, or the one the call hands over, or a list written in the job (a label of ours, or a matrix of another shape, is not)",
+                jobs_of_pull_requests(fanned('["ubuntu-24.04", "windows-latest"]', {})) == []
+                and jobs_of_pull_requests(fanned('["ubuntu-24.04"]', {"runners": '["windows-2022"]'})) == []
+                and jobs_of_pull_requests(fanned('["ubuntu-24.04"]', {"runners": '["latitude-5-1-a"]'})) == ["y.yml:j:${{ matrix.runner }}"]
+                and jobs_of_pull_requests(fanned('["latitude-5-1-a"]', {})) == ["y.yml:j:${{ matrix.runner }}"]
+                and jobs_of_pull_requests(fanned("", {})) == ["y.yml:j:${{ matrix.runner }}"]
+                and jobs_of_pull_requests(written('["ubuntu-24.04", "windows-latest"]')) == []
+                and jobs_of_pull_requests(written('["ubuntu-24.04", "latitude-5-1-a"]')) == ["y.yml:j:${{ matrix.os }}"]
+                and jobs_of_pull_requests(written('"${{ fromJSON(inputs.runners) }}"')) == ["y.yml:j:${{ matrix.os }}"]))
     out.append(("pull requests: release.yml starts by hand, on a push to main or by schedule (a candidate that keeps the cache warm); the sweeper and the workflows they call by hand or by schedule only",
                 triggers(doc) == {"workflow_dispatch", "push", "schedule"} and doc[True]["push"] == {"branches": ["main"], "paths-ignore": ["**.md"]}
-                and triggers(live["theta-sweeper.yml"]) == {"schedule", "workflow_dispatch"}
+                and triggers(live["latitude-sweeper.yml"]) == {"schedule", "workflow_dispatch", "workflow_run"}
+                and live["latitude-sweeper.yml"][True]["workflow_run"] == {"workflows": [doc["name"]], "types": ["completed"]}
                 and triggers(live["gate.yml"]) <= {"workflow_call", "workflow_dispatch"} and triggers(live["publish.yml"]) == {"workflow_call"}))
+    # A workflow_run is only as safe as the run it follows: the sweeper after release.yml passes, one after a pull request's workflow (or an unknown one) does not.
+    after = lambda *names: {"on": {"workflow_run": {"workflows": list(names), "types": ["completed"]}}, "jobs": {}}
+    probe = {"r.yml": {"name": "r", "on": ["push"], "jobs": {}}, "p.yml": {"name": "p", "on": ["pull_request"], "jobs": {}}}
+    out.append(("pull requests: a workflow_run of a workflow no pull request starts is not a way in; of one a pull request starts, or of an unknown one, it is",
+                not starts_from_pull_request(after("r"), probe) and starts_from_pull_request(after("p"), probe)
+                and starts_from_pull_request(after("nobody"), probe) and starts_from_pull_request(after("r", "p"), probe)))
     with_label = []
     for name, wf in live.items():
         for job_name, job in wf["jobs"].items():
@@ -420,14 +628,57 @@ def group_watch_and_stop(doc, jobs, build, steps) -> list:
     step = next(s for s in jobs["watch-1"]["steps"] if s.get("id") == "watch")
     out.append(("watch: its verdict survives its failure, and a crash is not swallowed", step.get("shell") == "bash" and 'tee -a "$GITHUB_OUTPUT"' in step["run"]))
     env = step["env"]
-    out.append(("re-launch: every input by value, from the plan, which an automatic run has instead of inputs (finding 3)",
-                env.get("CORE_REF") == "${{ needs.plan.outputs.core_ref }}" and env.get("WRAPPER_REF") == "${{ needs.plan.outputs.wrapper_ref }}"
-                and env.get("KIND") == "${{ needs.plan.outputs.kind }}" and env.get("RELAUNCH_OF") == "${{ inputs.relaunch_of || '' }}"
-                and env.get("GTESTS") == "${{ needs.plan.outputs.gtests }}" and env.get("GTEST_FILTER_INPUT") == "${{ needs.plan.outputs.gtest_filter }}"))
-    out.append(("re-launch: refs as the gate reads them", jobs["gate"]["with"]["core_ref"] == "${{ needs.plan.outputs.core_ref }}"
-                and jobs["gate"]["with"]["wrapper_ref"] == "${{ needs.plan.outputs.wrapper_ref }}"))
-    out.append(("re-launch: the run says so in its name, as the watch looks for it",
-                latitude_node.relaunch_title("{0}") in doc.get("run-name", "") and "relaunch_of" in doc[True]["workflow_dispatch"]["inputs"]))
+    out.append(("lost node: the watch carries its tokens and the provider of the node, and nothing else (no input by value for a re-launch: nothing "
+                "re-launches a run), and no --ref",
+                set(env) == {"LATITUDE_API_KEY", "LATITUDE_PROJECT", "NODE_PROVIDER", "RUNNER_ADMIN_TOKEN", "GH_TOKEN"}
+                and env["NODE_PROVIDER"] == "${{ vars.NODE_PROVIDER }}" and "--ref" not in step["run"]))
+    out.append(("refs: the gate reads the plan's core and the wrapper commit", jobs["gate"]["with"]["core_ref"] == "${{ needs.plan.outputs.core_ref }}"
+                and jobs["gate"]["with"]["wrapper_ref"] == "${{ needs.plan.outputs.wrapper_commit }}"))
+    # The wrapper the gate checks out is the commit the plan resolved and recorded, never the ref the plan was given (a branch moves).
+    commit = "${{ needs.plan.outputs.wrapper_commit }}"
+    callers = {name: job for name, job in jobs.items() if str(job.get("uses", "")).endswith(("gate.yml", "publish.yml"))}
+    out.append(("wrapper commit: the plan outputs it, and every job that calls the gate or the publish hands it over as the wrapper_ref the wrapper is checked out at (%s)" % sorted(callers),
+                "wrapper_commit" in jobs["plan"]["outputs"] and set(callers) == {"gate", "gate-reuse", "publish"}
+                and all(job["with"]["wrapper_ref"] == commit for job in callers.values())
+                and not any("outputs.wrapper_ref" in str(job.get("with")) for job in callers.values())))
+    gate = tree_workflows()["gate.yml"]
+    checkouts = [(name, step) for name, job in gate["jobs"].items() for step in job.get("steps", [])
+                 if str(step.get("uses", "")).startswith("actions/checkout@") and (step.get("with") or {}).get("repository") == "oss-invisible/playwright"]
+    refs = sorted({str(step["with"].get("ref")) for _, step in checkouts})
+    out.append(("wrapper commit: every checkout of the wrapper in gate.yml is at inputs.wrapper_ref (the commit release.yml hands over), or main when it is the judge (%s)" % refs,
+                len(checkouts) >= 5 and set(refs) == {"${{ inputs.wrapper_ref }}", "main"}
+                and all("main" not in str(step.get("name", "")) or step["with"]["ref"] == "main" for _, step in checkouts)
+                and all(step["with"]["ref"] == "${{ inputs.wrapper_ref }}" for _, step in checkouts if "main" not in str(step.get("name", "")))))
+    plan_step = next(s_ for s_ in jobs["plan"]["steps"] if s_.get("id") == "plan")
+    keep = [s_ for s_ in jobs["plan"]["steps"] if str(s_.get("uses", "")).startswith("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02")]
+    out.append(("release-plan: the plan step writes release-plan.json (the plan's outputs, with kind, core_ref and wrapper_commit, plus series_commit and run_id), from the run and the commit",
+                '--series-commit "$(git -C .series rev-parse HEAD)"' in plan_step["run"] and '--run-id "$RUN_ID"' in plan_step["run"] and "--plan-json release-plan.json" in plan_step["run"]
+                and plan_step["env"].get("RUN_ID") == "${{ github.run_id }}"))
+    out.append(("release-plan: it is kept as the artifact `release-plan` by the pinned upload-artifact, in the plan job (no job of its own), after the plan and a missing file is red",
+                len(keep) == 1 and keep[0]["with"]["name"] == "release-plan" and keep[0]["with"]["path"] == "release-plan.json"
+                and keep[0]["with"].get("if-no-files-found") == "error" and "if" not in keep[0]
+                and jobs["plan"]["steps"].index(keep[0]) > jobs["plan"]["steps"].index(plan_step)
+                and sum(1 for job in jobs.values() for x in job.get("steps", []) if (x.get("with") or {}).get("name") == "release-plan") == 1))
+    backend = re.compile("SCC" + "ACHE_GHA" + r"\w*")           # written in pieces: this file is scanned too
+    sources = [p for p in list(WORKFLOWS.glob("*.yml")) + list((HERE.parent).rglob("*.py")) + list(HERE.parent.rglob("*.sh")) + list(HERE.rglob("*.sh")) + list(HERE.rglob("*.json"))]
+    found = sorted({"%s: %s" % (p.name, m.group(0)) for p in sources for m in backend.finditer(p.read_text(encoding="utf-8", errors="replace"))})
+    out.append(("compile cache: no workflow and no script sets or names sccache's gha backend (its variables, named with the prefix of the backend), which loses entries beyond GitHub's rate: the cache is a disk "
+                "folder that actions/cache saves (%s)" % found, not found
+                and backend.search("export SCC" + "ACHE_GHA_ENABLED=true") is not None and backend.search("SCC" + "ACHE_GHA_VERSION: x") is not None
+                and backend.search("SCC" + "ACHE_DIR: x") is None))
+    values = doc[True]["workflow_dispatch"]["inputs"]["compile_cache"]
+    out.append(("compile cache: the input is `disk` or `off`, described as sccache over a disk folder saved by actions/cache, and nothing in the workflow asks for `gha`",
+                values["options"] == ["disk", "off"] and values["default"] == "disk" and "disk folder" in values["description"] and "actions/cache" in values["description"]
+                and not re.search(r"compile_cache\s*(==|=)\s*'?gha|\"gha\"|'gha'", WORKFLOW.read_text(encoding="utf-8"))))
+    out.append(("no workflow re-launches a run: no relaunch_of input, no run name for one, no dispatch of a workflow, no `gh workflow run` or `gh run rerun` outside the refusal of a rerun",
+                "relaunch_of" not in doc[True]["workflow_dispatch"]["inputs"] and "relaunch" not in doc.get("run-name", "")
+                and not any(re.search(r"relaunch|/dispatches|gh workflow run", text) for name, text in
+                            ((p.name, p.read_text(encoding="utf-8")) for p in WORKFLOWS.glob("*.yml") if p.name != "gate-only.yml"))
+                and not [p.name for p in HERE.glob("*.py") if not p.name.startswith("test_") and re.search(r"relaunch|/dispatches|dispatch_release", p.read_text(encoding="utf-8"))]
+                and "gh run rerun" not in "".join(str(s.get("run", "")) for name, job in jobs.items() if name != "rerun-refused" for s in job.get("steps", []))))
+    lost_found = jobs["watch-1"]["steps"][-1]["run"]
+    out.append(("lost node: the watch fails the job on a lost machine (the run is red) and its verdict list has no `lost` left: done and failed end the watch",
+                "tee -a \"$GITHUB_OUTPUT\"" in lost_found and "'[\"done\",\"failed\"]'" in jobs["watch-2"]["if"] and "lost" not in jobs["watch-2"]["if"]))
     stop = jobs["stop-node"]
     delete = next(s for s in stop["steps"] if " off " in s.get("run", ""))
     out.append(("stop: follows a cancel and every watch, and does not wait for the gates",
@@ -445,11 +696,11 @@ def group_watch_and_stop(doc, jobs, build, steps) -> list:
                 core_ref["default"] == "" and "firefox-157" not in core_ref["description"]
                 and text.count("inputs.core_ref") == 1 and "github.event.inputs" not in text
                 and text.count("needs.plan.outputs.core_ref") >= 4))
-    guide = HERE.parent.parent / "CLAUDE.md"
+    guide = HERE.parent.parent / "STEALTH_CLAUDE.md"
     if guide.exists():
         guide_text = guide.read_text(encoding="utf-8")
         out.append(("guide: says what the plan and publish.yml do: releases use the cache, core_ref has no branch of its own",
-                    "sempre a freddo" not in guide_text and "la rifiuta" not in guide_text and "engine/firefox-157" not in guide_text))
+                    "always cold" not in guide_text and "refuses it" not in guide_text and "engine/firefox-157" not in guide_text))
     trim = jobs.get("cache-trim", {})
     out.append(("cache-trim: on GitHub's runners with actions: write; the build job never has it",
                 trim.get("runs-on") == "ubuntu-24.04" and trim.get("permissions", {}).get("actions") == "write"
@@ -459,8 +710,11 @@ def group_watch_and_stop(doc, jobs, build, steps) -> list:
 
 def group_node_steps(doc, jobs, build, steps) -> list:
     out = []
-    swap = steps.get("Free disk + 32G swap (Linux runners)", {})
-    out.append(("node: no disk cleaning and no swap on it", swap.get("if") == "runner.environment == 'github-hosted'"))
+    hosted_only = [n for n, st in steps.items() if "runner.environment == 'github-hosted'" in str(st.get("if", ""))]
+    hosted_work = [n for n, st in steps.items() if re.search(r"\b(swapon|mkswap|zramctl|apt-get|rm -rf /usr/share)", str(st.get("run", "")))]
+    out.append(("node: no step of the build job runs only on a GitHub runner (the legs never run there: scripts/ci/legs.py), and none cleans a disk, makes a swap or reads an apt mirror "
+                "(%s)" % (hosted_only + hosted_work),
+                not hosted_only and not hosted_work and all(leg.node and not leg.runner for leg in legs.LEGS)))
     parallel = steps.get("The node - compile jobs from its limits", {})
     out.append(("node: its parallelism only on it, and an empty answer stops the step (finding 16)",
                 parallel.get("if") == "runner.environment != 'github-hosted'"
@@ -473,7 +727,7 @@ def group_node_steps(doc, jobs, build, steps) -> list:
                 "recurse_gtest" in gtests.get("run", "") and "mach gtest" not in gtests.get("run", "")
                 and jobs.get("gtest-linux", {}).get("runs-on") == "ubuntu-24.04"
                 and any(s.get("with", {}).get("name") == "gtest-bin-linux-x86_64" for s in jobs.get("gtest-linux", {}).get("steps", []))))
-    sweeper = load((WORKFLOWS / "theta-sweeper.yml").read_text(encoding="utf-8"))
+    sweeper = load((WORKFLOWS / "latitude-sweeper.yml").read_text(encoding="utf-8"))
     out.append(("sweeper: scheduled, and only the sweep", "schedule" in sweeper[True]
                 and "latitude_node.py sweep" in sweeper["jobs"]["sweep"]["steps"][-1]["run"]))
     publish = (WORKFLOWS / "publish.yml").read_text(encoding="utf-8")
@@ -491,6 +745,98 @@ def group_node_steps(doc, jobs, build, steps) -> list:
     tests = (HERE.parent / "ci" / "__main__.py").read_text(encoding="utf-8")
     import mozconfig
     out.append(("CPU: the node's measured limits give it all its 48 threads, and the report exists", mozconfig.node_parallel(48, 67177832448) == 48 and "cpu-report" in tests))
+    out += group_node_python(doc, jobs, build, steps)
+    out += group_pgo_profile(build)
+    return out
+
+
+def group_pgo_profile(build) -> list:
+    """The PGO profile is an input of every leg (the toolchain layer of the mozconfig has Mozilla's profile for a candidate and for a release alike), and the watch that
+    verifies nothing moved it is never skipped for want of the file: a missing profile is red (ci-71 item 3)."""
+    out = []
+    watchers = [(st.get("name"), st["run"]) for st in build["steps"] if "input-watch" in str(st.get("run", ""))]
+    guard = '[ -f "$PROFILE" ] || { echo "::error::the PGO profile $PROFILE is not there'
+    out.append(("pgo profile: the three places that watch or verify it (the Build step, its non-node verify, `Build - the link`) fail a leg with no profile, before any watch",
+                len(watchers) == 2 and all(run.count(guard) >= 1 for _, run in watchers) and sum(run.count(guard) for _, run in watchers) == 3
+                and all(run.index(guard) < run.index("input-watch") for _, run in watchers)
+                and not any(re.search(r'if \[ -f "\$PROFILE" \]; then', run) for _, run in watchers)))
+    out.append(("pgo profile: no leg and no kind builds without one, and the step says so (the toolchain layer, a candidate and a release alike)",
+                "EVERY leg of this job compiles with Mozilla's PGO profile" in watchers[0][1] and "scripts/ci/mozconfig.py" in watchers[0][1]))
+    if sys.platform.startswith("linux"):
+        import tempfile
+        run = watchers[0][1]
+        start = run.index('PROFILE="$HOME/pgo/merged.profdata"')
+        snippet = run[start:run.index("input-watch", start)].rsplit("\n", 1)[0]       # the assignment and the guard, up to the call of the watch
+        with tempfile.TemporaryDirectory() as tmp:
+            absent = subprocess.run(["bash", "-c", snippet + "\necho went-on"], env=dict(os.environ, HOME=tmp), capture_output=True, text=True)
+            (Path(tmp) / "pgo").mkdir()
+            (Path(tmp) / "pgo" / "merged.profdata").write_bytes(b"p")
+            present = subprocess.run(["bash", "-c", snippet + "\necho went-on"], env=dict(os.environ, HOME=tmp), capture_output=True, text=True)
+        out.append(("pgo profile: the guard as bash runs it: no profile is exit 1 with an error and nothing after it; a profile goes on",
+                    absent.returncode == 1 and "::error::the PGO profile" in absent.stdout and "went-on" not in absent.stdout
+                    and present.returncode == 0 and "went-on" in present.stdout))
+    return out
+
+
+def group_node_python(doc, jobs, build, steps) -> list:
+    """ci-03 on the node: its CPython is the tarball its bootstrap pins by sha256, found in the tool cache and never downloaded; its Python packages come from the
+    wheelhouses of py-deps jobs, offline; pip reads no index for the rest of the job."""
+    out = []
+    bootstrap = (HERE / "node_bootstrap.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
+    pinned = re.findall(r'^  "(\d+\.\d+\.\d+) (\d+) ([0-9a-f]{64})"$', re.search(r"^CPYTHON=\((.*?)^\)", bootstrap, re.M | re.S).group(1), re.M)
+    versions = [v for v, _, _ in pinned]
+    ordered = build["steps"]
+    setups = [i for i, st in enumerate(ordered) if str(st.get("uses", "")).startswith("actions/setup-python@")]
+    asked = [ordered[i]["with"].get("python-version") for i in setups]
+    guards = [ordered[i - 1] for i in setups if i > 0]
+    out.append(("node python: the bootstrap pins CPython 3.11 and 3.12 by version, release and sha256 of the tarball actions/python-versions publishes",
+                versions == ["3.11.18", "3.12.16"] and [(r, h) for _, r, h in pinned] == [
+                    ("40260280589", "099ef30fc27f0d7067a67be5a5fb7fd66154cfa1e4186c88f71c3a3070c81abc"),
+                    ("40260402378", "dec61ed20cd3e71143f1642ef9966945dea8ae4f3e96b306205a710da4f2191a")]))
+    out.append(("node python: every setup-python step of the build job asks for one of those exact versions, never a minor to resolve to the latest, with check-latest off, "
+                "and both are asked for",
+                len(setups) == 2 and sorted(asked) == sorted(versions)
+                and all(ordered[i]["with"].get("check-latest") is False for i in setups)))
+    out.append(("node python: before each setup-python a step stops the job, by name, when the tool cache lacks that version (setup-python has no switch against a download, "
+                "and one would fetch the manifest and a tarball, and `pip install pip` after it)",
+                len(guards) == 2 and all(
+                    "x64.complete" in g.get("run", "") and "exit 1" in g.get("run", "") and "/Python/%s" % v in g.get("run", "") and "RUNNER_TOOL_CACHE:?" in g.get("run", "")
+                    and "never downloaded" in g.get("name", "") for g, v in zip(guards, asked))))
+    out.append(("node python: the bootstrap puts each tarball where setup-python looks (Python/<version>/x64 and x64.complete beside it), after fetching it by its pin, "
+                "and its own pip upgrade is not run",
+                'root="/opt/hostedtoolcache/Python/$1"' in bootstrap and 'as_runner touch "$root/x64.complete"' in bootstrap
+                and 'tar -xzf /tmp/cpython.tar.gz -C "$root/x64"' in bootstrap and not any(re.search(r"\bpip3?\b", l) for l in bootstrap.splitlines() if not l.lstrip().startswith("#"))
+                and bootstrap.index("install_cpython() {") < bootstrap.index("install_cpython $entry") < bootstrap.index('echo "== actions-runner')))
+    deps = {"py-deps-build-core": ("scripts/ci/locks/core-checks.txt", "build-core"), "py-deps-build-mach": ("scripts/ci/locks/mach.txt", "build-mach"),
+            "py-deps-build-lavapipe": ("scripts/ci/locks/lavapipe.txt", "build-lavapipe")}
+    condition = jobs["node"]["if"]
+    out.append(("node python: the packages come from three py-deps.yml calls (core, mach, lavapipe: Ubuntu 24.04, Python 3.11), skipped as the node is, and the build job needs all three",
+                all(name in jobs and jobs[name].get("uses") == "./.github/workflows/py-deps.yml" and jobs[name].get("if") == condition
+                    and jobs[name]["with"]["lock"] == lock and jobs[name]["with"]["name"] == artifact and jobs[name]["with"]["python"] == "3.11"
+                    and "runners" not in jobs[name]["with"] and jobs[name]["needs"] == ["plan", "checks", "still-head"]
+                    for name, (lock, artifact) in deps.items())
+                and jobs["py-deps-build-core"]["with"]["core_ref"] == "${{ needs.plan.outputs.core_ref }}"
+                and all("core_ref" not in jobs[n]["with"] for n in ("py-deps-build-mach", "py-deps-build-lavapipe"))
+                and all(n in build["needs"] for n in deps)))
+    houses = {st.get("with", {}).get("name"): st for st in ordered if str(st.get("uses", "")).startswith("actions/download-artifact@")}
+    out.append(("node python: each wheelhouse is downloaded into its own folder of the runner's temp before it is used",
+                all(houses.get("py-deps-%s-linux" % h, {}).get("with", {}).get("path") == "${{ runner.temp }}/py-deps-%s" % short
+                    for h, short in (("build-core", "core"), ("build-mach", "mach"), ("build-lavapipe", "lavapipe")))))
+    names = [st.get("name", "") for st in ordered]
+    offline = steps.get("Python packages - the wheelhouses install on this Python, and pip reads no index from here on", {})
+    first_mach = min(i for i, st in enumerate(ordered) if re.search(r"\./mach\b|scripts/ci objects|scripts/ci phase|scripts/ci/objects_first", str(st.get("run", ""))))
+    out.append(("node python: pip and uv read no index and the mach wheelhouse for every step after it, set before the first command that runs mach, and each wheelhouse is proved "
+                "installable on the node's Python first",
+                all(l in offline.get("run", "") for l in ('echo "PIP_NO_INDEX=1"', 'echo "PIP_FIND_LINKS=$RUNNER_TEMP/py-deps-mach"', 'echo "UV_NO_INDEX=1"',
+                                                         'echo "UV_FIND_LINKS=$RUNNER_TEMP/py-deps-mach"', '>> "$GITHUB_ENV"'))
+                and "--dry-run --no-index --find-links" in offline.get("run", "") and "--require-hashes" in offline.get("run", "")
+                and names.index(offline["name"]) < first_mach and max(names.index(st["name"]) for st in houses.values()) < names.index(offline["name"])))
+    core = steps.get("Install the invisible_core the page-surface gate asks for its branding", {})
+    out.append(("node python: the core of the branding gate is the wheel the resolver built from core_ref, by name from its wheelhouse, no dependency of its own, no git URL",
+                "--no-index --no-deps --find-links \"$RUNNER_TEMP/py-deps-core\" invisible_core" in core.get("run", "")
+                and "--require-hashes -r \"$RUNNER_TEMP/py-deps-core/lock.txt\"" in core.get("run", "")
+                and "git+https" not in core.get("run", "") and "git+https" not in "".join(str(st.get("run", "")) for st in ordered)
+                and not core.get("env")))
     return out
 
 
@@ -503,7 +849,7 @@ def cases() -> list:
     build = jobs.get("build", {})
     steps = {s.get("name", ""): s for s in build.get("steps", [])}
     out = []
-    for group in (group_no_fallback, group_cache_sharing, group_secrets_and_labels, group_pull_requests, group_exposure,
+    for group in (group_no_fallback, group_cache_sharing, group_secrets_and_labels, group_closed_key, group_pull_requests, group_exposure,
                   group_watch_and_stop, group_node_steps):
         try:
             out += group(doc, jobs, build, steps)

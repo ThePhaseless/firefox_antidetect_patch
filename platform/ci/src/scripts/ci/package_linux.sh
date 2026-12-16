@@ -24,6 +24,14 @@ if [ "${CI_LEG:-}" = linux-x86_64 ]; then
   [ -f obj-rel/dist/bin/lavapipe/libvulkan_lvp.so ] || { echo "ERROR: no lavapipe in obj-rel/dist/bin"; exit 1; }
   mkdir -p "$STAGING/lavapipe"
   cp -a obj-rel/dist/bin/lavapipe/libvulkan_lvp.so obj-rel/dist/bin/lavapipe/VERSION.json "$STAGING/lavapipe/"
+  # WebGL's GL (llvmpipe behind EGL, from the same build), where the engine
+  # looks for it. Required: without it WebGL has no context, never the host's GL.
+  for f in libEGL.so.1 libGLESv2.so.2; do
+    [ -f "obj-rel/dist/bin/llvmpipe/$f" ] || { echo "ERROR: no llvmpipe/$f in obj-rel/dist/bin"; exit 1; }
+  done
+  ls obj-rel/dist/bin/llvmpipe/libgallium-*.so >/dev/null || { echo "ERROR: no llvmpipe libgallium in obj-rel/dist/bin"; exit 1; }
+  mkdir -p "$STAGING/llvmpipe"
+  cp -a obj-rel/dist/bin/llvmpipe/. "$STAGING/llvmpipe/"
 fi
 # JUGGLER GATE: present (Playwright cannot drive the binary without it).
 # PAGE-SURFACE GATE: what a page can read of the build is the retail's of the
@@ -34,7 +42,7 @@ find "$STAGING" -type f \
   \( -name '*.so' -o -name firefox -o -name firefox-bin -o -name plugin-container \
      -o -name pingsender -o -name glxtest -o -name vaapitest -o -name updater \) \
   -exec strip --strip-debug {} + 2>/dev/null || true
-STAGING="$STAGING" python3 scripts/linux_sanitize.py || true   # no-op in CI (no /home/feder), defensive
+STAGING="$STAGING" python3 scripts/linux_sanitize.py || true   # no-op in CI (no path under the build user's home directory), defensive
 tar --owner=0 --group=0 --numeric-owner --mtime="2026-01-01 00:00:00 UTC" \
     -czf "out/$ASSET" -C "$STAGING" .              # firefox at ROOT
 echo "=== HARD GATE: scripts/validate_release.py (the issue-#14 protector) ==="

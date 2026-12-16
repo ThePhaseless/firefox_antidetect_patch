@@ -27,7 +27,7 @@ from legs import Leg
 
 @dataclass
 class Plan:
-    compile_cache: str            # gha | off (scripts/release_plan.py)
+    compile_cache: str            # disk | off (scripts/release_plan.py)
     sccache_path: str = ""
     pgo_dir: Path = Path("pgo")
     # upstream_toolchain.pgo(leg, out) -> lines; injected so the tests run offline
@@ -45,26 +45,28 @@ class Layer:
 
 def cache(leg: Leg, plan: Plan) -> Layer:
     lines = []
-    if plan.compile_cache == "gha":
+    if plan.compile_cache == "disk":
         if not plan.sccache_path:
-            raise ValueError("compile_cache=gha needs the pinned sccache's path")
+            raise ValueError("compile_cache=disk needs the pinned sccache's path")
         lines = ["ac_add_options --with-ccache=%s" % plan.sccache_path,
                  "mk_add_options 'export RUSTC_WRAPPER=%s'" % plan.sccache_path]
     return Layer("cache", (
         "The repository's sccache lines name it without a path (the path is the "
-        "machine's) and are removed here. With compile_cache=gha the pinned sccache "
+        "machine's) and are removed here. With compile_cache=disk the pinned sccache "
         "comes back by ABSOLUTE path: by name, configure takes the one mach "
         "downloads into ~/.mozbuild, another version on two of the three legs. "
         "compile_cache=off compiles cold for real."), lines)
 
 
 def symbols(leg: Leg, plan: Plan) -> Layer:
+    # The first build with symbols lost all three legs out of memory: the run is in the history of this repository (40437686466 is the run that proved it);
+    # the text below says what it showed, without naming it.
     return Layer("symbols", (
         "Line tables and function names, the least that turns a crash dump into "
         "file:line; the shipped files carry none (Linux strips, Windows keeps the "
         ".pdb in the symbols artifact). The value reaches C and C++ only: with any "
         "debug symbols rust.configure asks rustc for FULL debuginfo, and the first "
-        "run with symbols lost all three legs out of memory (run 40437686466). "
+        "run with symbols lost all three legs out of memory. "
         "rust.mk puts the environment's RUSTFLAGS after its defaults, so line "
         "tables win for Rust too."), [
         "ac_add_options --enable-debug-symbols=-gline-tables-only",
@@ -73,7 +75,11 @@ def symbols(leg: Leg, plan: Plan) -> Layer:
 
 def toolchain(leg: Leg, plan: Plan) -> Layer:
     lines = list(plan.pgo(leg.leg, plan.pgo_dir))
-    lines += ["export CFLAGS=-Wno-backend-plugin", "export CXXFLAGS=-Wno-backend-plugin"]
+    # APPENDED to what the repository's .mozconfig (and the environment) already put
+    # in CFLAGS/CXXFLAGS, never assigned: the base file makes the thread-safety
+    # analysis an error there, and an assignment here would drop it.
+    lines += ['export CFLAGS="${CFLAGS:+$CFLAGS }-Wno-backend-plugin"',
+              'export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }-Wno-backend-plugin"']
     return Layer("toolchain", (
         "PGO and LTO as the retail build of this tree: Mozilla's own profile, "
         "verified against its chain of trust, and the LTO mode its CI uses on this "
@@ -81,7 +87,9 @@ def toolchain(leg: Leg, plan: Plan) -> Layer:
         "Mozilla's source, so every function we changed reports 'function control "
         "flow change detected (hash mismatch)': harmless, and tens of thousands "
         "of lines on Windows, whose log stream stopped under them (run "
-        "40446702889). -Wno-backend-plugin silences them; the rest stays."), lines)
+        "40446702889). -Wno-backend-plugin silences them; the rest stays, and "
+        "so does what the repository's .mozconfig put in CFLAGS/CXXFLAGS "
+        "(-Werror=thread-safety-analysis): the flag is appended."), lines)
 
 
 def platform(leg: Leg, plan: Plan) -> Layer:

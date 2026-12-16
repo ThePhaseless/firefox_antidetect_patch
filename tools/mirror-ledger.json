@@ -1,0 +1,133 @@
+[
+ {
+  "id": "eventisinsidewindow",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthJugglerRollup.h",
+   "marker": "STEALTH-MIRROR(eventisinsidewindow)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsWindow.cpp",
+   "function": "bool nsWindow::EventIsInsideWindow(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "7584-7607",
+  "sha": "925d0a9c704f"
+ },
+ {
+  "id": "getpopupstorollup",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthJugglerRollup.h",
+   "marker": "STEALTH-MIRROR(getpopupstorollup)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsWindow.cpp",
+   "function": "bool nsWindow::GetPopupsToRollup(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "7610-7635",
+  "sha": "911dc6b3ceef"
+ },
+ {
+  "id": "dealwithpopups-press",
+  "folder": "automation/input",
+  "ours": {
+   "files": [
+    "dom/base/StealthJugglerInput.h",
+    "dom/base/StealthJugglerRollup.h"
+   ],
+   "marker": "STEALTH-MIRROR(dealwithpopups-press)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsWindow.cpp",
+   "function": "bool nsWindow::DealWithPopups(",
+   "from": "case WM_LBUTTONDOWN:",
+   "to": "case WM_POINTERDOWN:"
+  },
+  "lines_at_tag": "7711-7733",
+  "sha": "2457b6e7c808"
+ },
+ {
+  "id": "dealwithpopups-wheel",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthJugglerRollup.h",
+   "marker": "STEALTH-MIRROR(dealwithpopups-wheel)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsWindow.cpp",
+   "function": "bool nsWindow::DealWithPopups(",
+   "from": "case WM_MOUSEWHEEL:",
+   "to": "case WM_ACTIVATEAPP:"
+  },
+  "lines_at_tag": "7761-7774",
+  "sha": "b37959f83f54"
+ },
+ {
+  "id": "dealwithpopups-rollup",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthJugglerRollup.h",
+   "marker": "STEALTH-MIRROR(dealwithpopups-rollup)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsWindow.cpp",
+   "function": "bool nsWindow::DealWithPopups(",
+   "from": "NS_ASSERTION(!nsAutoRollup::GetLastRollup(), \"last rollup is null\");",
+   "to": null
+  },
+  "lines_at_tag": "7851-7896",
+  "sha": "6f76ef72b182"
+ },
+ {
+  "id": "nsautorollup-scope",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthJugglerInput.h",
+   "marker": "STEALTH-MIRROR(nsautorollup-scope)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsWindow.cpp",
+   "function": "LRESULT CALLBACK nsWindow::WindowProcInternal(",
+   "from": "nsAutoRollup autoRollup;",
+   "to": "LRESULT retValue;"
+  },
+  "lines_at_tag": "4711-4716",
+  "sha": "e4e05160ea74"
+ },
+ {
+  "id": "consumeoutsideclicks-never",
+  "folder": "automation/input",
+  "ours": {
+   "file": "layout/xul/StealthMenuConsume.h",
+   "marker": "STEALTH-MIRROR(consumeoutsideclicks-never)"
+  },
+  "mozilla": {
+   "file": "layout/xul/nsMenuPopupFrame.cpp",
+   "function": "ConsumeOutsideClicksResult nsMenuPopupFrame::ConsumeOutsideClicks(",
+   "from": "#if defined(XP_WIN)",
+   "to": "} return ConsumeOutsideClicks_True;"
+  },
+  "lines_at_tag": "1951-1962",
+  "sha": "0823ecd41cc9"
+ },
+ {
+  "id": "headlessscreenhelper-ctor",
+  "folder": "fingerprint/screen-window/screen",
+  "ours": {
+   "file": "widget/StealthDeclaredScreen.cpp",
+   "marker": "STEALTH-MIRROR(headlessscreenhelper-ctor)"
+  },
+  "mozilla": {
+   "file": "widget/headless/HeadlessScreenHelper.cpp",
+   "function": "HeadlessScreenHelper::HeadlessScreenHelper(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "30-39",
+  "sha": "b593255cc6fc"
+ }
+]

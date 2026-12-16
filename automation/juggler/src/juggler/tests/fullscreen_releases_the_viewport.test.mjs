@@ -46,7 +46,7 @@ test('updateViewportSize asks pinnedViewportSize with the window state', () => {
   const body = code.match(/async updateViewportSize\(\) \{[\s\S]*?\n {2}\}/);
   assert.ok(body, 'updateViewportSize not found');
   assert.match(body[0],
-      /pinnedViewportSize\(this\._window\.fullScreen, this\._viewportSize, this\._browserContext\.defaultViewportSize\)/);
+      /pinnedViewportSize\(this\._window\.fullScreen, this\._viewportSize, this\._browserContext\.defaultViewportSize,/);
   assert.doesNotMatch(body[0], /this\._viewportSize \|\| this\._browserContext\.defaultViewportSize/);
 });
 

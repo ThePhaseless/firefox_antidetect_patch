@@ -8,13 +8,23 @@
 // have, must be refused: anything it did not set would keep the host's value,
 // which is the leak the declaration exists against.
 
+#include <cstring>
+
+#include "gfxPlatform.h"
 #include "gtest/gtest.h"
 #include "mozilla/Preferences.h"
 #include "mozilla/ScopeExit.h"
 #include "mozilla/dom/WebGPUBinding.h"
+#include "mozilla/gfx/gfxVars.h"
+#include "mozilla/gtest/MozAssertions.h"
 #include "mozilla/webgpu/StealthWebGPUDeclaration.h"
 #include "mozilla/webgpu/SupportedLimits.h"
 #include "mozilla/webgpu/ffi/wgpu.h"
+#include "nsCOMPtr.h"
+#include "nsDirectoryServiceDefs.h"
+#include "nsDirectoryServiceUtils.h"
+#include "nsIDirectoryEnumerator.h"
+#include "nsIFile.h"
 #include "nsString.h"
 
 using namespace mozilla;
@@ -142,6 +152,55 @@ TEST(StealthWebGPUDeclaration, FeaturesAreFirefoxsOwnNames)
                   .isNothing());
 }
 
+// Adapter::RequestDevice hands wgpu a descriptor clamped to the host adapter
+// (StealthWebGPUClampToReal): the page may ask for a declared maximum the host
+// lacks and still gets a device. Every "max" limit goes down to the host's,
+// every "min" limit up to it, and the features are cut to the host's.
+TEST(StealthWebGPUDeclaration, RequestDeviceIsClampedToTheRealAdapter)
+{
+  auto restore =
+      MakeScopeExit([] { Preferences::ClearUser("zoom.stealth.fpp.hw_seed"); });
+  ffi::WGPUAdapterInformation real = {};
+  real.features = 0x5;
+  SetLimit(&real.limits, Limit::MaxTextureDimension2D, 8192);
+  SetLimit(&real.limits, Limit::MinUniformBufferOffsetAlignment, 64);
+  const auto asked = [] {
+    ffi::WGPUFfiDeviceDescriptor desc = {};
+    desc.required_features = 0x7;
+    SetLimit(&desc.required_limits, Limit::MaxTextureDimension2D, 16384);
+    SetLimit(&desc.required_limits, Limit::MinUniformBufferOffsetAlignment,
+             32);
+    return desc;
+  };
+
+  // Engine on: the descriptor is the AND of the features, the lower "max" and
+  // the higher "min".
+  Preferences::SetInt("zoom.stealth.fpp.hw_seed", 7);
+  ffi::WGPUFfiDeviceDescriptor desc = asked();
+  StealthWebGPUClampToReal(desc, real, Key);
+  EXPECT_EQ(desc.required_features, real.features);
+  EXPECT_EQ(GetLimit(desc.required_limits, Limit::MaxTextureDimension2D),
+            8192u);
+  EXPECT_EQ(GetLimit(desc.required_limits, Limit::MinUniformBufferOffsetAlignment),
+            64u);
+
+  // Negative control, engine off: Firefox's descriptor is left as it is.
+  Preferences::ClearUser("zoom.stealth.fpp.hw_seed");
+  desc = asked();
+  StealthWebGPUClampToReal(desc, real, Key);
+  EXPECT_EQ(desc.required_features, asked().required_features);
+  EXPECT_EQ(GetLimit(desc.required_limits, Limit::MaxTextureDimension2D),
+            16384u);
+  EXPECT_EQ(GetLimit(desc.required_limits, Limit::MinUniformBufferOffsetAlignment),
+            32u);
+}
+
+#if defined(XP_WIN) ||     (defined(XP_LINUX) && !defined(ANDROID) && defined(__x86_64__))
+namespace {
+constexpr char kSeedPref[] = "zoom.stealth.fpp.hw_seed";
+}
+#endif
+
 #ifdef XP_WIN
 
 // The adapter on a Windows host without a GPU (gfx/wgpu_bindings/src/
@@ -152,15 +211,29 @@ TEST(StealthWebGPUDeclaration, FeaturesAreFirefoxsOwnNames)
 // adapter, 4 the found adapter left alone.
 extern "C" uint32_t stealth_wgpu_adapter_after_search(bool aFound);
 
-namespace {
-constexpr char kSeedPref[] = "zoom.stealth.fpp.hw_seed";
-}
-
 TEST(StealthWebGPUAdapter, NoCompositorAdapterIsTheSoftwareOne)
 {
   auto restore = MakeScopeExit([] { Preferences::ClearUser(kSeedPref); });
   Preferences::SetInt(kSeedPref, 7);
   EXPECT_EQ(stealth_wgpu_adapter_after_search(false), 1u);
+}
+
+// The server asks the GPU process for the compositor's adapter LUID
+// (wgpu_parent_get_compositor_device_luid, dom/webgpu/ipc/WebGPUParent.cpp) into
+// memory it has not initialised. Without a compositor device Firefox's code
+// writes nothing, so what the server reads is whatever was there: the same
+// call must give the same LUID whatever the memory held before. Without the
+// zeroing a prefilled LUID stays prefilled where there is no compositor device
+// (the CI runner has none), and the two calls differ.
+TEST(StealthWebGPUAdapter, NoCompositorDeviceLeavesNoUninitialisedLuid)
+{
+  gfxPlatform::GetPlatform();
+  ffi::WGPUFfiLUID fromZero = {};
+  ffi::WGPUFfiLUID fromGarbage;
+  memset(&fromGarbage, 0xA5, sizeof(fromGarbage));
+  ffi::wgpu_parent_get_compositor_device_luid(&fromZero);
+  ffi::wgpu_parent_get_compositor_device_luid(&fromGarbage);
+  EXPECT_EQ(memcmp(&fromZero, &fromGarbage, sizeof(fromZero)), 0);
 }
 
 TEST(StealthWebGPUAdapter, EngineOffKeepsMozillasNull)
@@ -284,6 +357,42 @@ TEST(StealthWebGPUBundledVulkan, TheAdapterIsOursAndHoldsTheDeclaration)
   EXPECT_EQ(static_cast<size_t>(badLimits), known.size()) << names;
 }
 
+// gfxPlatform::InitWebGPUConfig calls StealthWebGPUPlatformInit: with the
+// engine on the bundled driver is mapped under the loader's name and WebGPU
+// stays as Firefox decided (it is turned off only when the driver cannot be
+// mapped, never left to a host driver). Engine off: nothing is mapped here and
+// the answer is Firefox's.
+TEST(StealthWebGPUBundledVulkan, AllowWebGPUFollowsTheBundledVulkan)
+{
+  gfxPlatform::GetPlatform();
+  const bool before = gfx::gfxVars::AllowWebGPU();
+  auto restore = MakeScopeExit([before] {
+    Preferences::ClearUser("zoom.stealth.fpp.hw_seed");
+    gfx::gfxVars::SetAllowWebGPU(before);
+  });
+
+  // Negative control, engine off: Firefox's value is left alone.
+  Preferences::ClearUser("zoom.stealth.fpp.hw_seed");
+  gfx::gfxVars::SetAllowWebGPU(true);
+  StealthWebGPUPlatformInit();
+  EXPECT_TRUE(gfx::gfxVars::AllowWebGPU());
+
+  // Engine on: the driver is ours, and WebGPU stays on.
+  Preferences::SetInt("zoom.stealth.fpp.hw_seed", 7);
+  gfx::gfxVars::SetAllowWebGPU(true);
+  StealthWebGPUPlatformInit();
+  EXPECT_TRUE(gfx::gfxVars::AllowWebGPU());
+  void* byName = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_NOLOAD);
+  ASSERT_TRUE(byName);
+  Dl_info info = {};
+  ASSERT_TRUE(dladdr(dlsym(byName, "vkGetInstanceProcAddr"), &info));
+  dlclose(byName);
+  ASSERT_TRUE(info.dli_fname);
+  EXPECT_NE(std::string(info.dli_fname).find("/lavapipe/libvulkan_lvp.so"),
+            std::string::npos)
+      << info.dli_fname;
+}
+
 // No library of the host's Vulkan stack is mapped in this process: the only
 // libvulkan anywhere in its maps is ours.
 TEST(StealthWebGPUBundledVulkan, NoHostVulkanIsMapped)
@@ -305,3 +414,71 @@ TEST(StealthWebGPUBundledVulkan, NoHostVulkanIsMapped)
 }
 
 #endif  // XP_LINUX && !ANDROID && __x86_64__
+
+#if defined(XP_WIN) ||     (defined(XP_LINUX) && !defined(ANDROID) && defined(__x86_64__))
+
+// WGPU_TRACE makes wgpu record every call of a device into the directory it
+// names (adapter_request_device in gfx/wgpu_bindings/src/server.rs): a slowdown
+// a page can time and files the host gets. With the engine on the variable is
+// never read. The server asks for an adapter (WARP on Windows, the bundled
+// Vulkan driver on Linux) and a device with the variable set to a fresh
+// directory; Firefox's code makes a numbered directory in it before it looks
+// at the device, whatever the device request answers.
+extern "C" uint32_t stealth_wgpu_request_device_with_trace(
+    const char* aTraceDir);
+
+namespace {
+
+// A request for a device with WGPU_TRACE set to a fresh directory. Whether
+// anything was created in it goes to *aCreated.
+void RequestDeviceWithTrace(bool aEngineOn, bool* aCreated) {
+  nsCOMPtr<nsIFile> dir;
+  ASSERT_NS_SUCCEEDED(NS_GetSpecialDirectory(NS_OS_TEMP_DIR, getter_AddRefs(dir)));
+  ASSERT_NS_SUCCEEDED(dir->AppendNative("stealth_wgpu_trace"_ns));
+  ASSERT_NS_SUCCEEDED(dir->CreateUnique(nsIFile::DIRECTORY_TYPE, 0700));
+  auto remove = MakeScopeExit([dir] { dir->Remove(true); });
+  nsAutoString wide;
+  ASSERT_NS_SUCCEEDED(dir->GetPath(wide));
+  const NS_ConvertUTF16toUTF8 path(wide);
+
+  if (aEngineOn) {
+    Preferences::SetInt(kSeedPref, 7);
+  } else {
+    Preferences::ClearUser(kSeedPref);
+  }
+  const uint32_t answer = stealth_wgpu_request_device_with_trace(path.get());
+  // 1 a device, 2 a refused request: either way the server went through the
+  // line that reads the variable. 0 would be no adapter, 3 another OS.
+  ASSERT_TRUE(answer == 1u || answer == 2u) << "answer " << answer;
+
+  nsCOMPtr<nsIDirectoryEnumerator> entries;
+  ASSERT_NS_SUCCEEDED(dir->GetDirectoryEntries(getter_AddRefs(entries)));
+  bool more = false;
+  ASSERT_NS_SUCCEEDED(entries->HasMoreElements(&more));
+  *aCreated = more;
+}
+
+}  // namespace
+
+TEST(StealthWebGPUInstanceEnv, WgpuTraceIsNeverRead)
+{
+  // The bare gtest process has no gfxVars, and the device request reads them.
+  gfxPlatform::GetPlatform();
+  auto restore = MakeScopeExit([] { Preferences::ClearUser(kSeedPref); });
+#  if defined(XP_LINUX)
+  ASSERT_TRUE(StealthWebGPUPreloadBundledVulkan());
+#  endif
+  // Negative control, engine off: Firefox's code reads the variable and makes
+  // the numbered directory, so this test would see a trace.
+  bool created = false;
+  RequestDeviceWithTrace(false, &created);
+  ASSERT_FALSE(HasFatalFailure());
+  EXPECT_TRUE(created);
+  // Engine on: the variable is not read, nothing is created in the directory.
+  created = true;
+  RequestDeviceWithTrace(true, &created);
+  ASSERT_FALSE(HasFatalFailure());
+  EXPECT_FALSE(created);
+}
+
+#endif  // XP_WIN || XP_LINUX x86_64

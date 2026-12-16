@@ -4,7 +4,12 @@
 
 # The declaration gate's gtests, registered by StealthDeclarationGate.mozbuild.
 
+# The measured declarations the engine's gtests share (a test that turns the
+# engine on and reaches graphics code includes it, from any gtest directory).
+EXPORTS += ["StealthTestDeclarations.h"]
+
 UNIFIED_SOURCES += [
+    "TestStealthCoreOwnedDisplay.cpp",
     "TestStealthGfxFeatureStatus.cpp",
     "TestStealthScaleDeclaration.cpp",
 ]

@@ -1,25 +1,33 @@
-diff --git a/dom/workers/WorkerNavigator.cpp b/dom/workers/WorkerNavigator.cpp
-index 50dbb0847d352e5ba07e01319d0c9013fbfb4bc9..adf701249ce3998229e6292e2a84e955d24d8f07 100644
---- a/dom/workers/WorkerNavigator.cpp
-+++ b/dom/workers/WorkerNavigator.cpp
-@@ -29,6 +29,7 @@
- #include "nsPIDOMWindow.h"
- #include "nsRFPService.h"
- #include "nsString.h"
-+#include "mozilla/StaticPrefs_zoom.h"
+diff --git a/dom/base/test/gtest/moz.build b/dom/base/test/gtest/moz.build
+index 3efdf2f5dc5616f1902d165f0c3520f7d2e22f18..e7ac04c0f33740eb0098ba3c6260892871bcb2e1 100644
+--- a/dom/base/test/gtest/moz.build
++++ b/dom/base/test/gtest/moz.build
+@@ -14,6 +14,7 @@ UNIFIED_SOURCES += [
+     "TestXPathGenerator.cpp",
+ ]
+ UNIFIED_SOURCES += ["TestStealthCallerObject.cpp"]  # STEALTH-HOOK(automation/hybrid-xrays)
++UNIFIED_SOURCES += ["TestStealthHardwareConcurrency.cpp"]  # STEALTH-HOOK(fingerprint/hardware/concurrency)
  
- class JSObject;
- struct JSContext;
-@@ -227,6 +228,12 @@ void WorkerNavigator::GetUserAgent(nsCString& aUserAgent,
- }
+ LOCAL_INCLUDES += ["/dom/base"]
  
- uint64_t WorkerNavigator::HardwareConcurrency() const {
-+  // STEALTH-HOOK(fingerprint/hardware/concurrency)
-+  {
-+    int32_t hwc = mozilla::StaticPrefs::zoom_stealth_hw_concurrency();
-+    if (hwc > 0) return uint64_t(hwc);
-+  }
+diff --git a/dom/workers/RuntimeService.cpp b/dom/workers/RuntimeService.cpp
+index d9b4a1e916cde5aad02d4678fa11137c3ac40787..8ba829cd4d3eb571b93f0716d4710aade2290d11 100644
+--- a/dom/workers/RuntimeService.cpp
++++ b/dom/workers/RuntimeService.cpp
+@@ -88,6 +88,8 @@
+ #  include "nsICookieJarSettings.h"
+ #endif
+ 
++#include "StealthHardwareConcurrency.h"  // STEALTH-HOOK(fingerprint/hardware/concurrency)
 +
-   RuntimeService* rts = RuntimeService::GetService();
-   MOZ_ASSERT(rts);
+ #define WORKERS_SHUTDOWN_TOPIC "web-workers-shutdown"
  
+ static mozilla::LazyLogModule gWorkerShutdownDumpLog("WorkerShutdownDump");
+@@ -2101,6 +2103,7 @@ void RuntimeService::MemoryPressureAllWorkers() {
+ 
+ uint32_t RuntimeService::ClampedHardwareConcurrency(bool aRFPHardcoded,
+                                                     bool aRFPTiered) const {
++  if (uint32_t stealth; StealthClampedHardwareConcurrency(&stealth)) return stealth;  // STEALTH-HOOK(fingerprint/hardware/concurrency)
+   // The Firefox Hardware Report says 34% of Firefox users have exactly 4 cores.
+   // When the resistFingerprinting pref is set, we want to blend into the crowd
+   // so spoof navigator.hardwareConcurrency = 4 to reduce user uniqueness. On

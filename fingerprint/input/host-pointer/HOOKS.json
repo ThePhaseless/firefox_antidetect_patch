@@ -1,0 +1,34 @@
+[
+ {
+  "file": "widget/gtk/nsWindow.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthHostPointerGtk.h\"  // STEALTH-HOOK(fingerprint/input/host-pointer)",
+  "test": "wrapper:tests/test_a_page_sees_no_pointer_event_before_the_first_input_on_the_hidden_display_e2e.py::test_a_page_sees_no_pointer_or_mouse_event_before_the_first_input_on_the_hidden_display"
+ },
+ {
+  "file": "widget/gtk/nsWindow.cpp",
+  "function": "void nsWindow::OnEnterNotifyEvent(GdkEventCrossing* aEvent) {",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (StealthIgnoresHostPointer()) return;  // STEALTH-HOOK(fingerprint/input/host-pointer)",
+  "test": "wrapper:tests/test_a_page_sees_no_pointer_event_before_the_first_input_on_the_hidden_display_e2e.py::test_a_page_sees_no_pointer_or_mouse_event_before_the_first_input_on_the_hidden_display"
+ },
+ {
+  "file": "widget/gtk/nsWindow.cpp",
+  "function": "void nsWindow::OnLeaveNotifyEvent(GdkEventCrossing* aEvent) {",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (StealthIgnoresHostPointer()) return;  // STEALTH-HOOK(fingerprint/input/host-pointer)",
+  "test": "wrapper:tests/test_a_page_sees_no_pointer_event_before_the_first_input_on_the_hidden_display_e2e.py::test_a_page_sees_no_pointer_or_mouse_event_before_the_first_input_on_the_hidden_display"
+ },
+ {
+  "file": "widget/gtk/nsWindow.cpp",
+  "function": "void nsWindow::OnMotionNotifyEvent(GdkEventMotion* aEvent) {",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (StealthIgnoresHostPointer()) return;  // STEALTH-HOOK(fingerprint/input/host-pointer)",
+  "test": "wrapper:tests/test_a_page_sees_no_pointer_event_before_the_first_input_on_the_hidden_display_e2e.py::test_a_page_sees_no_pointer_or_mouse_event_before_the_first_input_on_the_hidden_display"
+ }
+]

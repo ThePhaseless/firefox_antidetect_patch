@@ -1,0 +1,118 @@
+[
+ {
+  "file": "gfx/2d/moz.build",
+  "function": "EXPORTS.mozilla.gfx += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "EXPORTS.mozilla.gfx += [\"StealthRefuse.h\"]  # STEALTH-HOOK(platform/declaration-gate)",
+  "test": "gtest:StealthGfxFeatureStatus.EveryLiveFeatureAnswersFromTheDeclaration"
+ },
+ {
+  "file": "gfx/thebes/moz.build",
+  "function": "USE_LIBS += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "include(\"StealthDeclarationGate.mozbuild\")  # STEALTH-HOOK(platform/declaration-gate)",
+  "test": "gtest:StealthGfxFeatureStatus.EveryLiveFeatureAnswersFromTheDeclaration"
+ },
+ {
+  "file": "toolkit/xre/nsAppRunner.cpp",
+  "function": "constinit std::unique_ptr<WaylandProxy> gWaylandProxy;",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthGfxFeatureStatus.h\"  // STEALTH-HOOK(platform/declaration-gate)",
+  "test": "gtest:StealthGfxFeatureStatus.NothingProbesTheHostBeforeTheProfilePrefsAreRead"
+ },
+ {
+  "file": "toolkit/xre/nsAppRunner.cpp",
+  "function": "nsresult XREMain::XRE_mainRun() {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    mozilla::gfx::StealthMarkUserPrefsRead();  // STEALTH-HOOK(platform/declaration-gate)",
+  "test": "gtest:StealthGfxFeatureStatus.NothingProbesTheHostBeforeTheProfilePrefsAreRead",
+  "anchor": "`StealthLockIcePrefs();` (network/proxy-udp), right after `mDirProvider.InitializeUserPrefs();` of XREMain::XRE_mainRun",
+  "why": "the signal says the profile's preferences, where the declaration arrives, have been read: it must come right after InitializeUserPrefs and before anything reads GfxInfo; nothing between them reads a preference of the declaration"
+ },
+ {
+  "file": "toolkit/xre/nsAppRunner.cpp",
+  "function": "nsresult XREMain::XRE_mainRun() {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    mozilla::widget::StealthFireHostGLProbeIfStock();  // STEALTH-HOOK(platform/declaration-gate)",
+  "test": "gtest:StealthGfxFeatureStatus.TheHostProbeIsLaunchedAsSoonAsThePrefsAreReadWithTheEngineOff",
+  "anchor": "`mozilla::gfx::StealthMarkUserPrefsRead();` (platform/declaration-gate), right after `mDirProvider.InitializeUserPrefs();` of XREMain::XRE_mainRun",
+  "why": "Mozilla's early host GL probe of XRE_mainStartup comes before the profile's preferences, where the declaration cannot be read; this is the same fire as soon as they are read, so stock Firefox (engine off) probes at startup again"
+ },
+ {
+  "file": "widget/GfxInfoBase.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthGfxFeatureStatus.h\"  // STEALTH-HOOK(platform/declaration-gate)",
+  "test": "gtest:StealthGfxFeatureStatus.EveryLiveFeatureAnswersFromTheDeclaration"
+ },
+ {
+  "file": "widget/GfxInfoBase.cpp",
+  "function": "GfxInfoBase::GetFeatureStatus(int32_t aFeature, nsACString& aFailureId,",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  if (mozilla::gfx::StealthGfxDeclaredStatus(this, aFeature, aFailureId, aStatus)) return NS_OK;  // STEALTH-HOOK(platform/declaration-gate)",
+  "test": "gtest:StealthGfxFeatureStatus.EveryLiveFeatureAnswersFromTheDeclaration",
+  "anchor": "if (IsFeatureRetired(aFeature)) { ... return NS_ERROR_INVALID_ARG; }",
+  "why": "The retired-feature check must run first as in the baseline: a retired feature is refused by Mozilla's code before anything of ours; WebGL depends on this function."
+ },
+ {
+  "file": "widget/GfxInfoBase.cpp",
+  "function": "GfxInfoBase::GetFeatureSuggestedDriverVersion(int32_t aFeature,",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (mozilla::gfx::StealthGfxSuggestedDriverVersion(aVersion)) return NS_OK;  // STEALTH-HOOK(platform/declaration-gate)",
+  "test": "gtest:StealthGfxFeatureStatus.NoSuggestedDriverVersionWhileDeclared"
+ },
+ {
+  "file": "widget/GfxInfoBase.cpp",
+  "function": "void GfxInfoBase::EvaluateDownloadedBlocklist(",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (mozilla::gfx::StealthGfxDeclarationActive()) return;  // STEALTH-HOOK(platform/declaration-gate)",
+  "test": "gtest:StealthGfxFeatureStatus.TheDownloadedBlocklistLeavesTheProfileAlone"
+ },
+ {
+  "file": "widget/gtk/GfxInfo.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthGfxFeatureStatus.h\"  // STEALTH-HOOK(platform/declaration-gate)",
+  "test": "gtest:StealthGfxFeatureStatus.EveryLiveFeatureAnswersFromTheDeclaration",
+  "quiet_anchor_why": {
+   "kind": "only-place",
+   "why": "An include of ours sits in a block of its own after Mozilla's include block. Every other file-scope place before `namespace mozilla::widget {` has churn of 2 or more (the macro definitions below the block are as busy); the places with less churn are inside Mozilla's include block (C8), and after the namespace opener the header's declarations would land in the wrong scope."
+  }
+ },
+ {
+  "file": "widget/gtk/GfxInfo.cpp",
+  "function": "void GfxInfo::GetData() {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  if (gfx::StealthFillGtkGfxInfoWithoutHost(mTestType, mGlxTestError, mAdapterRAM, mIsWayland, mIsXWayland)) return;  // STEALTH-HOOK(platform/declaration-gate)",
+  "test": "gtest:StealthGfxFeatureStatus.TheHostIsNotProbedWhileDeclared",
+  "anchor": "GfxInfoBase::GetData();",
+  "why": "GfxInfo::GetData sets mInitialized and runs GfxInfoBase::GetData() before; a guard in the head would skip both, and the five fields it fills (test type, glxtest error, adapter RAM, the two display flags) are the ones the glxtest parse below would otherwise write."
+ },
+ {
+  "file": "widget/gtk/GfxInfo.cpp",
+  "function": "bool GfxInfo::FireGLXTestProcess() {",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (gfx::StealthNoHostGLProbe()) return false;  // STEALTH-HOOK(platform/declaration-gate)",
+  "test": "gtest:StealthGfxFeatureStatus.TheHostIsNotProbedWhileDeclared"
+ },
+ {
+  "file": "widget/gtk/moz.build",
+  "function": "SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"StealthHostGLProbe.cpp\"]  # STEALTH-HOOK(platform/declaration-gate)",
+  "test": "gtest:StealthGfxFeatureStatus.TheHostProbeIsLaunchedAsSoonAsThePrefsAreReadWithTheEngineOff"
+ }
+]

@@ -36,7 +36,7 @@
 #include "js/TypeDecls.h"           // for JSContext, JSObject
 #include "js/Value.h"               // for JS::Value
 
-namespace js {
+namespace mozilla {
 
 // Reads the stealthMode property of the Debugger object. Call it BEFORE the
 // no-GC region of addDebuggeeGlobal: JS_GetProperty can run JS and so can GC.
@@ -50,17 +50,55 @@ inline bool StealthDebuggerReadMode(JSContext* cx, JSObject* debuggerObject) {
          stealthVal.isTrue();
 }
 
+// The hook of Debugger::addDebuggeeGlobal: reads stealthMode into the field
+// Debugger::invisibleDebuggee_ (passed by the hook, G14: no friend), at the
+// point where the property read has always been, before the no-GC region. The
+// following hook lines of the function read the field: nothing else writes it
+// between this call and the end of the function.
+inline void StealthDebuggerReadMode(JSContext* cx, JSObject* debuggerObject,
+                                    bool* aInvisibleDebuggee) {
+  *aInvisibleDebuggee = StealthDebuggerReadMode(cx, debuggerObject);
+}
+
 // Releases the mozilla::ScopeExit rollback guards on the early successful
-// return of an invisible attach. In that case step 4 (alloc-metadata builder,
+// return of an invisible attach, and returns true (the value of the return the
+// hook line stands for). In that case step 4 (alloc-metadata builder,
 // never attached for a stealth debuggee, so allocationMetadataBuilder_ stays
 // null = vanilla even if tracking is ever enabled) and step 5 (setIsDebuggee,
 // updateDebuggerObservesWasm/Coverage, ensureExecutionObservabilityOfRealm: the
 // Realm does NOT enter debug mode) are skipped.
-template <typename... Guards>
-inline void StealthDebuggerReleaseGuards(Guards&... guards) {
-  (guards.release(), ...);
+//
+// The lines of Mozilla's addDebuggeeGlobal/removeDebuggeeGlobal that read
+// invisibleDebuggee_ skip a Mozilla statement for a stealth debuggee; Mozilla's
+// own lines stay as Mozilla wrote them.
+//   step (1): an unbraced `if (!invisibleDebuggee_)` in front of Mozilla's
+//             `if (!globalDebuggers.append(...)) {...}`: no entry is pushed in
+//             Realm::debuggers_ for a stealth debuggee.
+//   rollback guard of step (1): released as soon as it is made when the
+//             debuggee is stealth (StealthDebuggerReleaseIfInvisible), so it
+//             never pops an entry that was not pushed.
+//   between (3) and (4): `if (invisibleDebuggee_) return
+//             StealthDebuggerReleaseGuards(...)`: steps (4) and (5) are skipped.
+//   removeDebuggeeGlobal: `if (!invisibleDebuggee_)` before the erase: a
+//             stealth debuggee never kept an entry (findDebuggerInVector asserts
+//             the entry exists; erase on end() is undefined).
+// The rollback guard of step (1), for a stealth debuggee, which pushed nothing
+// to roll back: released at once (release() is idempotent, the early return of
+// StealthDebuggerReleaseGuards releases it again).
+template <typename Guard>
+inline void StealthDebuggerReleaseIfInvisible(bool aInvisibleDebuggee,
+                                              Guard& aGuard) {
+  if (aInvisibleDebuggee) {
+    aGuard.release();
+  }
 }
 
-}  // namespace js
+template <typename... Guards>
+inline bool StealthDebuggerReleaseGuards(Guards&... guards) {
+  (guards.release(), ...);
+  return true;
+}
+
+}  // namespace mozilla
 
 #endif  // debugger_StealthDebugger_h

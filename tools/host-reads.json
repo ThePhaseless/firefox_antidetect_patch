@@ -1,0 +1,18 @@
+[
+ {
+  "pname": "LOCAL_GL_STENCIL_VALUE_MASK",
+  "why": "front stencil value mask: a page reads it with getParameter; it is the GL ES initial value (all ones) on every machine, never the driver's reply"
+ },
+ {
+  "pname": "LOCAL_GL_STENCIL_BACK_VALUE_MASK",
+  "why": "back stencil value mask: a page reads it with getParameter; it is the GL ES initial value (all ones) on every machine, never the driver's reply"
+ },
+ {
+  "pname": "LOCAL_GL_STENCIL_WRITEMASK",
+  "why": "front stencil write mask: a page reads it with getParameter; it is the GL ES initial value (all ones) on every machine, never the driver's reply"
+ },
+ {
+  "pname": "LOCAL_GL_STENCIL_BACK_WRITEMASK",
+  "why": "back stencil write mask: a page reads it with getParameter; it is the GL ES initial value (all ones) on every machine, never the driver's reply"
+ }
+]

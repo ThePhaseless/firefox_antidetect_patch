@@ -2,14 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-// STEALTH: design-space glyph metrics for gfxHarfBuzzShaper. The members are
-// declared in gfxHarfBuzzShaper.h; their definitions live here so that the
-// Mozilla file carries only a hook. See fingerprint/fonts/metrics/FEATURE.md.
-// No `using`: these are definitions of members of the global class
-// gfxHarfBuzzShaper, and everything else is spelled out, so the file does not
-// depend on what a unified blob would have opened before it. It also holds the
-// any-thread mirror of the declared rendering mode (StealthTextMeasuring.h).
+// STEALTH: design-space glyph metrics for gfxHarfBuzzShaper. The struct that
+// reads them is declared in StealthDesignFontAccess.h and befriended by
+// gfxHarfBuzzShaper.h, so that the Mozilla file carries only a hook. No
+// `using`: everything is spelled out, so the file does not depend on what a
+// unified blob would have opened before it. It also holds the any-thread
+// mirror of the declared rendering mode (StealthTextMeasuring.h).
 
+#include "StealthDesignFontAccess.h"
+#include "StealthHBFace.h"
 #include "gfxHarfBuzzShaper.h"
 
 #include <stdint.h>
@@ -28,24 +29,25 @@
 #include "nsThreadUtils.h"
 
 // STEALTH: the design-space metrics font (member mDesignFont, declared in
-// gfxHarfBuzzShaper.h), built on demand by GetDesignFont and never used for
-// shaping. Mutable because GetDesignGlyphExtents and GetDesignAdvance below are
+// gfxHarfBuzzShaper.h), built on demand by GetFont and never used for
+// shaping. Mutable because GlyphExtents and Advance below take the shaper
 // const and a font that is only read has no business forcing them not to be.
-hb_font_t* gfxHarfBuzzShaper::GetDesignFont() const {
-  // Sotto mMutex, come OGNI altro stato mutabile di questa classe.
+// The member is a StealthDesignFont (StealthDesignFontAccess.h): it releases
+// the font when the shaper dies.
+hb_font_t* StealthDesignFontAccess::GetFont(const gfxHarfBuzzShaper& aShaper) {
+  // Under mMutex, like EVERY other mutable state of this class.
   //
-  // L'intestazione lo dichiara a chiare lettere due membri piu' sotto: lo
-  // shaper "is shared across threads via the global gfxFontCache", e per questo
-  // esiste il mutex. mDesignFont era l'unico membro mutabile che quel contratto
-  // non rispettava - un controlla-e-assegna nudo. Due thread potevano vederlo
-  // nullo insieme, costruire entrambi un font e prendere entrambi un
-  // riferimento alla faccia: uno vince l'assegnazione, l'altro resta con un
-  // puntatore che nessuno distruggera' e che sta gia' usando. Il distruttore
-  // ne libera uno solo.
+  // The header says it plainly two members further down: the shaper "is shared
+  // across threads via the global gfxFontCache", and that is why the mutex
+  // exists. mDesignFont was the only mutable member that did not respect that
+  // contract - a bare check-then-assign. Two threads could see it null
+  // together, both build a font and both take a reference to the face: one
+  // wins the assignment, the other is left with a pointer that nobody will
+  // destroy and that it is already using. The destructor frees only one.
   //
-  // E' ricorsivo apposta, quindi prenderlo qui e' sicuro anche quando il
-  // chiamante lo tiene gia'.
-  mozilla::RecursiveMutexAutoLock lock(mMutex);
+  // It is recursive on purpose, so taking it here is safe even when the caller
+  // already holds it.
+  mozilla::RecursiveMutexAutoLock lock(aShaper.mMutex);
 
   // A second hb_font on the same face, used for nothing but design-space
   // metrics, and deliberately NOT the shaping font: that one carries our own
@@ -68,33 +70,36 @@ hb_font_t* gfxHarfBuzzShaper::GetDesignFont() const {
   // webfont diverged on 108 of 150 measureText fields between Windows and
   // Linux, because the CFF case fell through to FreeType's grid-fitted bounds
   // and came back as whole integers.
-  if (mDesignFont) {
-    return mDesignFont;
+  if (hb_font_t* existing = aShaper.mDesignFont.Get()) {
+    return existing;
   }
-  const uint16_t upem = mFont->GetFontEntry()->UnitsPerEm();
+  gfxFont* const shapedFont = aShaper.GetFont();
+  const uint16_t upem = shapedFont->GetFontEntry()->UnitsPerEm();
   if (!upem || upem == gfxFontEntry::kInvalidUPEM) {
     return nullptr;
   }
-  // `auto`, non `hb_face_t*`, e NIENTE hb_face_destroy a mano.
+  // `auto`, not `hb_face_t*`, and NO hb_face_destroy by hand.
   //
-  // GetHBFace() torna un AutoHBFace PER VALORE, che e' un oggetto RAII: se lo
-  // si assegna a un puntatore grezzo, il temporaneo viene convertito e poi
-  // DISTRUTTO alla fine di quella stessa istruzione, quindi il puntatore e'
-  // gia' penzolante alla riga dopo. hb_font_create prende il proprio
-  // riferimento scrivendo dentro memoria liberata, e il rilascio esplicito
-  // qui sotto era il terzo decremento sullo stesso oggetto morto: da li' in
-  // avanti l'allocatore e' corrotto e il segmentation fault arriva altrove,
-  // di solito molto dopo, dentro HarfBuzz che compone il testo.
+  // GetHBFace() returns an AutoHBFace BY VALUE, which is an RAII object: if it
+  // is assigned to a raw pointer, the temporary is converted and then
+  // DESTROYED at the end of that same statement, so the pointer is already
+  // dangling on the next line. hb_font_create takes its own reference by
+  // writing into freed memory, and the explicit release below was the third
+  // decrement on the same dead object: from there on the allocator is
+  // corrupted and the segmentation fault shows up elsewhere, usually much
+  // later, inside HarfBuzz composing the text.
   //
-  // Misurato PRIMA di questa correzione: il processo di CONTENUTO moriva in 6
-  // sessioni di navigazione su 10 su Linux e 4 su 10 su Windows, contro 0 su
-  // 10 del firefox di Playwright sulla stessa macchina, e i core cadevano su
-  // hb_face_t::get_num_glyphs con la faccia gia' liberata.
+  // Measured BEFORE this fix: the CONTENT process died in 6 browsing sessions
+  // out of 10 on Linux and 4 out of 10 on Windows, against 0 out of 10 for
+  // Playwright's Firefox on the same machine, and the cores landed on
+  // hb_face_t::get_num_glyphs with the face already freed.
   //
-  // Gli altri TREDICI chiamanti di GetHBFace() nell'albero tengono vivo
-  // l'oggetto RAII; questo era l'unico che lo buttava via. Il proprietario
-  // dev'essere UNO, e qui e' l'AutoHBFace. Vedi 70-known-bugs.md, 2026-08-10.
-  const auto face(mFont->GetFontEntry()->GetHBFace());
+  // The other THIRTEEN callers of GetHBFace() in the tree keep the RAII object
+  // alive; this was the only one that threw it away. The owner must be ONE,
+  // and here it is the AutoHBFace. Known bug entry of 2026-08-10.
+  // StealthGetHBFace (StealthHBFace.h) makes the dangling form a compile
+  // error: the result converts to hb_face_t* only as a named object.
+  const auto face(StealthGetHBFace(shapedFont->GetFontEntry()));
   if (!face) {
     return nullptr;
   }
@@ -109,20 +114,21 @@ hb_font_t* gfxHarfBuzzShaper::GetDesignFont() const {
   // Variations travel too, or a variable font would be measured at its default
   // instance while it renders at another.
   AutoTArray<gfxFontVariation, 8> vars;
-  mFont->GetFontEntry()->GetVariationsForStyle(vars, *mFont->GetStyle());
+  shapedFont->GetFontEntry()->GetVariationsForStyle(vars,
+                                                    *shapedFont->GetStyle());
   if (vars.Length() > 0) {
     static_assert(sizeof(gfxFontVariation) == sizeof(hb_variation_t),
                   "gfxFontVariation and hb_variation_t must be compatible");
     hb_font_set_variations(
         font, reinterpret_cast<hb_variation_t*>(vars.Elements()), vars.Length());
   }
-  mDesignFont = font;
-  return mDesignFont;
+  aShaper.mDesignFont.Adopt(font);
+  return font;
 }
 
 // STEALTH: glyph metrics in DESIGN space, in FONT UNITS, read from the font's
 // own outlines by HarfBuzz and never by a platform rasteriser (this applies to
-// GetDesignGlyphExtents and GetDesignAdvance, declared in gfxHarfBuzzShaper.h).
+// GlyphExtents and Advance, declared in StealthDesignFontAccess.h).
 //
 // They exist so the FreeType backend reports the same ink box and the same
 // advance the DirectWrite one does. gfxDWriteFont::GetGlyphBounds calls
@@ -145,11 +151,11 @@ hb_font_t* gfxHarfBuzzShaper::GetDesignFont() const {
 // whole integers straight out of FreeType's grid fitting. hb-ot-font reads
 // glyf, CFF and CFF2 alike, so there is no case left to fall through with -
 // engine rule 7, make the declared path total rather than add a fallback.
-bool gfxHarfBuzzShaper::GetDesignGlyphExtents(uint16_t aGID, int32_t& aXBearing,
-                                              int32_t& aYBearing,
-                                              int32_t& aWidth,
-                                              int32_t& aHeight) const {
-  hb_font_t* font = GetDesignFont();
+bool StealthDesignFontAccess::GlyphExtents(const gfxHarfBuzzShaper& aShaper,
+                                           uint16_t aGID, int32_t& aXBearing,
+                                           int32_t& aYBearing, int32_t& aWidth,
+                                           int32_t& aHeight) {
+  hb_font_t* font = GetFont(aShaper);
   if (!font) {
     return false;
   }
@@ -167,9 +173,9 @@ bool gfxHarfBuzzShaper::GetDesignGlyphExtents(uint16_t aGID, int32_t& aXBearing,
   return true;
 }
 
-bool gfxHarfBuzzShaper::GetDesignAdvance(uint16_t aGID,
-                                         int32_t& aAdvance) const {
-  hb_font_t* font = GetDesignFont();
+bool StealthDesignFontAccess::Advance(const gfxHarfBuzzShaper& aShaper,
+                                      uint16_t aGID, int32_t& aAdvance) {
+  hb_font_t* font = GetFont(aShaper);
   if (!font) {
     return false;
   }

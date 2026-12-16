@@ -1,0 +1,26 @@
+[
+ {
+  "file": "dom/base/test/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"TestStealthHardwareConcurrency.cpp\"]  # STEALTH-HOOK(fingerprint/hardware/concurrency)",
+  "test": "gtest:StealthHardwareConcurrency.RuntimeServiceAnswersTheDeclaredCountAtBirth"
+ },
+ {
+  "file": "dom/workers/RuntimeService.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthHardwareConcurrency.h\"  // STEALTH-HOOK(fingerprint/hardware/concurrency)",
+  "test": "gtest:StealthHardwareConcurrency.RuntimeServiceAnswersTheDeclaredCountAtBirth"
+ },
+ {
+  "file": "dom/workers/RuntimeService.cpp",
+  "function": "uint32_t RuntimeService::ClampedHardwareConcurrency(bool aRFPHardcoded,",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (uint32_t stealth; StealthClampedHardwareConcurrency(&stealth)) return stealth;  // STEALTH-HOOK(fingerprint/hardware/concurrency)",
+  "test": "gtest:StealthHardwareConcurrency.RuntimeServiceAnswersTheDeclaredCountAtBirth"
+ }
+]

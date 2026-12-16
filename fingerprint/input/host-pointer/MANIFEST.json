@@ -1,0 +1,32 @@
+{
+ "modified": [
+  "widget/gtk/nsWindow.cpp"
+ ],
+ "added": {
+  "widget/gtk/StealthHostPointerGtk.h": "100644"
+ },
+ "sha256": {
+  "widget/gtk/StealthHostPointerGtk.h": "a1b24eb6cfd4ebeaca96f7b35ff8f6784320193aff02126797a64471d021c08a"
+ },
+ "inventory": [
+  {
+   "file": "widget/gtk/nsWindow.cpp",
+   "category": "spoof",
+   "feature": "host-pointer-ignored",
+   "prefs": [
+    "zoom.stealth.display.core_owned"
+   ],
+   "added": 5,
+   "removed": 0,
+   "hunks": 4,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "include of StealthHostPointerGtk.h; the head of nsWindow::OnEnterNotifyEvent, nsWindow::OnLeaveNotifyEvent and nsWindow::OnMotionNotifyEvent",
+   "notes": "GTK/Linux only. On the display the core started itself, the X server's pointer (put at the screen centre when the window maps) is host state: the three handlers return before reading the event, all three or none, so no page gets a pointer event it was not driven to. Elsewhere Mozilla's handlers run unchanged. The pref zoom.stealth.display.core_owned is owned by platform/declaration-gate.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  }
+ ]
+}

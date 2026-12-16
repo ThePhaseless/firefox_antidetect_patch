@@ -1,0 +1,179 @@
+[
+ {
+  "file": "docshell/base/BrowsingContext.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"mozilla/dom/StealthSessionDeclaration.h\"  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "wrapper:tests/test_context_locale_e2e.py::test_a_context_locale_reaches_navigator_intl_and_the_header"
+ },
+ {
+  "file": "docshell/base/BrowsingContext.cpp",
+  "function": "void BrowsingContext::Attach(bool aFromIPC, ContentParent* aOriginProcess) {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  SeedDeclaredTimezoneAndLanguage(this);  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "wrapper:tests/test_context_locale_e2e.py::test_a_context_locale_reaches_navigator_intl_and_the_header",
+  "anchor": "if (XRE_IsParentProcess()) { Canonical()->CanonicalAttach(); } (the last statement of BrowsingContext::Attach)",
+  "why": "G30: the seed must run after the last statement of Mozilla's body, which is the end of the function"
+ },
+ {
+  "file": "docshell/base/BrowsingContext.cpp",
+  "function": "void BrowsingContext::DidSet(FieldIndex<IDX_LanguageOverride>,",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  const nsCString& languageOverride = StealthLanguageOrSession(GetLanguageOverride());  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "removed": "  const nsCString& languageOverride = GetLanguageOverride();",
+  "test": "wrapper:tests/test_context_locale_e2e.py::test_a_context_locale_reaches_navigator_intl_and_the_header"
+ },
+ {
+  "file": "docshell/base/BrowsingContext.cpp",
+  "function": "void BrowsingContext::DidSet(FieldIndex<IDX_LanguageOverride>,",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "          StealthSetRealmLocaleOverride(  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "removed": "          JS::SetRealmLocaleOverride(",
+  "test": "wrapper:tests/test_context_locale_e2e.py::test_a_context_locale_reaches_navigator_intl_and_the_header"
+ },
+ {
+  "file": "docshell/base/BrowsingContext.cpp",
+  "function": "void BrowsingContext::DidSet(FieldIndex<IDX_TimezoneOverride>,",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  const nsString& timezoneOverride = StealthTimezoneOrSession(GetTimezoneOverride());  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "removed": "  const nsString& timezoneOverride = GetTimezoneOverride();",
+  "test": "wrapper:tests/test_a_launch_and_a_context_timezone_reach_the_page_e2e.py::test_a_launch_and_a_context_timezone_reach_the_page"
+ },
+ {
+  "file": "dom/base/Document.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"mozilla/dom/StealthSessionDeclaration.h\"  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "gtest:StealthDocumentLanguage.WithNoContextTheSessionsLanguageIsTheDocumentsOne"
+ },
+ {
+  "file": "dom/base/Document.cpp",
+  "function": "static void GetFormattedTimeString(PRTime aTime, bool aUniversal,",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "  StealthExplodeTime(aTime, aUniversal ? PR_GMTParameters : PR_LocalTimeParameters,  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "removed": "  PR_ExplodeTime(aTime, aUniversal ? PR_GMTParameters : PR_LocalTimeParameters,",
+  "test": "wrapper:tests/test_a_launch_and_a_context_timezone_reach_the_page_e2e.py::test_a_launch_and_a_context_timezone_reach_the_page"
+ },
+ {
+  "file": "dom/base/Document.cpp",
+  "function": "void Document::GetLastModified(nsAString& aLastModified) const {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    StealthTimeDocumentScope stealthTimeDocument(this);  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "gtest:StealthTimezone.TheNotedDocumentIsForTheScopeOnly",
+  "anchor": "the `} else {` of Mozilla's `if (!mLastModified.IsEmpty())`, right before `GetFormattedTimeString(PR_Now(), ...)`",
+  "why": "the scope names the document whose zone Mozilla's static GetFormattedTimeString must see and puts the previous one back when the block ends, so a nested call and an early return leave nothing noted; the static function has no access to the document and a wrap of it cannot see it, and the scope belongs to the paths that call it, not to the head of the member function, which also returns the stored header without calling it"
+ },
+ {
+  "file": "dom/base/Document.cpp",
+  "function": "void Document::SetContainer(nsDocShell* aContainer) {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  StealthDocumentContainerSet(this, aContainer);  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "gtest:StealthDocumentLanguage.WithNoContextTheSessionsLanguageIsTheDocumentsOne",
+  "anchor": "mInChromeDocShell = aContainer && aContainer->GetBrowsingContext()->IsChrome();",
+  "why": "it needs the container that statement has just stored, and a wrap of the function would run after NotifyActivityChanged, which reads the language"
+ },
+ {
+  "file": "dom/base/Document.cpp",
+  "function": "void Document::RetrieveRelevantHeaders(nsIChannel* aChannel) {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    StealthTimeDocumentScope stealthTimeDocument(this);  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "gtest:StealthTimezone.TheNotedDocumentIsForTheScopeOnly",
+  "anchor": "Mozilla's `if (modDate != 0) {`, right before `GetFormattedTimeString(modDate, ...)`",
+  "why": "the scope names the document whose zone Mozilla's static GetFormattedTimeString must see and puts the previous one back when the block ends, so a nested call and an early return leave nothing noted; the static function has no access to the document and a wrap of it cannot see it, and the scope belongs to the paths that call it, not to the head of the member function, which also returns the stored header without calling it"
+ },
+ {
+  "file": "dom/base/Document.cpp",
+  "function": "void Document::RecomputeLanguageFromCharset() {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  nsAtom* language = StealthDocumentCharsetLanguage(this, mozilla::intl::EncodingToLang::Lookup(mCharacterSet));  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "removed": "  nsAtom* language = mozilla::intl::EncodingToLang::Lookup(mCharacterSet);",
+  "test": "gtest:StealthDocumentLanguage.WithNoContextTheSessionsLanguageIsTheDocumentsOne"
+ },
+ {
+  "file": "dom/base/Document.h",
+  "function": "class Document : public nsINode,",
+  "kind": "add",
+  "form": "member",
+  "line": "  friend class StealthDocumentAccess;  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "gtest:StealthDocumentLanguage.WithNoContextTheSessionsLanguageIsTheDocumentsOne"
+ },
+ {
+  "file": "dom/base/test/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [\"TestStealthDocumentLanguage.cpp\"]  # STEALTH-HOOK(fingerpri",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"TestStealthTimezone.cpp\"]  # STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "gtest:StealthTimezone.LocalTimeIsTheDeclaredZonesWallClock"
+ },
+ {
+  "file": "dom/xslt/xslt/txEXSLTFunctions.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"mozilla/dom/StealthSessionDeclaration.h\"  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "wrapper:tests/test_a_launch_and_a_context_timezone_reach_the_page_e2e.py::test_a_launch_and_a_context_timezone_reach_the_page"
+ },
+ {
+  "file": "dom/xslt/xslt/txEXSLTFunctions.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthExsltTime.h\"  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "node:juggler/tests/exslt_time_finds_the_source_document_as_the_file_does.test.mjs#ours finds the source document the way getSourceDocument does, and explodes in its zone"
+ },
+ {
+  "file": "dom/xslt/xslt/txEXSLTFunctions.cpp",
+  "function": "nsresult txEXSLTFunctionCall::evaluate(txIEvalContext* aContext,",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "      StealthExplodeTime(aContext, time, timezone, &prtime);  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "removed": "      PR_ExplodeTime(time, timezone, &prtime);",
+  "test": "node:juggler/tests/exslt_time_finds_the_source_document_as_the_file_does.test.mjs#ours finds the source document the way getSourceDocument does, and explodes in its zone"
+ },
+ {
+  "file": "js/xpconnect/src/Sandbox.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"mozilla/intl/StealthSessionPrefs.h\"  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "wrapper:tests/test_context_locale_e2e.py::test_a_context_locale_reaches_navigator_intl_and_the_header"
+ },
+ {
+  "file": "js/xpconnect/src/Sandbox.cpp",
+  "function": "nsresult xpc::CreateSandboxObject(JSContext* cx, MutableHandleValue vp,",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "            mozilla::intl::StealthPrimaryLanguageTag(PromiseFlatCString(localeOverride)).get());  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "removed": "            PromiseFlatCString(localeOverride).get());",
+  "test": "wrapper:tests/test_context_locale_e2e.py::test_a_context_locale_reaches_navigator_intl_and_the_header"
+ },
+ {
+  "file": "js/xpconnect/src/nsXPConnect.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"mozilla/dom/StealthSessionDeclaration.h\"  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "wrapper:tests/test_context_locale_e2e.py::test_a_context_locale_reaches_navigator_intl_and_the_header"
+ },
+ {
+  "file": "js/xpconnect/src/nsXPConnect.cpp",
+  "function": "void InitGlobalObjectOptions(JS::RealmOptions& aOptions,",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  mozilla::dom::SetDeclaredRealmTimeAndLanguage(aOptions, aForceUTC, aLocaleEnUS, aLanguageOverride, aTimezoneOverride);  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "wrapper:tests/test_context_locale_e2e.py::test_a_context_locale_reaches_navigator_intl_and_the_header",
+  "anchor": "the if (aLocaleEnUS) {...} else if (!aLanguageOverride.IsEmpty()) {...} chain (the last statement of xpc::InitGlobalObjectOptions)",
+  "why": "G30: the declaration of the realm's zone and language must follow Mozilla's own choices, which end the function"
+ }
+]

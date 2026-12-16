@@ -17,6 +17,7 @@
 #include "nsCOMPtr.h"
 #include "nsIObserverService.h"
 #include "nsString.h"
+#include "nsXULAppAPI.h"
 
 namespace mozilla {
 
@@ -34,6 +35,16 @@ namespace mozilla {
  * Not before the dispatch: the observer runs JavaScript synchronously, and a
  * promise resumed from it would read the landing before the listeners below
  * had recorded it.
+ *
+ * The string is "<type> <id>". In the PARENT process a third token says what
+ * the parent did with the event, read in the destructor, which runs after
+ * PostHandleEvent (where EventStateManager::HandleCrossProcessEvent decides
+ * the forward): " remote" when the event was posted to the content process
+ * (WidgetEvent::HasBeenPostedToRemoteProcess; the serialization marks the
+ * original event), " chrome" when the parent handled it and the content
+ * renderer will never see it (an open popup of the browser window takes the
+ * event). The parent's Juggler answers a "chrome" event at once, since no
+ * content ack will come.
  */
 class MOZ_RAII StealthJugglerMouseAck final {
  public:
@@ -68,6 +79,21 @@ class MOZ_RAII StealthJugglerMouseAck final {
       case eContextMenu:
         type = "contextmenu";
         break;
+      // A drag event of the drag door (jugglerSendDragEvent) is a mouse event
+      // by class (WidgetDragEvent derives from WidgetMouseEvent) and carries
+      // the id the same way; the renderer that handles it is the one of the
+      // process that owns the point, which the parent routed it to. dragenter
+      // is not acked: the door's caller waits for the last event it sent, and
+      // that one is a dragover, a drop or an exit.
+      case eDragOver:
+        type = "dragover";
+        break;
+      case eDrop:
+        type = "drop";
+        break;
+      case eDragExit:
+        type = "dragexit";
+        break;
       default:
         return;
     }
@@ -78,6 +104,10 @@ class MOZ_RAII StealthJugglerMouseAck final {
       info.AppendASCII(type);
       info.Append(' ');
       info.AppendInt(mJugglerEventId);
+      if (XRE_IsParentProcess()) {
+        info.AppendASCII(mGUIEvent->HasBeenPostedToRemoteProcess() ? " remote"
+                                                                   : " chrome");
+      }
       os->NotifyObservers(nullptr, "juggler-mouse-event-hit-renderer",
                           info.get());
     }

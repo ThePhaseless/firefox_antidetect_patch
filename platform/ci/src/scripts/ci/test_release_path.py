@@ -34,33 +34,42 @@ sys.path.insert(0, str(HERE))
 import background  # noqa: E402
 import gh_expr as e  # noqa: E402
 import gtest_run  # noqa: E402
+import gtest_suites  # noqa: E402
 import legs  # noqa: E402
 import linker_shim  # noqa: E402
+import test_red_on_old as red_on_old  # noqa: E402
 
 ROOT = HERE.parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
-# The filter of run 41402916724, from its log.
-GREEN_FILTER = ("StealthGfxFeatureStatus.*:StealthWebGPUAdapter.*:StealthWebGPUDeclaration.*:StealthWebGPUBundledVulkan.*:"
-                "StealthWebGPUInstanceEnv.*:StealthFullscreen.*:StealthScaleDeclaration.*:StealthWindowGeometry.*:StealthGLMultisample.*")
+# The series' tools/gtest-suites.json as the series writes it (a fixture of the same shape), and the filter the plan builds from it: no list of suites is written here.
+SUITES_FILE = HERE / "testdata" / "gtest-suites.json"
+SUITES = gtest_suites.load(SUITES_FILE)
+FILTER = gtest_suites.default_filter(SUITES)
 GTEST_JOBS = ("gtest-linux", "gtest-cross")
+COMPILE_ONLY_IF = "needs.plan.outputs.stop_after != 'objects'"
+# The steps of a build leg that come after the objects, and are for the browser's build and its package: a compile-only run (stop_after=objects) runs none.
+AFTER_THE_OBJECTS = ("Build", "WebGPU's Vulkan driver (linux-x86_64) - done", "Package + validate", "Upload build artifact", "Build configuration",
+                     "Upload build configuration", "Crash symbols (never shipped)", "The crash symbols describe the shipped binaries",
+                     "Upload crash symbols")
+OBJECTS_STEP = "Our objects first - every directory the series touches, compile only"
 # configure's files, for which options exist; the ones the tree has at the plan's stage too.
 CONFIGURE_FILES = ("moz.configure", "toolkit/moz.configure", "js/moz.configure", "browser/moz.configure", "build/moz.configure/*.configure")
 
 
-def context(gtests="true", attempt="1", gtest_filter=GREEN_FILTER, environment="self-hosted", node=True, leg="linux-x86_64"):
+def context(gtests="true", attempt="1", gtest_filter=FILTER, environment="self-hosted", node=True, leg="linux-x86_64", stop_after=""):
     # The gtests and the filter come from the plan's outputs (an automatic run has no
     # inputs); `inputs` stays for what only a run by hand carries.
-    return {"github": {"event": {"inputs": {"gtests": gtests, "gtest_filter": gtest_filter}}, "run_attempt": attempt, "run_id": "7"},
+    return {"github": {"event": {"inputs": {"gtest_filter": gtest_filter}}, "run_attempt": attempt, "run_id": "7"},
             "inputs": {"gtest_filter": gtest_filter}, "runner": {"environment": environment, "os": "Linux", "arch": "X64"},
-            "needs": {"plan": {"outputs": {"gtests": gtests, "gtest_filter": gtest_filter}}},
+            "needs": {"plan": {"outputs": {"gtests": gtests, "gtest_filter": gtest_filter, "stop_after": stop_after}}},
             "matrix": {"leg": leg, "node": node}}
 
 
-def outcome(jobs, forced, gtests="true", kind="release", cancelled=False, attempt="1", plan_attempt="1"):
+def outcome(jobs, forced, gtests="true", kind="release", cancelled=False, attempt="1", plan_attempt="1", stop_after=""):
     outputs = {"plan": {"kind": kind, "attempt": plan_attempt, "node_label": "latitude-7-%s" % plan_attempt,
-                        "gtests": gtests, "gtest_filter": GREEN_FILTER}}
+                        "gtests": gtests, "gtest_filter": FILTER, "stop_after": stop_after}}
     base = {"plan": "success", "node": "success", "build": "success"}
-    return e.jobs_after(jobs, dict(base, **forced), context(gtests, attempt), outputs, cancelled)
+    return e.jobs_after(jobs, dict(base, **forced), context(gtests, attempt, stop_after=stop_after), outputs, cancelled)
 
 
 def group_expressions() -> list:
@@ -84,24 +93,34 @@ def group_gate(doc) -> list:
     for job in GTEST_JOBS:
         for result in ("failure", "cancelled"):
             got = outcome(jobs, {job: result})
-            out.append(("gate: %s %s stops the gate and the publish" % (job, result), got["gate"] == "skipped" and got["publish"] == "skipped"))
+            out.append(("gate: %s %s stops the publish and not the gate (two verdicts, each of its own)" % (job, result),
+                        got["gate"] == "success" and got["publish"] == "skipped"))
     off = outcome(jobs, {}, gtests="false")
     out.append(("gate: gtests=false stops neither", off["gate"] == "success" and off["publish"] == "success"))
     out.append(("gate: gtests=false runs no gtest step, and the jobs are there for the gate to need",
                 all(off[j] == "success" and not any(e.step_runs(s, context("false")) for s in jobs[j]["steps"]) for j in GTEST_JOBS)))
     out.append(("gate: gtests=true runs every gtest step", all(all(e.step_runs(s, context("true")) for s in jobs[j]["steps"]) for j in GTEST_JOBS)))
-    out.append(("gate: no gtest job can skip by itself: a skip reaches every job below it (actions/runner#2205)",
-                all("if" not in jobs[j] and "continue-on-error" not in jobs[j] for j in GTEST_JOBS)))
+    out.append(("gate: no gtest job can skip by itself: a skip reaches every job below it (actions/runner#2205); its one `if` asks for nothing but the results of its needs (the build green, "
+                "as success() asked of every ancestor: a red-on-old run skips the checks and the guard)",
+                jobs["gtest-cross"].get("if") == red_on_old.GTEST_CROSS_IF and jobs["gtest-linux"].get("if") == red_on_old.GTEST_LINUX_IF
+                and all("continue-on-error" not in jobs[j] for j in GTEST_JOBS)))
     broken = outcome(jobs, {"build": "failure"})
     out.append(("gate: a failed build stops the gtests, the gate and the publish",
                 broken["gtest-linux"] == "skipped" and broken["gate"] == "skipped" and broken["publish"] == "skipped"))
     red_gate = outcome(jobs, {"gate": "failure"})
     out.append(("gate: a red gate stops the publish", red_gate["publish"] == "skipped"))
-    out.append(("gate: the graph: publish needs gate, gate needs build and both gtest jobs, each gtest job needs the plan and the build",
-                "gate" in jobs["publish"]["needs"] and "build" in jobs["gate"]["needs"]
-                and all(j in jobs["gate"]["needs"] for j in GTEST_JOBS) and all(jobs[j]["needs"] == ["plan", "build"] for j in GTEST_JOBS)))
-    out.append(("gate: neither has an `if` that would run it past what it needs",
-                "if" not in jobs["gate"] and not e.STATUS.search(str(jobs["publish"].get("if", "")))))
+    out.append(("gate: the graph: the gate needs the build and no gtest job, the publish needs the gate and both gtest jobs, each gtest job "
+                "needs the plan and the build (gtest-linux also the job that holds its Ubuntu packages)",
+                "build" in jobs["gate"]["needs"] and not any(j in jobs["gate"]["needs"] for j in GTEST_JOBS)
+                and "gate" in jobs["publish"]["needs"] and all(j in jobs["publish"]["needs"] for j in GTEST_JOBS)
+                and jobs["gtest-cross"]["needs"] == ["plan", "build"] and jobs["gtest-linux"]["needs"] == ["plan", "build", "linux-deps-gtest"]))
+    red_gate_green_gtests = outcome(jobs, {"gate": "failure"})
+    out.append(("gate: a red gate leaves the gtests as they are (two verdicts: the run is red if either is)",
+                red_gate_green_gtests["gtest-linux"] == "success" and red_gate_green_gtests["gtest-cross"] == "success"))
+    out.append(("gate: neither has an `if` that would run it past what it needs (no status function on the gate, whose only conditions are a compile-only run's and kind=red-on-old's; the publish names the result of each of its needs)",
+                jobs["gate"].get("if") in (None, COMPILE_ONLY_IF, red_on_old.GATE_IF) and not e.STATUS.search(str(jobs["gate"].get("if", "")))
+                and all(("needs.%s.result == 'success'" % j) in str(jobs["publish"].get("if", "")) for j in ["plan", "build", "gate", *GTEST_JOBS, "hook-tests-judge"])))
+    out += group_compile_only(doc)
     candidate = outcome(jobs, {}, kind="candidate")
     out.append(("gate: a candidate gates and publishes nothing", candidate["gate"] == "success" and candidate["publish"] == "skipped"))
     return out
@@ -124,16 +143,96 @@ with open(%r, "a") as f:
 suite = env["GTEST_FILTER"]
 with open(env["GTEST_OUTPUT"][5:], "w") as f:
     json.dump({"tests": 1, "failures": 0, "disabled": 0, "errors": 0, "testsuites": []}, f)
+if env.get("FAKE_CRASH") and suite.startswith(env["FAKE_CRASH"]):
+    import signal
+    if env.get("FAKE_CORES"):
+        open(os.path.join(env["FAKE_CORES"], "core.Fake." + str(os.getpid()) + ".1796087906"), "w").write("core")
+    os.kill(os.getpid(), signal.SIGSEGV)
 sys.exit(3 if env.get("FAKE_FAIL") and suite.startswith(env["FAKE_FAIL"]) else 0)
 """ % str(record), encoding="utf-8", newline="\n")
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+
+def group_compile_only(doc) -> list:
+    """stop_after=objects: the leg compiles the touched directories' objects and stops; the gate and the publish do not run; a whole run is unchanged."""
+    jobs = doc["jobs"]
+    steps = {st.get("name"): st for st in jobs["build"]["steps"]}
+    order = [st.get("name") for st in jobs["build"]["steps"]]
+    out = []
+    objects = outcome(jobs, {}, gtests="false", kind="candidate", stop_after="objects")
+    out.append(("compile-only: the gate and the publish are skipped, the gtest jobs are green with no step run",
+                objects["gate"] == "skipped" and objects["publish"] == "skipped"
+                and all(objects[j] == "success" for j in GTEST_JOBS)))
+    whole = outcome(jobs, {}, gtests="false", kind="candidate")
+    out.append(("compile-only: a run that does not stop gates as before", whole["gate"] == "success"))
+    on = context("false", stop_after="objects")
+    off = context("false")
+    out.append(("compile-only: the objects step runs on the node, in a compile-only run and in a whole one",
+                OBJECTS_STEP in steps and e.step_runs(steps[OBJECTS_STEP], on) and e.step_runs(steps[OBJECTS_STEP], off)
+                and not e.step_runs(steps[OBJECTS_STEP], context("false", environment="github-hosted"))))
+    out.append(("compile-only: it comes before the browser's build and nothing in the leg compiles before it",
+                OBJECTS_STEP in order and order.index(OBJECTS_STEP) < order.index("Build")
+                and order.index("The CI's .mozconfig, in layers") < order.index(OBJECTS_STEP)))
+    out.append(("compile-only: every step of the browser's build and package is off with stop_after=objects, and on without it",
+                all(n in steps and not e.step_runs(steps[n], on) for n in AFTER_THE_OBJECTS)
+                and all(e.step_runs(steps[n], context("false", leg="linux-x86_64")) for n in ("Build", "Package + validate", "Upload build artifact"))))
+    step = steps[OBJECTS_STEP]
+    strict = "${{ needs.plan.outputs.stop_after == 'objects' && '--strict' || '' }}"
+    out.append(("compile-only: the objects step fails the leg only with stop_after=objects (--strict), and in a whole candidate neither its exit nor a crash stops the leg",
+                "scripts/ci objects" in step["run"] and "$STRICT" in step["run"] and step["env"]["STRICT"] == strict
+                and step["continue-on-error"] == "${{ needs.plan.outputs.stop_after != 'objects' }}"
+                and e.evaluate("needs.plan.outputs.stop_after == 'objects' && '--strict' || ''", on) == "--strict"
+                and e.evaluate("needs.plan.outputs.stop_after == 'objects' && '--strict' || ''", off) == ""
+                and e.evaluate("needs.plan.outputs.stop_after != 'objects'", on) is False
+                and e.evaluate("needs.plan.outputs.stop_after != 'objects'", off) is True))
+    out.append(("compile-only: the compile cache is saved after the objects step even when the build never ran",
+                "steps.objects.outcome == 'success'" in steps["Compile cache - save this leg's"]["if"]
+                and "steps.objects.outcome == 'failure'" in steps["Compile cache - save this leg's"]["if"]))
+    plan_run = next(st["run"] for st in jobs["plan"]["steps"] if st.get("id") == "plan")
+    plan_env = next(st["env"] for st in jobs["plan"]["steps"] if st.get("id") == "plan")
+    out.append(("compile-only: the input reaches the plan, and the plan's output reaches the legs and the gate (nothing re-launches a run with it any more)",
+                plan_env.get("STOP_AFTER") == "${{ inputs.stop_after }}" and '--stop-after "$STOP_AFTER"' in plan_run
+                and jobs["plan"]["outputs"].get("stop_after") == "${{ steps.plan.outputs.stop_after }}"
+                and all("STOP_AFTER" not in next(st for st in jobs[w]["steps"] if st.get("id") == "watch")["env"] for w in ("watch-1", "watch-2"))))
+    inputs = doc[True]["workflow_dispatch"]["inputs"]
+    out.append(("compile-only: stop_after is an input, empty by default",
+                inputs["stop_after"]["default"] == "" and inputs["stop_after"]["type"] == "string"))
+    import yaml
+
+    called = yaml.safe_load((WORKFLOW.parent / "checks.yml").read_text(encoding="utf-8"))
+    texts = [st for st in called["jobs"]["tree"]["steps"] if "stealth_check_sources.py" in st.get("run", "")]
+    out.append(("checks: build/stealth_check_sources.py and build/stealth_check_build_files.py run on the materialized tree, before the node is rented",
+                len(texts) == 1 and "build/stealth_check_build_files.py" in texts[0]["run"] and "continue-on-error" not in texts[0]
+                and "node" not in jobs["checks"].get("needs", []) and "checks" in jobs["node"]["needs"]
+                and jobs["checks"]["uses"] == "./.github/workflows/checks.yml"))
+    return out
 
 
 def group_gtest(doc) -> list:
     jobs = doc["jobs"]
     out = []
     inputs = doc[True]["workflow_dispatch"]["inputs"]
-    out.append(("gtests: the default filter is what the green candidate ran", inputs["gtest_filter"]["default"] == GREEN_FILTER))
+    # The default filter is nobody's text: the input is empty, and the plan builds the filter from the series' tools/gtest-suites.json (a run that names none runs every suite
+    # of it: scripts/release_plan.py, tested by scripts/test_release_plan.py). The three places that held the list by hand (this input, the plan, the tests) hold none.
+    out.append(("gtests: the workflow has no list of suites of its own: the input gtest_filter is empty by default, and its description names the series' file",
+                inputs["gtest_filter"]["default"] == "" and "tools/gtest-suites.json" in inputs["gtest_filter"]["description"]
+                and not re.search(r"Stealth\w+\.\*:Stealth\w+\.\*", WORKFLOW.read_text(encoding="utf-8"))))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import release_plan
+    plan_run = next(st["run"] for st in jobs["plan"]["steps"] if st.get("id") == "plan")
+    out.append(("gtests: the plan has no default list (release_plan.DEFAULT_GTEST_FILTER is gone) and is handed the series' file at the series' commit",
+                not hasattr(release_plan, "DEFAULT_GTEST_FILTER") and '--gtest-suites .series/tools/gtest-suites.json' in plan_run
+                and any(st.get("with", {}).get("path") == ".series" and "actions/checkout" in st.get("uses", "") for st in jobs["plan"]["steps"][:1])))
+    import yaml
+    republish = next(st["run"] for st in yaml.safe_load((WORKFLOW.parent / "republish.yml").read_text(encoding="utf-8"))["jobs"]["plan"]["steps"]
+                     if st.get("id") == "plan")
+    out.append(("gtests: republish.yml's plan is handed the same file", "--gtest-suites .series/tools/gtest-suites.json" in republish))
+    for job in GTEST_JOBS:
+        run_step = next(st for st in jobs[job]["steps"] if st.get("name") == "Engine gtests (gtests=true only)")
+        out.append(("gtests: %s hands gtest_run.py the series' tools/gtest-suites.json, the one list of which suite is on which platform" % job,
+                    "--gtest-suites .series/tools/gtest-suites.json" in run_step["run"]))
+    # three readers: the two gtest jobs and the step that records the filter in `source-commit` for the reuse
+    # (a run that reuses these bytes must have run the gtests it would run: scripts/ci/reuse_run.py). None of them falls back on `*`.
     values = []
     build_steps = {s.get("name", ""): s for s in jobs["build"]["steps"]}
     for job, steps in (("gtest-cross", jobs["gtest-cross"]["steps"]), ("gtest-linux", jobs["gtest-linux"]["steps"]),
@@ -144,7 +243,7 @@ def group_gtest(doc) -> list:
                     values.append((job, str(value)))
     out.append(("gtests: an empty filter never turns into *: no job falls back on its own (%d read it)" % len(values),
                 len(values) == 3 and all(e.render(v, context(gtest_filter="")) == "" for _, v in values)
-                and all(e.render(v, context()) == GREEN_FILTER for _, v in values)))
+                and all(e.render(v, context()) == FILTER for _, v in values)))
     linux = jobs["gtest-linux"]
     steps = {s.get("name", ""): s for s in linux["steps"]}
     run = steps["Engine gtests (gtests=true only)"]["run"]
@@ -162,13 +261,18 @@ def group_gtest(doc) -> list:
                 "xvfb-run -a python3 " in run and script and (HERE / script.group(1)).is_file()
                 and "actions/checkout" in steps["The series (this repository, this commit)"]["uses"]))
     names = list(steps)
-    apt = steps["apt - network timeouts and retries"]
     display = steps["A display"]["run"]
-    out.append(("gtests: the protected apt path: the same timeouts, an update, a limit, before the gtests",
-                apt["run"].strip() == build_steps["apt - network timeouts and retries"]["run"].strip()
-                and display.index("apt-get update") < display.index("apt-get install -y xvfb")
+    deps = jobs.get("linux-deps-gtest", {})
+    fetched = steps.get("The Linux packages (the run's linux-deps-gtest job, no mirror)", {})
+    out.append(("gtests: Linux reads no mirror: its packages come from the run's linux-deps-gtest repository (xvfb and gdb), by name with --no-download, after a download of that "
+                "artifact and before the gtests; no apt line of its own, no timeouts file to protect one",
+                deps.get("uses") == "./.github/workflows/linux-deps.yml" and deps.get("with") == {"name": "gtest", "packages": "xvfb gdb"} and "needs" not in deps and "if" not in deps
+                and str(fetched.get("uses", "")).startswith("actions/download-artifact") and fetched["with"] == {"name": "${{ needs.linux-deps-gtest.outputs.artifact }}", "path": "/tmp/linux-deps"}
+                and "apt - network timeouts and retries" not in steps
+                and [l.strip() for l in display.splitlines() if "apt-get" in l] == ["sudo apt-get $APT update",
+                                                                                  "sudo apt-get $APT install -y --no-download --no-install-recommends $(cat /tmp/linux-deps/roots.txt)"]
                 and steps["A display"]["timeout-minutes"] == 20
-                and names.index("apt - network timeouts and retries") < names.index("A display") < names.index("Engine gtests (gtests=true only)")))
+                and names.index("The Linux packages (the run's linux-deps-gtest job, no mirror)") < names.index("A display") < names.index("Engine gtests (gtests=true only)")))
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         (tree / "obj-rel" / "dist" / "bin").mkdir(parents=True)
@@ -191,7 +295,7 @@ def group_gtest(doc) -> list:
             os.environ.update(FAKE_SUITES=suites, FAKE_FAIL=fail)
             said = []
             try:
-                code = gtest_run.run(root, gtest_filter, out=said.append)
+                code = gtest_run.run(root, gtest_filter, out=said.append, gtest_suites=SUITES)
             finally:
                 os.environ.clear()
                 os.environ.update(old)
@@ -222,18 +326,103 @@ def group_gtest(doc) -> list:
         out.append(("gtests: a name in the negative part is not asked for", go("SuiteA.*:SuiteB.*-Gone.*")[0] == 0))
         out.append(("gtests: a suite of the other platform only is no loss here, of this one it is",
                     go("SuiteA.*:StealthWebGPUAdapter.*")[0] == 0 and go("SuiteA.*:StealthWebGPUBundledVulkan.*")[0] != 0))
+        # the platform of each suite is the series' list's: StealthBundleFTFace is Linux-only (a Windows leg that named it said "the filter names suites that are
+        # not there"), StealthBundleDWrite Windows-only; a suite the list marks is not asked for on the other leg, one it does not is
+        code, calls, said = go("SuiteA.*:StealthBundleDWrite.*")
+        out.append(("gtests: Linux: the Windows-only suite of the series' list (StealthBundleDWrite) is no loss", code == 0))
+        code, calls, said = go("SuiteA.*:StealthBundleFTFace.*")
+        out.append(("gtests: Linux: the Linux-only suite of the series' list (StealthBundleFTFace) that is not there is the error, named",
+                    code != 0 and any("StealthBundleFTFace" in l for l in said)))
+        out.append(("gtests: Linux: the Linux-only suite is there and run", go("SuiteA.*:StealthBundleFTFace.*", suites="SuiteA StealthBundleFTFace")[0] == 0))
+        grown = SUITES + [{"suite": "StealthANewWindowsSuite", "windows_only": True, "linux_only": False}]
+
+        def go_with(rows, gtest_filter):
+            old = dict(os.environ)
+            os.environ.update(FAKE_SUITES="SuiteA", FAKE_FAIL="")
+            said = []
+            try:
+                return gtest_run.run(root, gtest_filter, out=said.append, gtest_suites=rows), said
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+        out.append(("gtests: a suite added to the series' list as Windows-only is no loss on Linux with no other change; without it in the list it is the error",
+                    go_with(grown, "SuiteA.*:StealthANewWindowsSuite.*")[0] == 0 and go_with(SUITES, "SuiteA.*:StealthANewWindowsSuite.*")[0] != 0))
+        code, said = go_with(None, "SuiteA.*")
+        out.append(("gtests: with no list of the series' suites the run is red, saying so", code != 0 and any("gtest-suites.json" in l for l in said)))
         kept = tree / "kept"
 
         def go_kept():
             old = dict(os.environ)
             os.environ.update(FAKE_SUITES="SuiteA SuiteB/x", FAKE_FAIL="")
             try:
-                return gtest_run.run(root, "Suite*", reports=kept, out=lambda _: None)
+                return gtest_run.run(root, "Suite*", reports=kept, out=lambda _: None, gtest_suites=SUITES)
             finally:
                 os.environ.clear()
                 os.environ.update(old)
         code = go_kept()
         out.append(("gtests: each suite's report stays where it was asked to", code == 0 and sorted(p.name for p in kept.iterdir()) == ["SuiteA.json", "SuiteB_x.json"]))
+        # StealthSessionUdpProxy runs with the log of the SOCKS UDP layer and of the resolver, one file per process, kept in
+        # the reports; the other suites run without MOZ_LOG (a test red on one platform whose cause the sources do not say
+        # needs what the process said).
+        logged_kept = tree / "logged-kept"
+        record.write_text("")
+        old = dict(os.environ)
+        os.environ.update(FAKE_SUITES="StealthSessionUdpProxy SuiteB", FAKE_FAIL="")
+        try:
+            logged_code = gtest_run.run(root, "*", reports=logged_kept, out=lambda _: None, gtest_suites=SUITES)
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        logged_calls = {c["env"]["GTEST_FILTER"].split(".")[0]: c["env"] for c in (json.loads(l) for l in record.read_text().splitlines())}
+        udp = logged_calls.get("StealthSessionUdpProxy", {})
+        out.append(("gtests: StealthSessionUdpProxy runs with MOZ_LOG sync,SOCKS-UDP:5,nsHostResolver:5, a file per process (%PID) in the reports",
+                    logged_code == 0 and udp.get("MOZ_LOG") == "sync,SOCKS-UDP:5,nsHostResolver:5"
+                    and udp.get("MOZ_LOG_FILE") == str(logged_kept / "StealthSessionUdpProxy.moz-log" / "moz-%PID.log")
+                    and (logged_kept / "StealthSessionUdpProxy.moz-log").is_dir()))
+        out.append(("gtests: the other suites run without MOZ_LOG", "MOZ_LOG" not in logged_calls.get("SuiteB", {"MOZ_LOG": 1})
+                    and "MOZ_LOG_FILE" not in logged_calls.get("SuiteB", {"MOZ_LOG_FILE": 1})))
+        # A suite that dies on a signal: named, and its core read into the log and the reports
+        # (candidate 42473169415 said "exited -11" and nothing else).
+        cores, crash_kept = tree / "cores", tree / "crash-kept"
+        cores.mkdir()
+        gdb = tree / "fake-gdb"
+        gdb.write_text("#!/bin/sh\necho 'Thread 1 (LWP 7):'\necho '#0  crashed_here () at Fake.cpp:7'\necho args: $*\n",
+                       encoding="utf-8", newline="\n")
+        gdb.chmod(gdb.stat().st_mode | stat.S_IEXEC)
+
+        def go_crash(with_cores):
+            old = dict(os.environ)
+            os.environ.update(FAKE_SUITES="SuiteA SuiteB", FAKE_FAIL="", FAKE_CRASH="Suite*-SuiteB",
+                              FAKE_CORES=str(cores) if with_cores else "")
+            said = []
+            try:
+                code = gtest_run.run(root, "Suite*", reports=crash_kept, out=said.append,
+                                     cores=cores if with_cores else None, debugger=str(gdb), gtest_suites=SUITES)
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+            return code, said
+        if sys.platform.startswith("linux"):
+            code, said = go_crash(True)
+            trace = crash_kept / "SuiteA.backtrace.txt"
+            out.append(("gtests: a suite killed by a signal is red and named (SIGSEGV), its core read: every thread in the log and in the reports, the core dropped, the next suite still ran",
+                        code != 0 and "SuiteA: exited -11 (SIGSEGV)" in said
+                        and "SuiteA: #0  crashed_here () at Fake.cpp:7" in said
+                        and trace.is_file() and "crashed_here" in trace.read_text()
+                        and "thread apply all bt 40" in trace.read_text() and str(root / "bin" / "firefox") in trace.read_text()
+                        and not list(cores.iterdir()) and "SuiteB: running" in said))
+            code, said = go_crash(False)
+            out.append(("gtests: without --cores the signal is still named, and nothing is looked for",
+                        code != 0 and "SuiteA: exited -11 (SIGSEGV)" in said and not any("crashed_here" in l for l in said)))
+        else:
+            print("skip  gtests: a suite killed by a signal: Linux only")
+        out.append(("gtests: the signal's name, also for one Python has no name for",
+                    gtest_run.signal_name(-11) == "SIGSEGV" and gtest_run.signal_name(-200) == "signal 200"))
+        cores_run = steps["Engine gtests (gtests=true only)"]["run"]
+        out.append(("gtests: Linux installs gdb with the display, points core_pattern at the job, and hands gtest_run the directory",
+                    deps.get("with", {}).get("packages") == "xvfb gdb" and "$(cat /tmp/linux-deps/roots.txt)" in display
+                    and cores_run.index("mkdir -p gtest-cores") < cores_run.index('kernel.core_pattern="$PWD/gtest-cores/core.%e.%p.%t"')
+                    < cores_run.index("--cores gtest-cores")))
         (root / "bin" / "firefox").rename(root / "bin" / "firefox.exe")
         code, calls, said = go("SuiteA.*:SuiteB.*")
         out.append(("gtests: Windows: firefox.exe with the arguments the green candidate gave it, the launcher waits",
@@ -241,6 +430,8 @@ def group_gtest(doc) -> list:
                     and calls[0]["env"].get("MOZ_GMP_PATH", "").count("gmp-fake") == 2 and all(c["cwd"] == str(root / "gtest") for c in calls)))
         out.append(("gtests: Windows: the suite only Linux has is no loss, one Windows has is",
                     go("SuiteA.*:StealthWebGPUBundledVulkan.*")[0] == 0 and go("SuiteA.*:StealthWebGPUAdapter.*")[0] != 0))
+        out.append(("gtests: Windows: the real case, StealthBundleFTFace (Linux-only in the series' list) is no loss; StealthBundleDWrite (Windows-only) that is not there is the error",
+                    go("SuiteA.*:StealthBundleFTFace.*")[0] == 0 and go("SuiteA.*:StealthBundleDWrite.*")[0] != 0))
     suites_py = ROOT / "testing" / "gtest" / "suites.py"
     if suites_py.is_file():
         spec = {}
@@ -249,7 +440,7 @@ def group_gtest(doc) -> list:
         made = list(spec["suite_filters"](names))
         # Mozilla's leaves a ":" on the last suite's list, and an empty pattern matches nothing.
         same = all(f.create(flt).rstrip(":") == gtest_run.only_suite(flt, names, f.suite)
-                   for f in made for flt in ("*", "A*:B*", "A*-A.x", GREEN_FILTER))
+                   for f in made for flt in ("*", "A*:B*", "A*-A.x", FILTER))
         regex = "SuiteA.\n  One\nC/D.  # TypeParam = int\n  Two\nnoise\n"
         out.append(("gtests: the same filters and suite names as Mozilla's testing/gtest/suites.py",
                     same and gtest_run.suite_names(regex) == ["SuiteA", "C/D"]))
@@ -283,7 +474,7 @@ def group_build_steps(doc) -> list:
 
     def ctx(outcome_, worth_="true", environment="self-hosted", hit=""):
         c = context(environment=environment)
-        c["needs"] = {"plan": {"outputs": {"compile_cache": "gha"}}}
+        c["needs"] = {"plan": {"outputs": {"compile_cache": "disk"}}}
         c["steps"] = {"build": {"outcome": outcome_, "outputs": {"compiled": "true"}}, "cache-worth": {"outputs": {"save": worth_}},
                       "toolchains": {"outputs": {"cache-hit": hit}}}
         return c
@@ -439,7 +630,7 @@ def group_build_steps(doc) -> list:
                     and "obj-rel/dist/bin/libxul.so.time-trace" in str(steps["Upload this leg's events"]["with"]["path"])
                     and "**" not in str(steps["Upload this leg's events"]["with"]["path"])))
         # The trace of candidate 41912498170: 320 s of serial optimisation, then 428 s of code
-        # generation on one thread. Federico chose partitions (04/11): as many as the threads of
+        # generation on one thread. The rule is partitions: as many as the threads of
         # the L3 group the link is pinned to, on both legs, and never through configure.
         # Not on Windows: there the split broke small executables, then xul.dll itself, an SEH
         # filter split from its function (llvm.localrecover, candidates 41989284692 and
@@ -509,7 +700,7 @@ def group_beside(doc) -> list:
                 all(s.get("continue-on-error") is True for s in (worth, save, tools))))
     c = context()
     c["steps"] = {"build": {"outcome": "success", "outputs": {"compiled": "false"}}, "toolchains": {"outputs": {"cache-hit": ""}}, "cache-worth": {"outputs": {"save": "true"}}}
-    c["needs"] = {"plan": {"outputs": {"compile_cache": "gha"}}}
+    c["needs"] = {"plan": {"outputs": {"compile_cache": "disk"}}}
     out.append(("beside the link: its step waits on the node, not on GitHub's runners, not on a cancel",
                 e.step_runs(end, c, failed=True) and not e.step_runs(end, c, cancelled=True)
                 and not e.step_runs(end, dict(c, matrix={"node": False, "leg": "linux-x86_64"}))))
@@ -527,7 +718,13 @@ def group_beside(doc) -> list:
     out.append(("the build: in the background on the node, in the foreground on GitHub's runners, the input checked on both",
                 'if [ "${{ matrix.node }}" = "true" ]; then' in build and "background.py start build" in build and "background.py until-compiled build" in build
                 and "--verify --strict" in build and "--verify --strict" in end["run"] and "background.py wait build" in end["run"]
-                and build.count("./mach build --keep-going") == 2))
+                and build.count("./mach build --keep-going") == 3))
+    out.append(("gtests: the tier is built beside the browser's link (after the compiles, only when asked), waited for before the package, stopped on a cancel",
+                build.index("background.py until-compiled build") < build.index("background.py start gtest -- python3 scripts/ci phase gtest -- ./mach build --keep-going recurse_gtest")
+                and 'if [ "${{ needs.plan.outputs.gtests }}" = "true" ]; then' in build
+                and 'if [ "${{ needs.plan.outputs.gtests }}" = "true" ]; then python3 scripts/ci/background.py wait gtest; fi' in end["run"]
+                and "background.py stop build lavapipe gtest" in stop["run"] and at("Build - the link") < at("Package + validate")
+                and at("Package + validate") < at("The node - its gtest binaries, for a job on GitHub's runners")))
     words = shlex.split(start["run"].replace("\\\n", " "))
     out.append(("lavapipe: starts when the compiles are over and libxul links, at nice 19, as a phase whose log is kept",
                 at("Build") < at("WebGPU's Vulkan driver (linux-x86_64) - its inputs") < at("WebGPU's Vulkan driver (linux-x86_64) - built before") < at(start["name"])
@@ -713,8 +910,8 @@ def group_stage_package(doc) -> list:
     # The artifact quota filled on 04/11 (81 GB, ~950 MB a candidate) and every new run
     # failed at its first upload: a candidate's symbols (~400 MB) are kept 2 days.
     symbols = next(s for s in doc["jobs"]["build"]["steps"] if s.get("name") == "Upload crash symbols")
-    out.append(("artifacts: a candidate's crash symbols are kept 2 days, a release's 14",
-                str(symbols["with"]["retention-days"]).replace(" ", "") == "${{needs.plan.outputs.kind=='release'&&14||2}}"))
+    out.append(("artifacts: a candidate's crash symbols are kept 2 days, a release's 30 (publish.yml publishes them as release assets, from this run)",
+                str(symbols["with"]["retention-days"]).replace(" ", "") == "${{needs.plan.outputs.kind=='release'&&30||2}}"))
     if not sys.platform.startswith("linux"):
         print("skip  stage_package.sh: bash, Linux only")
         return out
@@ -730,6 +927,52 @@ def group_stage_package(doc) -> list:
     return out
 
 
+def group_gate_workflow(doc) -> list:
+    """gate.yml and the plan step, from run 43134774602: every gate job red for a cause of the scaffolding."""
+    import yaml
+    gate = yaml.safe_load((ROOT / ".github" / "workflows" / "gate.yml").read_text(encoding="utf-8"))
+    out = []
+    steps = gate["jobs"]["gate"]["steps"]
+    names = [s.get("name", "") for s in steps]
+    core = next(i for i, n in enumerate(names) if n.startswith("The core under test"))
+    drive = next(i for i, n in enumerate(names) if n.startswith("DRIVE GATE"))
+    out.append(("gate: the core under test and the seal of the binary come before the drive gate (the engine waits for a decision "
+                "only the core's launch sends)", core < drive))
+    out.append(("gate: the drive gate runs under the seal of the binary and the switches of the core",
+                "INVISIBLE_SEAL_FILE" in steps[drive]["run"] and "INVISIBLE_CORE_AUTOFIX=off" in steps[drive]["run"]
+                and "INVISIBLE_CORE_PIN=allow" in steps[drive]["run"]))
+    out.append(("gate: the guards reuse that seal instead of making another",
+                "seal --binary" not in next(s for s in steps if s.get("name", "").startswith("Cloak"))["run"]))
+    verdict = next(s for s in gate["jobs"]["wrapper-e2e"]["steps"] if s.get("name", "").startswith("Verdict"))["run"]
+    out.append(("gate: a main without a list is declared WITH the path of the list (the judge refuses the flag alone)",
+                "MAIN=(--main-required wrapper-main/ci/required-suites.json --main-has-no-list)" in verdict
+                and "MAIN=(--main-has-no-list)" not in verdict))
+    plan_steps = {s.get("name", ""): s for s in doc["jobs"]["plan"]["steps"]}
+    last = plan_steps.get("The last published release", {})
+    out.append(("plan: a candidate is numbered from the tags (the last published firefox-N), and the plan step is given it",
+                "git ls-remote --tags" in last.get("run", "") and "refs/tags/firefox-*" in last.get("run", "")
+                and "--last-release" in plan_steps["Plan"]["run"]
+                and "steps.last_release.outputs.last_release" in plan_steps["Plan"]["env"]["LAST_RELEASE"]))
+    return out
+
+
+def group_sources(doc) -> list:
+    """Sources that broke a build leg before, read as text (the compiler is the judge, but only after a node and 2 minutes)."""
+    # run 43143685921, build-win: <in6addr.h> defines `_S6_un` as `u`, so `pr_s6_addr` (= _S6_un._S6_u8) names a member of
+    # PRIPv6Addr that does not exist once winsock is included; the bytes of an address are read through a cast.
+    out = []
+    for relative in (("netwerk", "socket", "nsSOCKSUDPIOLayer.cpp"),
+                     ("dom", "media", "webrtc", "transport", "test", "gtest", "TestStealthDeclaredNetwork.cpp")):
+        text = ROOT.joinpath(*relative).read_text(encoding="utf-8")
+        code = [line for line in text.splitlines() if not line.lstrip().startswith("//")]
+        out.append(("sources: %s reads the bytes of an IPv6 address without the pr_s6_addr macros (winsock redefines _S6_un)"
+                    % relative[-1], not any("pr_s6_addr" in line for line in code)))
+    layer = ROOT.joinpath("netwerk", "socket", "nsSOCKSUDPIOLayer.cpp").read_text(encoding="utf-8")
+    out.append(("sources: nsSOCKSUDPIOLayer.cpp does not include <ws2tcpip.h> (it pulls <in6addr.h> and its macros over the unified file)",
+                "#  include <ws2tcpip.h>" not in layer and "#include <ws2tcpip.h>" not in layer))
+    return out
+
+
 def cases() -> list:
     try:
         import yaml
@@ -738,7 +981,7 @@ def cases() -> list:
     doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     out = []
     for group, args in ((group_expressions, ()), (group_gate, (doc,)), (group_gtest, (doc,)), (group_build_steps, (doc,)), (group_beside, (doc,)),
-                        (group_stage_package, (doc,))):
+                        (group_stage_package, (doc,)), (group_gate_workflow, (doc,)), (group_sources, (doc,))):
         try:
             out += group(*args)
         except Exception as exc:

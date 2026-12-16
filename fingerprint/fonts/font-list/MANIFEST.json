@@ -1,57 +1,100 @@
 {
  "modified": [
-  "gfx/thebes/CoreTextFontList.cpp",
+  "gfx/2d/Factory.cpp",
+  "gfx/2d/moz.build",
+  "gfx/tests/gtest/moz.build",
   "gfx/thebes/gfxDWriteFontList.cpp",
+  "gfx/thebes/gfxDWriteFontList.h",
   "gfx/thebes/gfxFcPlatformFontList.cpp",
+  "gfx/thebes/gfxFcPlatformFontList.h",
   "gfx/thebes/gfxPlatformFontList.cpp",
-  "gfx/thebes/gfxPlatformFontList.h"
+  "gfx/thebes/gfxPlatformFontList.h",
+  "gfx/thebes/moz.build",
+  "widget/gtk/nsLookAndFeel.cpp"
  ],
  "added": {
+  "gfx/2d/StealthBundleFontFile.h": "100644",
+  "gfx/tests/gtest/StealthFcFontListTests.mozbuild": "100644",
   "gfx/tests/gtest/TestStealthBundledCollection.cpp": "100644",
+  "gfx/tests/gtest/TestStealthFcDeclaredFonts.cpp": "100644",
+  "gfx/tests/gtest/TestStealthFcEmptyConfig.cpp": "100644",
   "gfx/tests/gtest/TestStealthFcFontList.cpp": "100644",
+  "gfx/tests/gtest/TestStealthFontListHooks.h": "100644",
+  "gfx/thebes/StealthFcEmptyConfig.cpp": "100644",
+  "gfx/thebes/StealthFcEmptyConfig.h": "100644",
   "gfx/thebes/StealthFcFontList.cpp": "100644",
   "gfx/thebes/StealthFcFontList.h": "100644",
-  "gfx/thebes/StealthFcFontList.mozbuild": "100644"
+  "gfx/thebes/StealthFcFontList.mozbuild": "100644",
+  "gfx/thebes/StealthFontListHooks.cpp": "100644",
+  "gfx/thebes/StealthFontListHooks.h": "100644"
+ },
+ "sha256": {
+  "gfx/2d/StealthBundleFontFile.h": "2e1854495d760a89b097f451b270a059920b1e751a73b3327672e02ac300d1c7",
+  "gfx/tests/gtest/StealthFcFontListTests.mozbuild": "cd02a4e76a2b6ae9fde233354946732f08c75184efe82ff8c75f578708835e74",
+  "gfx/tests/gtest/TestStealthBundledCollection.cpp": "b2b8d12caf200b473093a4f4732682fcf170c9e4fe0de76231531f973b7a4520",
+  "gfx/tests/gtest/TestStealthFcDeclaredFonts.cpp": "0f43bbaa386e3dbe62395217d9959d1a414ec7e99ed5f2f3b744672e49ba784c",
+  "gfx/tests/gtest/TestStealthFcEmptyConfig.cpp": "462a22ff01708606c28487be944144806fe5805159d0c822a7add1a141ec6e55",
+  "gfx/tests/gtest/TestStealthFcFontList.cpp": "02c572d9879cac04163d41382bb99f0c57e0b50fe17a89c350006687eda9e15f",
+  "gfx/tests/gtest/TestStealthFontListHooks.h": "74521cbb07cc2b94e02ace8b4772295320261c2938c2b47826c5a037f89d1f88",
+  "gfx/thebes/StealthFcEmptyConfig.cpp": "177cf0578afd7f073ae483fcf3681d2b0fc8b32199048d3b8735962394eca932",
+  "gfx/thebes/StealthFcEmptyConfig.h": "09231fda7105cd9461377cff8d126a9a77a81d895ebab5c407093e29d5032728",
+  "gfx/thebes/StealthFcFontList.cpp": "40043ec2fbd7436bc6bd5a54e54b34f420c14a8dce7812fc465b586a740ae4f6",
+  "gfx/thebes/StealthFcFontList.h": "a325ed70cd1778bb76c96a4fd88d30af1e0960bdace0b8e286a34bcb931215c8",
+  "gfx/thebes/StealthFcFontList.mozbuild": "fc05a2de5340a8453e7df626bea2c4771eef264ff9b8f9772594ca6ba6f1b06d",
+  "gfx/thebes/StealthFontListHooks.cpp": "1e47e3f9c861755335d8effea749c96d9506849550dbc0187a72a64090ab2c75",
+  "gfx/thebes/StealthFontListHooks.h": "aa6538f8e816edf3435095be5ee43120b282831068e5c8622eccc1d5b0e55e13"
  },
  "inventory": [
   {
-   "file": "gfx/thebes/CoreTextFontList.cpp",
+   "file": "gfx/2d/Factory.cpp",
    "category": "spoof",
    "feature": "font-list-bundle-only",
    "prefs": [],
-   "added": 126,
-   "removed": 1,
-   "hunks": 7,
-   "inline_logic_lines": 67,
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "the GTK include block, and Factory::CreateUnscaledFontFromFontDescriptor (case FontType::FONTCONFIG)",
+   "notes": "An include of StealthBundleFontFile.h in a block of ours after Mozilla's includes and one early return in the FONTCONFIG case: a descriptor that names a file of the bundle manifest, at an index the manifest lists, is made by StealthBundleUnscaledFont, with no fontconfig lookup (the process runs on an empty fontconfig configuration, which knows no file). Any other descriptor reaches Mozilla's UnscaledFontFontconfig::CreateFromFontDescriptor unchanged. The line is an anchor because it sits inside a switch case. GTK only; no logic of ours in the file."
+  },
+  {
+   "file": "gfx/2d/moz.build",
+   "category": "build",
+   "feature": "font-list-bundle-only",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "EXPORTS.mozilla.gfx of gfx/2d (after StealthRefuse.h)",
+   "notes": "Exports StealthBundleFontFile.h, the header gfx/2d/Factory.cpp includes. It declares two functions that gfx/thebes defines (StealthIsBundleFontFile, StealthBundleUnscaledFont), because gfx/2d cannot include the font list. Build registration only."
+  },
+  {
+   "file": "gfx/tests/gtest/moz.build",
+   "category": "build",
+   "feature": "font-list-bundle-only",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
    "hookable": "movable",
-   "anchor": "CTFontEntry::ReadCMAP; CoreTextFontList::AddFamily; CoreTextFontList::InitSharedFontListForPlatform; CoreTextFontList::CreateFontEntry; CoreTextFontList::GetFacesInitDataForFamily; CoreTextFontList::GetDefaultFontForPlatform",
-   "evidence": [
-    "+  if (mStealthBundleOnly && !mBundledFamilies.Contains(aFamilyName)) {",
-    "+    FontFamily f = FindFamily(aFontVisibilityProvider, \"Segoe UI\"_ns);",
-    "-    if (!IsUserFont() && mShmemFace && mShmemFamily) {"
-   ],
-   "notes": "Bundle-only on macOS: AddFamily drops every family not in the bundle (CoreText merges host and bundled fonts into one enumeration, so the filter is per family here); InitSharedFontListForPlatform builds the family list from the manifest; CreateFontEntry has a ~47-line branch that wraps the bundle bytes with CFDataCreateWithBytesNoCopy and picks the face by PostScript name. GetDefaultFontForPlatform returns 'Segoe UI' instead of the macOS UI font. ReadCMAP now uses ShouldPublishCharacterMap(). Movable: the CreateFontEntry branch can move into StealthBundleFontList behind a short hook. Not compiled or tested on macOS in this inventory.",
-   "verifier": {
-    "changed": [],
-    "why": "Checked category, feature, prefs, anchor, evidence and notes against the diff; no correction needed."
-   }
+   "anchor": "if block for MOZ_WIDGET_TOOLKIT gtk (before the WINNT block)",
+   "notes": "A gtk-only block that registers TestStealthFcFontList.cpp, the fontconfig half of the bundle-only font list, and adds CAIRO_FT_CFLAGS to CXXFLAGS for it. The condition and two lines are inline in Mozilla's file; they could sit in a .build file of ours behind one include line."
   },
   {
    "file": "gfx/thebes/gfxDWriteFontList.cpp",
    "category": "spoof",
    "feature": "font-list-bundle-only",
    "prefs": [],
-   "added": 164,
-   "removed": 53,
+   "added": 16,
+   "removed": 6,
    "hunks": 14,
-   "inline_logic_lines": 75,
+   "inline_logic_lines": 0,
    "hookable": "movable",
    "anchor": "gfxDWriteFontEntry::ReadCMAP; gfxDWriteFontEntry::CreateFontInstance; gfxDWriteFontEntry::CreateFontFace; gfxDWriteFontList::CreateFontEntry; gfxDWriteFontList::GetFacesInitDataForFamily; gfxDWriteFontList::ReadFaceNames; gfxDWriteFontList::ReadFaceNamesForFamily; gfxDWriteFontList::InitSharedFontListForPlatform; gfxDWriteFontList::InitFontListForPlatform; gfxDWriteFontList::CreateBundledFontsCollection",
-   "evidence": [
-    "+  if (mStealthBundleOnly) {",
-    "-      AutoTArray<nsCString, 4> otherFamilyNames;",
-    "+    entry->mBundleFaceIndex = aFace->mIndex;"
-   ],
    "notes": "Primary feature is bundle-only: host collection enumeration is skipped, the family list is the manifest, and GetDirectWriteSubstitutes/GetFontSubstitutes are skipped when the manifest has aliases. CreateFontEntry gets a ~60-line bundle branch (borrowed bytes, face index, sets mShmemFace through InitializeFrom). Other features in this file: bundle file path (mBundleFilePath passed to UnscaledFontDWrite) and a refactor that moves the name-table loop into gfxPlatformFontList::RecordFaceNamesFromTable. The comment cites [B317] for bundle name tables. One added comment mentions gfx.windows-font-substitutes.always (default false, modules/libpref/init/StaticPrefList.yaml:7821). The added code does not read it, but unchanged upstream code in this file does (gfxDWriteFontList.cpp:2180 and :2236, StaticPrefs::gfx_windows_font_substitutes_always_AtStartup). Verifier: the first-pass claim \"no code reads it\" is refuted. Movable: the bundle branch can move into StealthBundleFontList behind a short hook.",
    "verifier": {
     "changed": [
@@ -61,31 +104,58 @@
    }
   },
   {
+   "file": "gfx/thebes/gfxDWriteFontList.h",
+   "category": "other",
+   "feature": "font-list-bundle-only",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "class gfxDWriteFontList (members, after the declaration of AppendFamiliesFromCollection)",
+   "notes": "Declares the member StealthAppendFamiliesFromCollection, with the parameters of Mozilla's AppendFamiliesFromCollection, which the hook in gfxDWriteFontList.cpp calls for the family list of the shared font list: under bundle-only it assigns the manifest's list and never enumerates the host's system collection, in any other list it is Mozilla's call."
+  },
+  {
    "file": "gfx/thebes/gfxFcPlatformFontList.cpp",
    "category": "spoof",
    "feature": "font-list-bundle-only",
    "prefs": [
     "zoom.stealth.text.freetype_hintstyle",
-    "zoom.stealth.text.freetype_antialias"
+    "zoom.stealth.text.freetype_antialias",
+    "zoom.stealth.fonts.generics",
+    "gfx.font_rendering.cleartype_params.pixel_structure"
    ],
-   "added": 268,
-   "removed": 22,
-   "hunks": 17,
-   "inline_logic_lines": 86,
+   "added": 13,
+   "removed": 2,
+   "hunks": 12,
+   "inline_logic_lines": 0,
    "hookable": "movable",
-   "anchor": "gfxFontconfigFontEntry::gfxFontconfigFontEntry (data-font constructor); gfxFontconfigFontEntry::GetHBFace; gfxFontconfigFontEntry::ReadCMAP; gfxFontconfigFontEntry::HasFontTableInternal; gfxFontconfigFontEntry::GetFontTableInternal; gfxFontconfigFontEntry::CreateFontInstance; gfxFcPlatformFontList::AddPatternToFontList; gfxFcPlatformFontList::InitFontListForPlatform; gfxFcPlatformFontList::InitSharedFontListForPlatform; gfxFcPlatformFontList::CreateFontEntry; gfxFcPlatformFontList::FindAndAddFamiliesLocked; gfxFcPlatformFontList::AddGenericFonts",
-   "evidence": [
-    "+        StaticPrefs::zoom_stealth_text_freetype_hintstyle();",
-    "-  if (!face->GetData()) {",
-    "+  if (aFile && *aFile) {"
-   ],
-   "notes": "Primary feature is bundle-only on Linux: host fontconfig enumeration is skipped, bundle faces are built through FTUserFontData with the Prestito::Si borrow, FindAndAddFamiliesLocked delegates to the base class (no host fontconfig name resolution), and AddGenericFonts is forced onto the base path. Other features in this file: (1) font-bundle-file-path, the FC_FILE/FC_INDEX that CreatePatternForFace strips are re-added for bundle faces, and CreateFontInstance chooses the file by path instead of GetData(); (2) font-ttc-face-index, face index passed to HasFontTable/GetFontTable; (3) text-freetype-hinting, zoom.stealth.text.freetype_hintstyle and zoom.stealth.text.freetype_antialias are written into renderPattern, read by both PrepareFontOptions and the WebRender options (the comment says both must agree). Both pref definitions confirmed in modules/libpref/init/StaticPrefList.yaml:21732 and :21737 (RelaxedAtomicInt32, default -1, so the override is off unless declared). The gfx.bundled-fonts.activate read is upstream context, not a change. Movable: the bundle CreateFontEntry branch (~80 lines) can move into StealthBundleFontList.",
+   "anchor": "gfxFcPlatformFontList::gfxFcPlatformFontList (constructor); gfxFontconfigFontEntry::ReadCMAP; PrepareFontOptions; gfxFcPlatformFontList::AddPatternToFontList; gfxFcPlatformFontList::InitFontListForPlatform; gfxFcPlatformFontList::InitSharedFontListForPlatform; gfxFcPlatformFontList::CreateFontEntry; gfxFcPlatformFontList::FindAndAddFamiliesLocked; gfxFcPlatformFontList::AddGenericFonts; gfxFcPlatformFontList::GetDefaultFontForPlatform; gfxFcPlatformFontList::UpdateSystemFontOptions",
+   "notes": "Primary feature is bundle-only on Linux: host fontconfig enumeration is skipped, the bundle faces are made by CreateFontEntry's guard (StealthCreateBundleFontEntry), FindAndAddFamiliesLocked delegates to the base class (no host fontconfig name resolution), and AddGenericFonts is forced onto the base path. The bundled face is opened by FreeType over the file's mapping through a stream of ours, with its path as filename, so Mozilla's own by-file branches (CloneFace, CreateFontInstance's FC_FILE and FC_INDEX, the table reads through the face index) run unchanged: no hook sits in HasFontTableInternal, GetFontTableInternal or CreateFontInstance. Other features in this file: (1) font-bundle-file-path, the file name and index of a bundle face come from its path; (2) text-freetype-hinting, zoom.stealth.text.freetype_hintstyle and zoom.stealth.text.freetype_antialias are declared in PrepareFontOptions (a notice), read by the WebRender options too (both must agree); both pref definitions are in modules/libpref/init/StaticPrefList.yaml (RelaxedAtomicInt32, default -1, so the override is off unless declared). (3) fontconfig-empty-config: the constructor's first statement (a notice) installs fontconfig's empty configuration, StealthFcEmptyConfig, so that no configuration file, font directory, cache directory or rule of the host is read, and no timer reloads them. (4) The declared system font options: UpdateSystemFontOptions has a guard under bundle-only (StealthUpdateSystemFontOptions) that sets the antialias and the subpixel order from the declared gfx.font_rendering.cleartype_params.pixel_structure and zoom.stealth.text.freetype_antialias, with no GDK or Xft read; Mozilla's own code carries them to the font pattern, to Factory::SetSubpixelOrder and to the content processes. (5) -moz-default: GetDefaultFontForPlatform has a guard under bundle-only (StealthDefaultFontForPlatform) that answers with the declared row of zoom.stealth.fonts.generics, not with the first font fontconfig suggests. Movable: the bundle CreateFontEntry branch can move into StealthBundleFontList.",
    "verifier": {
     "changed": [
-     "prefs",
+     "anchor",
      "notes"
     ],
-    "why": "The real pref names use an underscore (freetype_hintstyle, freetype_antialias), not a dot; checked in StaticPrefList.yaml."
+    "why": "The four hooks of the FontData road are gone (HasFontTableInternal, GetFontTableInternal, CreateFontInstance twice); checked against the diff against the tag."
+   }
+  },
+  {
+   "file": "gfx/thebes/gfxFcPlatformFontList.h",
+   "category": "other",
+   "feature": "font-list-bundle-only",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "gfxFontconfigFontEntry (class head, after friend class gfxFcPlatformFontList); gfxFcPlatformFontList (class head, after the using-declaration)",
+   "notes": "Declares our struct StealthFcAccess a friend of gfxFontconfigFontEntry, so StealthFcFontList.cpp can reach gfxFontEntry::InitializeFrom, which is protected, and of gfxFcPlatformFontList, so that it reaches the protected system font options (SystemFontOptionsToIpc, UpdateSystemFontOptionsFromIpc) and sets the declared ones the way a content process sets the parent's. One declaration each, after an existing member.",
+   "verifier": {
+    "changed": [],
+    "why": "Checked category, feature, prefs, anchor, evidence and notes against the diff; no correction needed."
    }
   },
   {
@@ -96,18 +166,13 @@
     "zoom.stealth.fonts.generics",
     "gfx.font_rendering.fallback.async"
    ],
-   "added": 395,
-   "removed": 24,
-   "hunks": 15,
-   "inline_logic_lines": 147,
+   "added": 10,
+   "removed": 2,
+   "hunks": 9,
+   "inline_logic_lines": 0,
    "hookable": "movable",
-   "anchor": "gfxPlatformFontList::MemoryReporter::CollectReports; gfxPlatformFontList::gfxPlatformFontList (constructor); gfxPlatformFontList::RecordFaceNamesFromTable (new); gfxPlatformFontList::ReadFaceNamesForFamily (new); gfxPlatformFontList::ReadFaceNames (new); gfxPlatformFontList::CommonFontFallback; gfxPlatformFontList::GlobalFontFallback; gfxPlatformFontList::FindAndAddFamiliesLocked; gfxPlatformFontList::MayDeferCmapLoading (new); gfxPlatformFontList::InitializeFamily; GetSystemUIFontFamilies; StealthDeclaredGenericFont (new static); gfxPlatformFontList::ResolveGenericFontNames; gfxPlatformFontList::ResolveEmojiFontNames",
-   "evidence": [
-    "+  mStealthBundleOnly = true;",
-    "+        if (!family.IsFullyInitialized() && MayDeferCmapLoading()) {",
-    "+  aFamilies.AppendElement(\"Segoe UI\"_ns);"
-   ],
-   "notes": "Many features in one file. Primary: bundle-only (constructor sets mStealthBundleOnly = true; the memory reporter adds the bundle file sizes). Also: font-src-local-names (RecordFaceNamesFromTable moved here from DirectWrite, ReadFaceNamesForFamily and ReadFaceNames for bundle faces, per [B317]); font-fallback-bundle (CommonFontFallback takes names from the manifest and, for the classification, reuses the upstream symbol test; GlobalFontFallback always uses the cmap route under bundle-only; MayDeferCmapLoading is the shared predicate); font-aliases-manifest (FindAndAddFamiliesLocked applies the manifest alias table first); font-generic-families (StealthDeclaredGenericFont reads zoom.stealth.fonts.generics; ResolveEmojiFontNames prepends Segoe UI Emoji); InitializeFamily now loads missing cmaps outside its else branch, which changes upstream control flow. Note: GetSystemUIFontFamilies gets an early return, so the upstream body after it is unreachable and should be deleted when this moves. The pref gfx.font_rendering.fallback.async is read by upstream code through MayDeferCmapLoading. Movable: most blocks can move into StealthBundleFontList and StealthDeclaredGenericFont into our file, but the InitializeFamily restructuring has to stay in place. Verifier: zoom.stealth.fonts.generics confirmed at StaticPrefList.yaml:21906 (DataMutexString, default empty); gfx.font_rendering.fallback.async at StaticPrefList.yaml:7886 (default true) is read by the ADDED MayDeferCmapLoading body, so it stays in prefs. The comment above StealthDeclaredGenericFont still says an empty pref \"falls through to the compiled table below\", but a later comment in ResolveGenericFontNames says that table was deleted: stale comment, and the function returns false (no generic prepended) when the pref is empty.",
+   "anchor": "gfxPlatformFontList::MemoryReporter::CollectReports; gfxPlatformFontList::gfxPlatformFontList (constructor); gfxPlatformFontList::RecordFaceNamesFromTable (new); gfxPlatformFontList::ReadFaceNamesForFamily (new); gfxPlatformFontList::ReadFaceNames (new); gfxPlatformFontList::CommonFontFallback; gfxPlatformFontList::GlobalFontFallback; gfxPlatformFontList::FindAndAddFamiliesLocked; gfxPlatformFontList::MayDeferCmapLoading (new); gfxPlatformFontList::InitializeFamily; StealthDeclaredGenericFont (new static); gfxPlatformFontList::ResolveGenericFontNames; gfxPlatformFontList::ResolveEmojiFontNames",
+   "notes": "Many features in one file. Primary: bundle-only (constructor sets mStealthBundleOnly = true; the memory reporter adds the bundle file sizes). Also: font-src-local-names (RecordFaceNamesFromTable moved here from DirectWrite, ReadFaceNamesForFamily and ReadFaceNames for bundle faces, per [B317]); font-fallback-bundle (CommonFontFallback takes names from the manifest and, for the classification, reuses the upstream symbol test; GlobalFontFallback always uses the cmap route under bundle-only; MayDeferCmapLoading is the shared predicate); font-aliases-manifest (FindAndAddFamiliesLocked applies the manifest alias table first); font-generic-families (StealthDeclaredGenericFont reads zoom.stealth.fonts.generics; ResolveEmojiFontNames prepends Segoe UI Emoji); InitializeFamily now loads missing cmaps outside its else branch, which changes upstream control flow. font-family: system-ui is Mozilla's own: GetSystemUIFontFamilies reads the menu font (ui.font.menu) the core declares, and no hook touches it. The pref gfx.font_rendering.fallback.async is read by upstream code through MayDeferCmapLoading. Movable: most blocks can move into StealthBundleFontList and StealthDeclaredGenericFont into our file, but the InitializeFamily restructuring has to stay in place. Verifier: zoom.stealth.fonts.generics confirmed at StaticPrefList.yaml:21906 (DataMutexString, default empty); gfx.font_rendering.fallback.async at StaticPrefList.yaml:7886 (default true) is read by the ADDED MayDeferCmapLoading body, so it stays in prefs. The comment above StealthDeclaredGenericFont still says an empty pref \"falls through to the compiled table below\", but a later comment in ResolveGenericFontNames says that table was deleted: stale comment, and the function returns false (no generic prepended) when the pref is empty.",
    "verifier": {
     "changed": [
      "notes"
@@ -120,17 +185,12 @@
    "category": "spoof",
    "feature": "font-list-bundle-only",
    "prefs": [],
-   "added": 45,
-   "removed": 4,
+   "added": 9,
+   "removed": 1,
    "hunks": 5,
-   "inline_logic_lines": 10,
+   "inline_logic_lines": 0,
    "hookable": "movable",
    "anchor": "gfxPlatformFontList class: MayDeferCmapLoading and StealthBundleOnly declarations; ReadFaceNames and ReadFaceNamesForFamily (now real virtuals, previously no-ops); RecordFaceNamesFromTable declaration; mStealthBundleOnly member",
-   "evidence": [
-    "+  bool StealthBundleOnly() const { return mStealthBundleOnly; }",
-    "+  bool mStealthBundleOnly = false;",
-    "-                             nsCString& aPSName, nsCString& aFullName) {"
-   ],
    "notes": "ReadFaceNames and ReadFaceNamesForFamily change from empty inline stubs to declarations with a real base implementation, so the DirectWrite override delegates to it. This changes the upstream virtual contract. The member is set in the constructor (gfxPlatformFontList.cpp). One added blank line (after the FontWhitelistPrefChanged region) is cosmetic. Movable in the sense that the inline accessor and the new declarations are small; the virtual-contract change itself is upstream API.",
    "verifier": {
     "changed": [
@@ -138,6 +198,32 @@
     ],
     "why": "The diff adds one stray blank line outside comments, not two."
    }
+  },
+  {
+   "file": "gfx/thebes/moz.build",
+   "category": "build",
+   "feature": "font-list-bundle-only",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "include lines after include(\"/ipc/chromium/chromium-config.mozbuild\") (StealthFcFontList.mozbuild)",
+   "notes": "One include line of StealthFcFontList.mozbuild, which lists StealthFontListHooks.cpp and, for gtk, StealthFcFontList.cpp."
+  },
+  {
+   "file": "widget/gtk/nsLookAndFeel.cpp",
+   "category": "spoof",
+   "feature": "font-list-bundle-only",
+   "prefs": [],
+   "added": 3,
+   "removed": 0,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "the include block, and nsLookAndFeel::nsLookAndFeel (first statement of the constructor)",
+   "notes": "An include of StealthFcEmptyConfig.h and a notice at the top of the constructor, which calls StealthFcEmptyConfig before the FcInit() further down the same constructor: with no configuration set, FcInit loads the host's (its files, font directories and caches). The call is the same as in the constructor of gfxFcPlatformFontList, whichever runs first makes the empty configuration and the other gets it back. GTK only; no logic of ours in the file."
   }
  ]
 }

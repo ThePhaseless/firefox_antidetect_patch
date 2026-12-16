@@ -1,0 +1,95 @@
+# ──────────────────────────────────────────────────────────────────
+# release-closed.yml: a release is CLOSED when the series' main holds no row of it.
+#
+# tools/prefs-declared.json lists the preference changes a release makes against the engine published before it (a value row, a removed row). The release's own
+# candidate needs them. Once the release is published they describe nothing but its own differences: the published engine already holds them, and the next
+# candidate is red in prefs-compare ("stale row") until somebody empties the file. That used to be found by the next candidate, hours into its run.
+#
+# Here it is found the moment a release is published (the draft that publish.yml makes is published by a person): the published engine of the leg is dumped
+# (scripts/ci/xpcshell_run.py `prefs`, the dump the gate's prefs job takes) and `prefs-stale` judges the rows of main's tools/prefs-declared.json against it with
+# the judgment prefs-compare applies to a candidate's baseline (stale_row_problem). A row the published engine already has is red, with a FAIL line that says to
+# empty the rows on main. A row of the NEXT release, which the published engine does not hold, stays. One leg is enough: the rows are about the preferences of the
+# engine, and the next candidate's gate still judges both.
+#
+# THE JUDGE AND THE ROWS ARE MAIN'S: a pull request that edits the judge or the rows does not judge itself (scripts/ci/test_judges_read_from_main.py).
+# ──────────────────────────────────────────────────────────────────
+name: release-closed
+
+run-name: release closed, the declared prefs of main against ${{ github.event.release.tag_name || inputs.tag }}
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: the published release (firefox-N) to close
+        type: string
+        required: true
+
+permissions: { contents: read }
+
+jobs:
+  rows:
+    name: prefs-rows
+    # Only the engine's releases: a firefox-N tag.
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'firefox-')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      TEMP: D:\a\_temp
+      TMP: D:\a\_temp
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      PREFS_PY: .series-main/platform/ci/src/scripts/ci/xpcshell_run.py
+    steps:
+      - name: The series on main (the judge and the declared rows)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          path: .series-main
+          fetch-depth: 1
+          sparse-checkout: |
+            /platform/ci/src/scripts/ci
+            /tools/prefs-declared.json
+          sparse-checkout-cone-mode: false
+      - name: The judge exists on main
+        shell: bash
+        run: |
+          if [ ! -f "$PREFS_PY" ]; then
+            SAID="main of ${GITHUB_REPOSITORY} has no platform/ci/src/scripts/ci/xpcshell_run.py yet: the declared rows cannot be judged, and the tag's own copy does not judge itself"
+            echo "::error::$SAID"
+            echo "**$SAID**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [ ! -f .series-main/tools/prefs-declared.json ]; then
+            SAID="main of ${GITHUB_REPOSITORY} has no tools/prefs-declared.json: the declared rows cannot be read"
+            echo "::error::$SAID"
+            echo "**$SAID**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.11' }
+      - name: The published engine (as sealed)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p art
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" --pattern seal.json --pattern "firefox-*-stealth-win-x86_64.*" --dir art
+          python "$PREFS_PY" verify-asset --dir art --leg win-x86_64
+      - name: The published engine's preferences
+        shell: bash
+        run: |
+          set -e
+          rm -rf ff; mkdir -p ff prefs-out
+          set -- art/firefox-*-stealth-win-x86_64.*
+          [ "$#" -eq 1 ] && [ -e "$1" ] || { echo "ERROR: expected one archive in art/, found: $*"; exit 1; }
+          python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall('ff')" "$1"
+          [ -e ff/firefox.exe ] || { echo "ERROR: firefox binary not found at ff/firefox.exe"; exit 1; }
+          python "$PREFS_PY" prefs --binary ff/firefox.exe --out prefs-out/published.json --root prefs-profile
+      - name: The release is closed, or the rows on main are red
+        shell: bash
+        run: python "$PREFS_PY" prefs-stale prefs-out/published.json --declared .series-main/tools/prefs-declared.json

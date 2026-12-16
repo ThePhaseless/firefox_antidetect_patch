@@ -2,31 +2,33 @@
  "modified": [
   "dom/base/Navigator.cpp"
  ],
- "added": {},
+ "added": {
+  "dom/base/StealthHardwareProfile.h": "100644"
+ },
+ "sha256": {
+  "dom/base/StealthHardwareProfile.h": "1817a36db693fe54cc57f08c9f69fff3e2069bb39aee059a5f7c4bb216336178"
+ },
  "inventory": [
   {
    "file": "dom/base/Navigator.cpp",
    "category": "spoof",
    "feature": "hardware-profile",
    "prefs": [
-    "zoom.stealth.hw_concurrency",
     "zoom.stealth.max_touch_points"
    ],
-   "added": 26,
+   "added": 4,
    "removed": 0,
-   "hunks": 4,
-   "inline_logic_lines": 6,
+   "hunks": 2,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
-   "anchor": "Navigator::HardwareConcurrency; Navigator::MaxTouchPoints",
-   "evidence": [
-    "+    int32_t hwc = StaticPrefs::zoom_stealth_hw_concurrency();",
-    "+      mozilla::gfx::StealthEngineActive()) {",
-    "+    return uint32_t(mozilla::StaticPrefs::zoom_stealth_max_touch_points());"
-   ],
-   "notes": "hardwareConcurrency returns the pref when it is > 0, with no engine gate. maxTouchPoints returns the pref only when the engine is active and the caller is not System, after StealthAssertDeclarationsComplete(). Both read StaticPrefs directly from Mozilla code; each could become a one-line call into our file. The two gate differently (one checks the engine, the other does not).",
+   "anchor": "Navigator::MaxTouchPoints; the include of StealthHardwareProfile.h",
+   "notes": "maxTouchPoints returns the pref only when the engine is active and the caller is not System, after StealthAssertDeclarationsComplete(); the hook is an anchor after Mozilla's Responsive Design Mode branch. It reads StaticPrefs directly from Mozilla code through one call into our file. hardwareConcurrency has no hook here any more: the count is answered where it is born, in RuntimeService::ClampedHardwareConcurrency (folder fingerprint/hardware/concurrency), which Navigator::HardwareConcurrency asks.",
    "verifier": {
-    "changed": [],
-    "why": "Checked against the diff and source; no correction needed."
+    "changed": [
+     "anchor",
+     "notes"
+    ],
+    "why": "Navigator.cpp carries no hardwareConcurrency line since the guard moved to RuntimeService::ClampedHardwareConcurrency; checked against the diff."
    }
   }
  ]

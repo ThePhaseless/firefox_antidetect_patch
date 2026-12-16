@@ -11,28 +11,29 @@
 // ---------------------------------------------------------------------------
 // CreateFontInstance: the bundle path travels with the unscaled font.
 // ---------------------------------------------------------------------------
-// STEALTH: il percorso di bundle viaggia con l'unscaled font. Senza,
-// `GetFontDescriptor` fallisce e Gecko manda a WebRender i BYTE del font;
-// e non puo' ricavarselo da solo perche' il nostro caricatore non e' un
-// `IDWriteLocalFontFileLoader`. Per ogni altro font resta vuoto e il
-// comportamento upstream non si muove.
+// STEALTH: the bundle path travels with the unscaled font. Without it,
+// `GetFontDescriptor` fails and Gecko sends the font BYTES to WebRender;
+// and it cannot work the path out by itself because our loader is not an
+// `IDWriteLocalFontFileLoader`. For every other font it stays empty and the
+// upstream behavior does not move.
 //
 // The member it comes from (gfxDWriteFontEntry::mBundleFilePath) was declared
 // in gfxDWriteFontList.h with this comment:
 //
-// STEALTH: il percorso del file di bundle, vuoto per ogni altro font.
+// STEALTH: the path of the bundle file, empty for every other font.
 //
-// Il byte-serving verso WebRender passa da `UnscaledFontDWrite`, che il
-// percorso non riesce a ricavarlo da solo: lo prende da un
-// `IDWriteLocalFontFileLoader`, e il nostro caricatore presta byte in memoria.
-// Dichiararlo qui e' l'unico modo di farlo arrivare la', ed evita che Gecko
-// mandi i BYTE del font - 65,9 MB nel padre, misurati su Linux ([B154]).
+// The byte-serving to WebRender goes through `UnscaledFontDWrite`, which
+// cannot work the path out by itself: it takes it from an
+// `IDWriteLocalFontFileLoader`, and our loader lends bytes in memory.
+// Declaring it here is the only way to make it get there, and it keeps Gecko
+// from sending the font BYTES - 65.9 MB in the parent, measured on Linux
+// (known bug B154).
 //
 // ---------------------------------------------------------------------------
 // ReadCMAP and CreateFontFace.
 // ---------------------------------------------------------------------------
-// ReadCMAP asks gfxFontEntry::ShouldPublishCharacterMap(), which is true for a
-// bundled face although it is built from file data. CreateFontFace passes
+// ReadCMAP asks StealthPublishCharacterMap (StealthFontListHooks.cpp), which is
+// true for a bundled face although it is built from file data. CreateFontFace passes
 // mBundleFaceIndex instead of 0, so one face of a multi-face .ttc file is
 // addressed by index; the member is 0 for every other font.
 //
@@ -101,13 +102,14 @@
 
 #include <string>
 
-#include "FontData.h"
 #include "SharedFontList-impl.h"
+#include "StealthBundleDWriteFile.h"
 #include "StealthBundleFontList.h"
 #include "gfxDWriteCommon.h"
 #include "gfxFontUtils.h"
 #include "mozilla/RefPtr.h"
 #include "nsString.h"
+#include "nsThreadUtils.h"
 
 using namespace mozilla;
 
@@ -129,39 +131,38 @@ already_AddRefed<gfxFontEntry> gfxDWriteFontList::CreateStealthBundleFontEntry(
   // nsTArray, and a malloc+memcpy) of which the DWrite stream then kept a
   // fourth permanently, PER FACE. On the 35.4 MB .ttc with two faces that was
   // 106 MB resident where 35.4 is enough, and the bundle is 218.7 MB over 126
-  // files. The borrow is safe because the cache is immortal by construction:
-  // StealthBundleFontList is deliberately leaked and never clears it.
+  // files. The bytes stay valid because the stream DirectWrite reads
+  // through holds a reference on the blob (StealthBundleFontStream).
   RefPtr<StealthBundleFontList::FileBlob> blob = bundle->GetFaceBlob(file);
   if (!blob || !blob->Length()) {
     return nullptr;
   }
-  // The FontData only lends the cache's bytes (it never frees them), and
-  // Mozilla's own CreateCustomFontFile makes the stream that holds it; the
-  // FreeType path in StealthFcFontList.cpp lends them the same way.
-  RefPtr<FontData> lent =
-      new FontData(blob->Data(), blob->Length(), FontData::Borrowed::Yes);
-  RefPtr<gfxDWriteFontFileStream> stream;
-  RefPtr<IDWriteFontFile> fontFile;
-  HRESULT hr = gfxDWriteFontFileLoader::CreateCustomFontFile(
-      lent, getter_AddRefs(fontFile), getter_AddRefs(stream));
-  if (FAILED(hr)) {
+  // Our stream hands DirectWrite the cache's bytes: it holds the blob, answers
+  // with pointers into the mapping and copies nothing (StealthBundleDWriteFile.h).
+  // FontData is not involved.
+  RefPtr<IDWriteFontFile> fontFile = StealthCreateBundleFontFile(blob);
+  if (!fontFile) {
     return nullptr;
   }
   nsAutoCString uniqueName;
   if (NS_FAILED(gfxFontUtils::MakeUniqueUserFontName(uniqueName))) {
     return nullptr;
   }
+  // The constructor with a stream is the one that marks the entry as a data
+  // font (mIsDataUserFont), which the bundle's cmap publication needs. The
+  // stream is ours and lives in StealthBundleFontLoader's table, so the entry
+  // is given none: every use of mFontFileStream in Mozilla's file is null-safe.
   RefPtr entry = MakeRefPtr<gfxDWriteFontEntry>(
-      uniqueName, fontFile, stream, aFace->mWeight, aFace->mWidth,
-      aFace->mStyle);
+      uniqueName, fontFile, static_cast<gfxDWriteFontFileStream*>(nullptr),
+      aFace->mWeight, aFace->mWidth, aFace->mStyle);
   entry->mBundleFaceIndex = aFace->mIndex;
-  // Il percorso va dichiarato insieme ai byte: e' la stessa funzione che
-  // risolve il blob qui sopra, quindi non e' una seconda fonte. Se manca si
-  // prosegue: il font disegna, si paga solo la copia verso WebRender.
+  // The path must be declared together with the bytes: it is the same function
+  // that resolves the blob above, so it is not a second source. If it is
+  // missing we carry on: the font draws, only the copy to WebRender is paid.
   nsAutoCString path;
   if (StealthBundleFontList::GetFacePath(file, path)) {
-    // `get()` torna un `char16ptr_t`, che su Windows converte da solo a
-    // `const wchar_t*` (`mfbt/Char16.h:49`): niente reinterpret_cast.
+    // `get()` returns a `char16ptr_t`, which on Windows converts by itself to
+    // `const wchar_t*` (`mfbt/Char16.h:49`): no reinterpret_cast.
     entry->mBundleFilePath = std::wstring(NS_ConvertUTF8toUTF16(path).get());
   }
   BOOL supported;
@@ -192,3 +193,41 @@ already_AddRefed<gfxFontEntry> gfxDWriteFontList::CreateStealthBundleFontEntry(
   entry->InitializeFrom(aFace, aFamily);
   return entry.forget();
 }
+
+// ---------------------------------------------------------------------------
+// The bundle path travels with the unscaled font (the hook that gives it the
+// path is StealthWithBundlePath).
+// ---------------------------------------------------------------------------
+// STEALTH: Mozilla's GetFontDescriptor answers from mFontFileName, the file
+// name of the font with its terminator, which it reads from the IDWriteFont:
+// `if (!mFont) return false;`. The bundle's faces are made from file data and
+// have no IDWriteFont (the loader of our fonts is not an
+// IDWriteLocalFontFileLoader, so Mozilla cannot get the name back), and
+// Gecko then sends the BYTES of the font to WebRender: 65.9 MB in the parent
+// process against 1.9 on an empty page (known bug B154). The path of the bundle file is
+// put where Mozilla keeps the file name (path plus terminator), so the callback
+// gets the bytes Mozilla would give it for a font installed at that path, with
+// the same face index.
+namespace mozilla::gfx {
+
+void UnscaledFontDWrite::StealthSeedFilePath(const std::wstring& aPath) {
+  mFontFileName.assign(aPath.begin(), aPath.end());
+  mFontFileName.push_back(0);
+}
+
+bool UnscaledFontDWrite::StealthGetSeededDescriptor(FontDescriptorOutput aCb,
+                                                    void* aBaton) {
+  MOZ_ASSERT(NS_IsMainThread());
+  // Mozilla's own cache of the name answers the same way: for a font whose name
+  // it had already read the arguments are the ones it would pass; a font with
+  // no name (the stock fonts not yet asked, a font made from a descriptor)
+  // falls through to Mozilla's lines.
+  if (mFontFileName.empty()) {
+    return false;
+  }
+  aCb(reinterpret_cast<const uint8_t*>(mFontFileName.data()),
+      mFontFileName.size() * sizeof(WCHAR), mFontFace->GetIndex(), aBaton);
+  return true;
+}
+
+}  // namespace mozilla::gfx

@@ -37,38 +37,300 @@ function generateId() {
   return 'id-' + idPrefix + '-' + (++lastId);
 }
 
+// WHAT A REMOTE OBJECT IS IS READ FROM ITS INTERNAL CLASS, NEVER ASKED OF THE PAGE.
+//
+// `_createRemoteObject` used to ask `o instanceof Constructor` of the page's own global (the window, or in a worker the
+// debuggee global itself). `instanceof` reads `Constructor[Symbol.hasInstance]`, and a page that redefines it
+// (`Object.defineProperty(RegExp, Symbol.hasInstance, {value(v) { ... }})`) runs its code on every object that Juggler
+// describes: one call for a RegExp, seventeen for an ordinary object, on every `evaluate` that returns one. Retail Firefox runs
+// nothing of the page when a value is handed to a debugger. `Debugger.Object.prototype.class` is the name of the internal
+// class (the JSClass of the referent, seen through a cross-compartment wrapper) and is read by the engine without running any
+// code: a Map is 'Map', a subclass of RegExp is still 'RegExp', a RegExp of another realm is still 'RegExp'. That is the
+// answer CDP gives too. ChromeUtils.getClassName(rawObj, true) would say the same for a window, but it needs the raw object
+// and ChromeUtils does not exist in a worker (see the note at the top of the file); `.class` works in both.
+//
+// The names are the JSClass names. Every error type has a class of its own in the engine ('TypeError', not 'Error'), so each
+// of them is listed; 'DOMException' is the one WebIDL class whose prototype chain reaches Error.prototype. 'DOMException' is
+// the JSClass name: WebIDL.py:1150-1151 (an interface's getClassName() is its identifier), Codegen.py:767 and :781 (the class
+// of the generated DOMJSClass is named interface.getClassName()), JSObject-inl.h:424-431 (GetObjectClassName, which
+// DebuggerObject::getClassName uses: debugger/Object.cpp:1821-1830). An error of any other class the engine knows is also
+// caught by `Debugger.Object.prototype.isError` (ErrorObject, seen through a cross-compartment wrapper).
+const SUBTYPE_OF_INTERNAL_CLASS = new Map([
+  ['RegExp', 'regexp'],
+  ['Date', 'date'],
+  ['Map', 'map'],
+  ['Set', 'set'],
+  ['WeakMap', 'weakmap'],
+  ['WeakSet', 'weakset'],
+  ['Promise', 'promise'],
+  ...['Error', 'InternalError', 'AggregateError', 'EvalError', 'RangeError', 'ReferenceError', 'SuppressedError',
+      'SyntaxError', 'TypeError', 'URIError', 'CompileError', 'LinkError', 'RuntimeError', 'SuspendError',
+      'DOMException'].map(name => [name, 'error']),
+  ...['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array',
+      'Float32Array', 'Float64Array'].map(name => [name, 'typedarray']),
+]);
+
+function subtypeOfDebuggerObject(debuggerObj) {
+  return SUBTYPE_OF_INTERNAL_CLASS.get(debuggerObj.class) || (debuggerObj.isError ? 'error' : undefined);
+}
+
+// A thrown value is an error when it is an object of one of those classes; a string or a number thrown is not.
+function isErrorValue(value) {
+  return value instanceof Debugger.Object && subtypeOfDebuggerObject(value) === 'error';
+}
+
+// THE MESSAGE AND THE STACK OF AN ERROR ARE READ THROUGH THE DEBUGGER, NEVER EVALUATED IN THE PAGE.
+//
+// They were read with `e.message` and `e.stack` evaluated in the debuggee: a page that puts an accessor on Error.prototype.message
+// or .stack (or on the error it throws) runs its getter on every rejected evaluate and counts the reads. The rule is the one
+// of devtools' DevToolsUtils.getProperty (devtools/shared/DevToolsUtils.js:200-231) with its hasSafeGetter
+// (devtools/shared/DevToolsUtils.js:316-349): walk the object and its prototypes with getOwnPropertyDescriptor (never through a
+// proxy: isSafeDebuggerObject, :280-306, because `proto` and the descriptor of a proxy run its traps); a data property is its
+// value; an accessor is called only when its getter is a native function with no script and is a DOM getter (it has JitInfo) or
+// is the engine's Error.prototype.stack (the one entry of devtools' allowlist, eager-ecma-allowlist.js:181, that an error needs);
+// a getter the page wrote has a script and is never called, its property is absent.
+const ERROR_STACK_GETTER = (() => {
+  const descriptor = Object.getOwnPropertyDescriptor(Error.prototype, 'stack');
+  return descriptor && descriptor.get;
+})();
+
+function isSafeDebuggerObject(object) {
+  let unwrapped;
+  try {
+    unwrapped = object.unwrap();
+  } catch (e) {
+    return false;
+  }
+  return !unwrapped || !unwrapped.isProxy;
+}
+
+function hasSafeGetter(descriptor) {
+  try {
+    let getter = descriptor.get;
+    if (!getter)
+      return false;
+    for (let inner; (inner = getter.unwrap()) && inner !== getter; getter = inner);
+    if (!getter.callable || getter.class !== 'Function' || getter.script !== undefined)
+      return false;
+    return getter.isNativeGetterWithJitInfo() || (!!ERROR_STACK_GETTER && getter.isSameNative(ERROR_STACK_GETTER));
+  } catch (e) {
+    return false;
+  }
+}
+
+function readSafeProperty(object, name) {
+  let o = object;
+  while (o) {
+    let descriptor;
+    try {
+      if (!isSafeDebuggerObject(o))
+        return undefined;
+      descriptor = o.getOwnPropertyDescriptor(name);
+      if (!descriptor) {
+        o = o.proto;
+        continue;
+      }
+    } catch (e) {
+      return undefined;
+    }
+    if ('value' in descriptor)
+      return descriptor.value;
+    if (!hasSafeGetter(descriptor))
+      return undefined;
+    try {
+      return descriptor.get.call(object).return;
+    } catch (e) {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+// A string, or a primitive made one (String of a primitive runs no code); anything else, an object of the page, is absent.
+function readSafeString(object, name) {
+  const value = readSafeProperty(object, name);
+  if (typeof value === 'string')
+    return value;
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint')
+    return String(value);
+  return undefined;
+}
+
+// A VALUE THAT A WORKER THROWS (NOT AN ERROR) OR RETURNS BY VALUE, DESCRIBED WITHOUT RUNNING THE PAGE.
+//
+// In a window it is serialized in the serialization sandbox (ExecutionContext._serialize), which sees the page's object through an
+// Xray: an Xray does not expose an accessor property (XrayWrapper.cpp:330-338, getOwnPropertyFromTargetIfSafe: "Disallow accessor
+// properties"), so no getter of the page runs there and the property is absent. A worker has no such global: the only one is the
+// page's own, and JSON.stringify of the live object would run its getters (and its toJSON). There the object is walked through
+// the Debugger with the rule above: its own enumerable properties, a data property is its value, an accessor only when it is a safe
+// native getter (hasSafeGetter), otherwise absent; no proxy is entered; toJSON is not looked at. The result is what
+// JSON.parse(JSON.stringify(value)) gives for plain data: strings, finite numbers (NaN and Infinity are null), booleans, null,
+// arrays (a hole is null) and plain objects; a function or an undefined is left out (null in an array); a symbol anywhere makes the
+// whole value undefined (as the replacer of _STEALTH_JSON_STRINGIFY_SRC does); a cycle, a bigint or a value too large is "not
+// serializable". A Map or a RegExp is its own enumerable properties, so `{}`.
+//
+// A Date is its ISO string, as stock JSON gives it, from the native toISOString of THIS realm (the debugger's, captured at load
+// before any page code) applied to the object: native code that runs no page code. An invalid Date is null, as in JSON. Accepted
+// divergence: an object with a toJSON of its own shapes its JSON in stock; that method is page code, and calling it would run the
+// page during automation's reads, so it is never called (a function-valued toJSON is a function, and is left out like any other).
+const NATIVE_DATE_TO_ISO_STRING = Date.prototype.toISOString;
+const DESCRIBE_MAX_DEPTH = 100;
+const DESCRIBE_MAX_NODES = 100000;
+
+function describeDebuggerValue(value) {
+  const state = {nodes: 0, symbol: false, open: new Set()};
+  const result = describeInto(value, state, 0);
+  return state.symbol ? undefined : result;
+}
+
+function dateToIsoString(value) {
+  try {
+    return NATIVE_DATE_TO_ISO_STRING.call(value.unsafeDereference());
+  } catch (e) {
+    // RangeError: an invalid Date, which JSON writes as null.
+    return null;
+  }
+}
+
+function describeInto(value, state, depth) {
+  switch (typeof value) {
+    case 'string':
+    case 'boolean':
+      return value;
+    case 'number':
+      return Number.isFinite(value) ? (value === 0 ? 0 : value) : null;
+    case 'symbol':
+      state.symbol = true;
+      return undefined;
+    case 'bigint':
+      throw new Error('Object is not serializable');
+    case 'undefined':
+      return undefined;
+  }
+  if (value === null)
+    return null;
+  if (!(value instanceof Debugger.Object))
+    return undefined;
+  if (value.callable)
+    return undefined;
+  if (++state.nodes > DESCRIBE_MAX_NODES || depth > DESCRIBE_MAX_DEPTH || state.open.has(value))
+    throw new Error('Object is not serializable');
+  let names;
+  try {
+    if (!isSafeDebuggerObject(value))
+      return undefined;
+    if (value.class === 'Date')
+      return dateToIsoString(value);
+    names = value.getOwnPropertyNames();
+  } catch (e) {
+    return undefined;
+  }
+  const isArray = value.class === 'Array';
+  state.open.add(value);
+  try {
+    const own = new Map();
+    for (const name of names) {
+      let descriptor;
+      try {
+        descriptor = value.getOwnPropertyDescriptor(name);
+      } catch (e) {
+        continue;
+      }
+      if (!descriptor)
+        continue;
+      let member;
+      if ('value' in descriptor) {
+        member = descriptor.value;
+      } else if (hasSafeGetter(descriptor)) {
+        try {
+          member = descriptor.get.call(value).return;
+        } catch (e) {
+          continue;
+        }
+      } else {
+        continue;
+      }
+      if (name === 'length' && isArray) {
+        own.set(name, member);
+        continue;
+      }
+      if (descriptor.enumerable)
+        own.set(name, member);
+    }
+    if (isArray) {
+      const length = own.get('length');
+      own.delete('length');
+      if (typeof length !== 'number' || length > DESCRIBE_MAX_NODES)
+        throw new Error('Object is not serializable');
+      const array = [];
+      for (let i = 0; i < length; i++) {
+        const described = own.has(String(i)) ? describeInto(own.get(String(i)), state, depth + 1) : undefined;
+        array.push(described === undefined ? null : described);
+      }
+      return array;
+    }
+    const object = {};
+    for (const [name, member] of own) {
+      const described = describeInto(member, state, depth + 1);
+      if (described !== undefined)
+        Object.defineProperty(object, name, {value: described, writable: true, enumerable: true, configurable: true});
+    }
+    return object;
+  } finally {
+    state.open.delete(value);
+  }
+}
+
+// {text, stack} of a thrown or rejected value, only the parts that exist. An error without a readable message says the engine's
+// name of it (errorMessageName), then its class, so the client still has a text. Not an object, or not an error and without a
+// message of its own: no text, as before.
+function errorDetails(thrown) {
+  const details = {};
+  if (!(thrown instanceof Debugger.Object))
+    return details;
+  let text = readSafeString(thrown, 'message');
+  if (text === undefined && isErrorValue(thrown))
+    text = thrown.errorMessageName || thrown.class;
+  if (text !== undefined)
+    details.text = text;
+  const stack = readSafeString(thrown, 'stack');
+  if (stack !== undefined)
+    details.stack = stack;
+  return details;
+}
+
 // Stealth: JSON stringify helper source, re-evaluated on debugger re-attach.
 //
-// ⛔ SI LEGGE E SI RISCRIVE IL DESCRITTORE, MAI LA PROPRIETA'. MISURATO, NON
-// SUPPOSTO. La versione precedente faceva:
-//     const oldToJSON = Date.prototype?.toJSON;   // LETTURA   -> chiama il getter
-//     Date.prototype.toJSON = undefined;          // SCRITTURA -> chiama il setter
-//     ... Date.prototype.toJSON = oldToJSON;      // SCRITTURA -> chiama il setter
-// Se la PAGINA ha ridefinito `Date.prototype.toJSON` come accessore, quelle tre
-// operazioni entrano nel suo codice. La trappola sta in due righe:
+// (!) WE READ AND REWRITE THE DESCRIPTOR, NEVER THE PROPERTY. MEASURED, NOT
+// ASSUMED. The previous version did:
+//     const oldToJSON = Date.prototype?.toJSON;   // READ  -> calls the getter
+//     Date.prototype.toJSON = undefined;          // WRITE -> calls the setter
+//     ... Date.prototype.toJSON = oldToJSON;      // WRITE -> calls the setter
+// If the PAGE has redefined `Date.prototype.toJSON` as an accessor, those three
+// operations enter its code. The trap takes two lines:
 //     Object.defineProperty(Date.prototype, 'toJSON', {get(){...}, set(v){...}})
-// Misura 2026-08-19: registra `get, set:undefined, set:function` per OGNI
-// `evaluate` che ritorna un valore e ZERO per una che non serializza; sei scatti
-// dopo la prima, dodici dopo la seconda. Si accumula a ogni giro.
+// Measurement 2026-08-19: it records `get, set:undefined, set:function` for EVERY
+// `evaluate` that returns a value and ZERO for one that does not serialize; six
+// hits after the first, twelve after the second. It accumulates at every round.
 //
-// `getOwnPropertyDescriptor` non invoca il getter e `defineProperty` non invoca
-// il setter, quindi nessuna delle tre operazioni tocca piu' il codice della
-// pagina. Il comportamento non cambia: durante la serializzazione `toJSON` e'
-// una proprieta' dato con valore `undefined` come prima, e alla fine il
-// descrittore originale torna identico, accessore compreso.
+// `getOwnPropertyDescriptor` does not invoke the getter and `defineProperty` does not
+// invoke the setter, so none of the three operations touches the code of the
+// page any more. The behaviour does not change: during serialization `toJSON` is
+// a data property with value `undefined` as before, and at the end the original
+// descriptor comes back identical, accessor included.
 //
-// Le tre native si catturano al momento della `bind`, cosi' un aggancio
-// installato DOPO non le intercetta. Residuo dichiarato: una pagina che
-// agganci `Object.defineProperty` PRIMA ci vedrebbe comunque - e' un aggancio
-// molto piu' invasivo, che rompe siti veri, e non e' stato misurato.
+// The three natives are captured at the time of the `bind`, so a hook
+// installed AFTER does not intercept them. Declared residue: a page that
+// hooks `Object.defineProperty` BEFORE would still see us - it is a much
+// more invasive hook, which breaks real sites, and it has not been measured.
 const _STEALTH_JSON_STRINGIFY_SRC = `((stringify, getDesc, defProp, object) => {
-  const DESC_VUOTO = {value: undefined, writable: true, enumerable: false, configurable: true};
+  const EMPTY_DESC = {value: undefined, writable: true, enumerable: false, configurable: true};
   const dDate = getDesc(Date.prototype, 'toJSON');
   if (dDate)
-    defProp(Date.prototype, 'toJSON', DESC_VUOTO);
+    defProp(Date.prototype, 'toJSON', EMPTY_DESC);
   const dArray = getDesc(Array.prototype, 'toJSON');
   if (dArray)
-    defProp(Array.prototype, 'toJSON', DESC_VUOTO);
+    defProp(Array.prototype, 'toJSON', EMPTY_DESC);
 
   let hasSymbol = false;
   const result = stringify(object, (key, value) => {
@@ -161,8 +423,10 @@ class Runtime {
       throw new Error('Failed to find execution context with id = ' + executionContextId);
     const exceptionDetails = {};
     let result = await executionContext.evaluateScript(expression, exceptionDetails);
-    if (!result)
+    if (!result) {
+      executionContext.throwIfItsWindowLeft();
       return {exceptionDetails};
+    }
     if (returnByValue)
       result = executionContext.ensureSerializedToValue(result);
     return {result};
@@ -174,8 +438,10 @@ class Runtime {
       throw new Error('Failed to find execution context with id = ' + executionContextId);
     const exceptionDetails = {};
     let result = await executionContext.evaluateFunction(functionDeclaration, args, exceptionDetails);
-    if (!result)
+    if (!result) {
+      executionContext.throwIfItsWindowLeft();
       return {exceptionDetails};
+    }
     if (returnByValue)
       result = executionContext.ensureSerializedToValue(result);
     return {result};
@@ -311,19 +577,42 @@ class Runtime {
     });
   }
 
+  // A runtime that is disposed keeps nothing of the documents it served: its contexts hold their windows (and
+  // their remote objects hold the page's objects), and the debugger holds its debuggees until it is told otherwise.
   dispose() {
-    for (const tearDown of this._eventListeners)
-      tearDown.call(null);
-    this._eventListeners = [];
+    let failure = null;
+    // Every listener is removed, even when one refuses: each of them holds this runtime, and with it the contexts.
+    for (const tearDown of this._eventListeners) {
+      try {
+        tearDown.call(null);
+      } catch (e) {
+        failure = failure || { error: e };
+      }
+    }
+    try {
+      this._eventListeners = [];
+      for (const context of [...this._executionContexts.values()]) {
+        try {
+          this.destroyExecutionContext(context);
+        } catch (e) {
+          dump('Runtime.dispose: a context failed to be destroyed: ' + e.message + '\n');
+        }
+      }
+      this._executionContexts.clear();
+      this._windowToExecutionContext.clear();
+      this._pendingPromises.clear();
+      this._debugger.removeAllDebuggees();
+    } finally {
+      if (failure)
+        throw failure.error;
+    }
   }
 
   async _awaitPromise(executionContext, obj, exceptionDetails = {}) {
     if (obj.promiseState === 'fulfilled')
       return {success: true, obj: obj.promiseValue};
     if (obj.promiseState === 'rejected') {
-      const debuggee = executionContext._debuggee;
-      exceptionDetails.text = debuggee.executeInGlobalWithBindings('e.message', {e: obj.promiseReason}, {useInnerBindings: true}).return;
-      exceptionDetails.stack = debuggee.executeInGlobalWithBindings('e.stack', {e: obj.promiseReason}, {useInnerBindings: true}).return;
+      Object.assign(exceptionDetails, errorDetails(obj.promiseReason));
       return {success: false, obj: null};
     }
     // Stealth: onPromiseSettled requires Realm::isDebuggee() which we skip in
@@ -336,23 +625,23 @@ class Runtime {
     this._pendingPromises.set(promiseID, {resolve: null, reject, executionContext, exceptionDetails});
 
     const rawPromise = obj.unsafeDereference();
-    // NIENTE `Cu.waiveXrays` QUI, ED E' LA DIFFERENZA FRA UN `then` NATIVO E
-    // QUELLO DELLA PAGINA.
+    // NO `Cu.waiveXrays` HERE, AND THAT IS THE DIFFERENCE BETWEEN A NATIVE `then` AND
+    // THE PAGE'S ONE.
     //
-    // Qui c'era `Cu.waiveXrays(rawPromise).then(...)`. Il waiver toglie l'Xray,
-    // quindi `.then` si risolveva sulla catena di prototipi VERA del sito: se
-    // una pagina rimpiazza `Promise.prototype.then`, il suo codice veniva
-    // eseguito e poteva CONTARE. Misurato il 2026-08-23 con
-    // `tests/gates/observable_crossings.py`: una `page.evaluate` asincrona
-    // faceva scattare la trappola **1 volta su 1**, ed era l'unico
-    // attraversamento rimasto dell'intero flusso.
+    // There used to be `Cu.waiveXrays(rawPromise).then(...)` here. The waiver removes the Xray,
+    // so `.then` was resolved on the REAL prototype chain of the site: if
+    // a page replaces `Promise.prototype.then`, its code was
+    // run and could COUNT. Measured on 2026-08-23 with
+    // an observable-crossings gate: an asynchronous `page.evaluate`
+    // set off the trap **1 time out of 1**, and it was the only
+    // crossing left in the whole flow.
     //
-    // Senza waiver, `rawPromise` resta dietro l'Xray e `.then` risolve al
-    // metodo NATIVO, che il sito non puo' sviare. Il comportamento non cambia:
-    // `Promise.prototype.then` opera sullo slot interno, non sul prototipo.
-    // Verificato su 7 casi - valore, ritardo, oggetto, promise gia' risolta,
-    // catena di await, fetch, e il RIFIUTO col messaggio intatto - 7 su 7, e il
-    // gate torna a zero attraversamenti.
+    // Without the waiver, `rawPromise` stays behind the Xray and `.then` resolves to the
+    // NATIVE method, which the site cannot divert. The behaviour does not change:
+    // `Promise.prototype.then` works on the internal slot, not on the prototype.
+    // Verified on 7 cases - value, delay, object, already resolved promise,
+    // chain of awaits, fetch, and the REJECTION with the message intact - 7 out of 7, and the
+    // gate goes back to zero crossings.
     rawPromise.then(
       () => {
         this._pendingPromises.delete(promiseID);
@@ -361,9 +650,7 @@ class Runtime {
       () => {
         this._pendingPromises.delete(promiseID);
         try {
-          const debuggee = executionContext._debuggee;
-          exceptionDetails.text = debuggee.executeInGlobalWithBindings('e.message', {e: obj.promiseReason}, {useInnerBindings: true}).return;
-          exceptionDetails.stack = debuggee.executeInGlobalWithBindings('e.stack', {e: obj.promiseReason}, {useInnerBindings: true}).return;
+          Object.assign(exceptionDetails, errorDetails(obj.promiseReason));
         } catch(e) {}
         resolve({success: false, obj: null});
       }
@@ -395,7 +682,14 @@ class Runtime {
         this._pendingPromises.delete(promiseID);
       }
     }
-    this._debugger.removeDebuggee(destroyedContext._contextGlobal);
+    // The debuggee is removed by the Debugger.Object that addDebuggee gave, not by the global it was given. The
+    // global of the page's own world is its WindowProxy, and a WindowProxy follows the frame: once the frame has
+    // gone to another process (an iframe of another site) the proxy here is a remote one, no longer a global object,
+    // and `removeDebuggee(proxy)` throws "argument is not a global object" while the debuggee stays registered. The
+    // throw stopped everything that destroyed the frame's contexts: the commit of the document that replaces the
+    // page the frame was in (the navigation to the same address, whose document stays in this process, then never
+    // told its document: it neither committed nor aborted) and the detach of the frame.
+    this._debugger.removeDebuggee(destroyedContext._debuggee);
     if (destroyedContext._serializationGlobal)
       this._debugger.removeDebuggee(destroyedContext._serializationGlobal);
     this._executionContexts.delete(destroyedContext._id);
@@ -411,49 +705,49 @@ class ExecutionContext {
     this._domWindow = domWindow;
     this._contextGlobal = contextGlobal;
     this._debuggee = runtime._debugger.addDebuggee(contextGlobal);
-    // ⛔ DOVE SI SERIALIZZA E' UNA DECISIONE, NON UN DETTAGLIO.
+    // (!) WHERE WE SERIALIZE IS A DECISION, NOT A DETAIL.
     //
-    // Il valore di ritorno di `evaluate` veniva serializzato NEL REALM DELLA
-    // PAGINA, e `JSON.stringify` legge `toJSON` su ogni valore che tocca: se il
-    // sito ha messo un accessore su `Object.prototype.toJSON`, quelle letture
-    // sono sue e le puo' CONTARE. Misurato il 2026-08-23 su un flusso normale:
-    // click, `page.title()`, `page.content()`, i locator e una `evaluate` che
-    // torna un numero fanno **zero** attraversamenti; una `evaluate` che torna
-    // `{a:1, b:[1,2,3]}` ne fa **sei** su `toJSON` piu' **due** su
-    // `Object.defineProperty`. Erano l'unico attraversamento osservabile
-    // dell'intero flusso.
+    // The return value of `evaluate` used to be serialized IN THE REALM OF THE
+    // PAGE, and `JSON.stringify` reads `toJSON` on every value it touches: if the
+    // site has put an accessor on `Object.prototype.toJSON`, those reads
+    // are its own and it can COUNT them. Measured on 2026-08-23 on a normal flow:
+    // click, `page.title()`, `page.content()`, the locators and an `evaluate` that
+    // returns a number make **zero** crossings; an `evaluate` that returns
+    // `{a:1, b:[1,2,3]}` makes **six** on `toJSON` plus **two** on
+    // `Object.defineProperty`. They were the only observable crossing of the
+    // whole flow.
     //
-    // I due `defineProperty` erano gia' un residuo DICHIARATO nel commento di
-    // `_STEALTH_JSON_STRINGIFY_SRC` ("una pagina che agganci Object.defineProperty
-    // PRIMA ci vedrebbe comunque - non e' stato misurato"). Adesso e' misurato.
+    // The two `defineProperty` were already a DECLARED residue in the comment of
+    // `_STEALTH_JSON_STRINGIFY_SRC` ("a page that hooks Object.defineProperty
+    // BEFORE would still see us - it has not been measured"). Now it is measured.
     //
-    // Il rimedio non e' spostare `evaluate`: e' serializzare in un global che
-    // NON e' quello del sito. Da li' un oggetto della pagina si legge attraverso
-    // un Xray, che non espone la catena dei prototipi, quindi
-    // `Object.prototype.toJSON` del sito non esiste per chi serializza e il
-    // getter non parte. `wantXrays` qui non e' una scelta: e' il meccanismo.
+    // The remedy is not to move `evaluate`: it is to serialize in a global that
+    // is NOT the site's. From there an object of the page is read through
+    // an Xray, which does not expose the prototype chain, so
+    // `Object.prototype.toJSON` of the site does not exist for the one who serializes and the
+    // getter does not fire. `wantXrays` here is not a choice: it is the mechanism.
     //
-    // Nei worker `serializationGlobal` e' assente e si ricade sul global del
-    // contesto, che nei worker e' gia' l'unico che c'e'.
-    // ⛔ SI COSTRUISCE ALLA PRIMA SERIALIZZAZIONE, NON A OGNI FRAME.
+    // In the workers `serializationGlobal` is absent and we fall back on the global of the
+    // context, which in the workers is already the only one there is.
+    // (!) IT IS BUILT AT THE FIRST SERIALIZATION, NOT AT EVERY FRAME.
     //
-    // Prima il global arrivava gia' costruito, perche' era un ARGOMENTO: quindi
-    // una sandbox in piu' nasceva per ogni frame di ogni documento, anche dove
-    // nessuno serializzava mai niente. Su una pagina con cinquanta iframe sono
-    // cinquanta global pagati per nulla. Adesso arriva una FABBRICA e si chiama
-    // al primo uso vero.
+    // Before, the global arrived already built, because it was an ARGUMENT: so
+    // one more sandbox was born for every frame of every document, even where
+    // nobody ever serialized anything. On a page with fifty iframes that is
+    // fifty globals paid for nothing. Now a FACTORY arrives and it is called
+    // at the first real use.
     //
-    // `_ensureJsonStringify` era gia' pigra per una ragione diversa e piu'
-    // stretta - non toccare gli intrinseci prima del primo script della pagina -
-    // ma la sandbox sotto di lei non lo era, quindi meta' del costo restava.
-    // ⛔ E' SEMPRE UNA FABBRICA, mai un global gia' costruito. La prima stesura
-    // accettava tutti e due e distingueva con `typeof === 'function'`: un
-    // parametro che significa due cose diverse a seconda del tipo e' esattamente
-    // cio' che questo progetto ha gia' pagato una volta - `push_range` che
-    // tornava uno o tre token senza dirlo - e prima o poi qualcuno lo legge
-    // nell'altro senso. I worker non ne passano nessuna e ricadono sul proprio
-    // global, che li' e' l'unico che esista.
-    this._fabbricaSerializzazione = serializationGlobal || null;
+    // `_ensureJsonStringify` was already lazy for a different and narrower
+    // reason - not to touch the intrinsics before the first script of the page -
+    // but the sandbox under it was not, so half of the cost remained.
+    // (!) IT IS ALWAYS A FACTORY, never an already built global. The first draft
+    // accepted both and told them apart with `typeof === 'function'`: a
+    // parameter that means two different things depending on the type is exactly
+    // what this project has already paid for once - `push_range` that
+    // returned one or three tokens without saying so - and sooner or later someone reads it
+    // the other way round. The workers pass none and fall back on their own
+    // global, which there is the only one that exists.
+    this._serializationGlobalFactory = serializationGlobal || null;
     this._serializationGlobal = null;
     this._serializationDebuggeeCache = null;
     this._remoteObjects = new Map();
@@ -467,13 +761,13 @@ class ExecutionContext {
     this._jsonStringifyObject = null;
   }
 
-  // Il debuggee della serializzazione, risolto al primo uso. Nei worker non
-  // c'e' nessuna fabbrica e si ricade sul global del contesto, che li' e' l'unico
-  // che esista.
-  _serializzatore() {
+  // The debuggee of the serialization, resolved at first use. In the workers there is
+  // no factory and we fall back on the global of the context, which there is the only
+  // one that exists.
+  _serializer() {
     if (!this._serializationDebuggeeCache) {
-      const global = this._fabbricaSerializzazione
-          ? this._fabbricaSerializzazione()
+      const global = this._serializationGlobalFactory
+          ? this._serializationGlobalFactory()
           : null;
       if (global) {
         this._serializationGlobal = global;
@@ -486,9 +780,15 @@ class ExecutionContext {
     return this._serializationDebuggeeCache;
   }
 
+  // Window only. It evaluates `JSON.stringify.bind(JSON)`, `Object.getOwnPropertyDescriptor` and `Object.defineProperty` in the serializer
+  // global; in a window that is the sandbox, whose JSON and Object are its own. A worker has no such global (the serializer would be
+  // the page worker's, whose JSON and Object the page may have replaced), so a worker never gets here: _serialize describes the value
+  // through the Debugger.
   _ensureJsonStringify() {
+    if (!this._serializationGlobalFactory)
+      throw new Error('a worker does not serialize in the page');
     if (!this._jsonStringifyObject)
-      this._jsonStringifyObject = this._serializzatore().executeInGlobal(_STEALTH_JSON_STRINGIFY_SRC).return;
+      this._jsonStringifyObject = this._serializer().executeInGlobal(_STEALTH_JSON_STRINGIFY_SRC).return;
     return this._jsonStringifyObject;
   }
 
@@ -502,6 +802,30 @@ class ExecutionContext {
 
   _isIsolatedWorldContext() {
     return !!this._auxData.name;
+  }
+
+  // An evaluation that raised in a world whose window has since left (the iframe was removed, or went to another
+  // process) did not raise in the page: the engine's own read of the window found a cross-origin proxy or a closed
+  // window ("Permission denied to access property "document" on cross-origin object", the first thing the injected
+  // script reads of its window). That is not an exception of the page, to be returned as one: it is the context being
+  // destroyed, the answer of every other command aimed at a context that went. The check runs only after an
+  // exception, so a successful evaluation costs nothing and the page sees nothing of it.
+  throwIfItsWindowLeft() {
+    if (this._windowLeft())
+      throw new Error('Execution context was destroyed!');
+  }
+
+  _windowLeft() {
+    const window = this._domWindow;
+    if (!window)
+      return false;
+    try {
+      if (Cu.isRemoteProxy(window) || Cu.isDeadWrapper(window) || window.closed)
+        return true;
+      return !window.document;
+    } catch (e) {
+      return true;
+    }
   }
 
   async evaluateScript(script, exceptionDetails = {}) {
@@ -580,37 +904,44 @@ class ExecutionContext {
 
   addBinding(name, script) {
     Cu.exportFunction((...args) => {
+      let payload = args[0];
+      // A FUNCTION IS NOT A MESSAGE: it is the page-side end of the binding, which the script of the binding hands over so
+      // that the client can answer a call later without a name on the page's window. It is kept as an object of this
+      // context (the client calls it with Runtime.callFunction and the objectId) and the event carries only its id.
+      // Anything else is the message, as before.
+      if (typeof payload === 'function')
+        payload = { bindingEnd: this.rawValueToRemoteObject(payload).objectId };
       emitEvent(this._runtime.events.onBindingCalled, {
         executionContextId: this._id,
         name,
-        payload: args[0],
+        payload,
       });
     }, this._contextGlobal, {
       defineAs: name,
     });
-    // STEALTHFOX: non enumerabile.
+    // STEALTHFOX: not enumerable.
     //
-    // exportFunction crea la proprieta' ENUMERABILE, quindi finiva dentro
-    // for..in e Object.keys(window): la scansione piu' economica che un sito
-    // possa fare. Qui passa il TRASPORTO interno di Playwright, non il nome
-    // che l'utente ha scelto (quello lo crea il controller iniettato dal lato
-    // JavaScript), quindi nasconderlo non cambia nessuna API.
+    // exportFunction creates the property ENUMERABLE, so it ended up inside
+    // for..in and Object.keys(window): the cheapest scan a site can
+    // do. What passes here is the internal TRANSPORT of Playwright, not the name
+    // the user has chosen (that one is created by the controller injected on the
+    // JavaScript side), so hiding it does not change any API.
     //
-    // Resta visibile a getOwnPropertyNames, e non puo' essere altrimenti: la
-    // pagina deve poterla chiamare. Misurato il 2026-08-24: un lancio normale
-    // non arriva mai qui, ci arriva solo chi chiama expose_function.
-    // ⛔ SENZA L'XRAY. La prima stesura leggeva il descrittore dal global
-    // avvolto, e l'Xray non lascia toccare la proprieta' sottostante: misurato,
-    // il controller diventava non enumerabile (quello lo definisce il JS
-    // iniettato, dal lato contenuto) e il canale restava dentro Object.keys.
-    // Il waiver serve a operare sull'oggetto vero, e vale solo qui: la
-    // proprieta' l'abbiamo appena creata noi, non e' del sito.
+    // It stays visible to getOwnPropertyNames, and it cannot be otherwise: the
+    // page must be able to call it. Measured on 2026-08-24: a normal launch
+    // never gets here, only whoever calls expose_function does.
+    // (!) WITHOUT THE XRAY. The first draft read the descriptor from the wrapped
+    // global, and the Xray does not let the underlying property be touched: measured,
+    // the controller became non-enumerable (that one is defined by the injected JS,
+    // on the content side) and the channel stayed inside Object.keys.
+    // The waiver is needed to operate on the real object, and holds only here: the
+    // property we have just created ourselves, it is not the site's.
     try {
-      const nudo = Cu.waiveXrays(this._contextGlobal);
-      const descr = Object.getOwnPropertyDescriptor(nudo, name);
+      const bare = Cu.waiveXrays(this._contextGlobal);
+      const descr = Object.getOwnPropertyDescriptor(bare, name);
       if (descr && descr.enumerable) {
         descr.enumerable = false;
-        Object.defineProperty(nudo, name, descr);
+        Object.defineProperty(bare, name, descr);
       }
     } catch (e) {}
     this.evaluateScriptSafely(script);
@@ -628,12 +959,6 @@ class ExecutionContext {
     return this._createRemoteObject(debuggerObj);
   }
 
-  _instanceOf(debuggerObj, rawObj, className) {
-    if (this._domWindow)
-      return rawObj instanceof this._domWindow[className];
-    return this._debuggee.executeInGlobalWithBindings('o instanceof this[className]', {o: debuggerObj, className: this._debuggee.makeDebuggeeValue(className)}, {useInnerBindings: true}).return;
-  }
-
   _createRemoteObject(debuggerObj) {
     if (debuggerObj instanceof Debugger.Object) {
       const objectId = generateId();
@@ -649,29 +974,8 @@ class ExecutionContext {
         subtype = 'null';
       else if (typeof Node !== 'undefined' && Node.isInstance(rawObj))
         subtype = 'node';
-      else if (this._instanceOf(debuggerObj, rawObj, 'RegExp'))
-        subtype = 'regexp';
-      else if (this._instanceOf(debuggerObj, rawObj, 'Date'))
-        subtype = 'date';
-      else if (this._instanceOf(debuggerObj, rawObj, 'Map'))
-        subtype = 'map';
-      else if (this._instanceOf(debuggerObj, rawObj, 'Set'))
-        subtype = 'set';
-      else if (this._instanceOf(debuggerObj, rawObj, 'WeakMap'))
-        subtype = 'weakmap';
-      else if (this._instanceOf(debuggerObj, rawObj, 'WeakSet'))
-        subtype = 'weakset';
-      else if (this._instanceOf(debuggerObj, rawObj, 'Error'))
-        subtype = 'error';
-      else if (this._instanceOf(debuggerObj, rawObj, 'Promise'))
-        subtype = 'promise';
-      else if ((this._instanceOf(debuggerObj, rawObj, 'Int8Array')) || (this._instanceOf(debuggerObj, rawObj, 'Uint8Array')) ||
-               (this._instanceOf(debuggerObj, rawObj, 'Uint8ClampedArray')) || (this._instanceOf(debuggerObj, rawObj, 'Int16Array')) ||
-               (this._instanceOf(debuggerObj, rawObj, 'Uint16Array')) || (this._instanceOf(debuggerObj, rawObj, 'Int32Array')) ||
-               (this._instanceOf(debuggerObj, rawObj, 'Uint32Array')) || (this._instanceOf(debuggerObj, rawObj, 'Float32Array')) ||
-               (this._instanceOf(debuggerObj, rawObj, 'Float64Array'))) {
-        subtype = 'typedarray';
-      }
+      else
+        subtype = subtypeOfDebuggerObject(debuggerObj);
       return {objectId, type, subtype};
     }
     if (typeof debuggerObj === 'symbol') {
@@ -721,7 +1025,10 @@ class ExecutionContext {
   }
 
   _serialize(obj) {
-    const result = this._serializzatore().executeInGlobalWithBindings('stringify(e)', {e: obj, stringify: this._ensureJsonStringify()}, {useInnerBindings: true});
+    // A worker: no JSON.stringify on the live object, no evaluation in the page worker; see describeDebuggerValue.
+    if (!this._serializationGlobalFactory)
+      return describeDebuggerValue(obj);
+    const result = this._serializer().executeInGlobalWithBindings('stringify(e)', {e: obj, stringify: this._ensureJsonStringify()}, {useInnerBindings: true});
     if (result.throw)
       throw new Error('Object is not serializable');
     return result.return === undefined ? undefined : JSON.parse(result.return);
@@ -753,9 +1060,8 @@ class ExecutionContext {
     if (!completionValue)
       throw new Error('evaluation terminated');
     if (completionValue.throw) {
-      if (this._debuggee.executeInGlobalWithBindings('e instanceof Error', {e: completionValue.throw}, {useInnerBindings: true}).return) {
-        exceptionDetails.text = this._debuggee.executeInGlobalWithBindings('e.message', {e: completionValue.throw}, {useInnerBindings: true}).return;
-        exceptionDetails.stack = this._debuggee.executeInGlobalWithBindings('e.stack', {e: completionValue.throw}, {useInnerBindings: true}).return;
+      if (isErrorValue(completionValue.throw)) {
+        Object.assign(exceptionDetails, errorDetails(completionValue.throw));
       } else {
         exceptionDetails.value = this._serialize(completionValue.throw);
       }

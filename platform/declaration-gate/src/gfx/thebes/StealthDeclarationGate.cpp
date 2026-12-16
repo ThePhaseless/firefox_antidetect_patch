@@ -4,8 +4,11 @@
 
 #include "StealthDeclarationGate.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
+#include "mozilla/AppUnits.h"
 #include "mozilla/Assertions.h"
 #include "mozilla/Atomics.h"
 #include "mozilla/gfx/StealthRefuse.h"
@@ -34,7 +37,7 @@ namespace {
 }
 
 // One row per declaration whose domain is finite, i.e. per value that
-// invisible_core is the single source of. Adding a declared surface means
+// the core is the single source of. Adding a declared surface means
 // adding a row here, and forgetting to is caught the first time a profile is
 // generated without it rather than by a page noticing months later.
 //
@@ -185,20 +188,20 @@ void StealthAssertDeclarationsComplete() {
        []() { return StaticPrefs::zoom_stealth_screen_color_depth(); }, 1},
       {"zoom.stealth.max_touch_points",
        []() { return StaticPrefs::zoom_stealth_max_touch_points(); }, 0},
-      // Lo stile di hinting e l'antialias di FreeType, aggiunti il 2026-08-16.
-      // Senza di loro `PrepareFontOptions` torna a chiedere al pattern
-      // fontconfig, cioe' alla macchina: stesso binario, stessa pagina, hash
-      // dei pixel diversi al variare di `/etc/fonts` - 3842037683 con l'host
-      // (che qui vale `hintslight`), 1512591551 con una configurazione vuota,
-      // 2489286717 con `hintnone`, misurati attraverso il prodotto.
+      // The FreeType hinting style and antialias, added 2026-08-16. Without
+      // them `PrepareFontOptions` goes back to asking the fontconfig pattern,
+      // that is, the machine: same binary, same page, different pixel hash as
+      // `/etc/fonts` varies - 3842037683 with the host (which here is
+      // `hintslight`), 1512591551 with an empty configuration, 2489286717 with
+      // `hintnone`, measured through the product.
       //
-      // Il pavimento e' 0 e il sentinella e' -1, perche' 0 e' un valore legale
-      // per entrambi: `FC_HINT_NONE` vale 0 e l'antialias spento pure.
+      // The floor is 0 and the sentinel is -1, because 0 is a legal value for
+      // both: `FC_HINT_NONE` is 0 and so is antialias off.
       //
-      // Sono letti solo dal ramo GTK, e il gate li pretende su ogni
-      // piattaforma di proposito: una dichiarazione che vale per una sola
-      // build e' una dichiarazione che qualcuno dimentichera' di spedire, e la
-      // build che la dimentica non e' quella che se ne accorge.
+      // They are read only by the GTK branch, and the gate requires them on
+      // every platform on purpose: a declaration that holds for one build only
+      // is a declaration somebody will forget to ship, and the build that
+      // forgets it is not the one that notices.
       // The tolerance of the canvas noise's two-colour test, added 2026-10-19
       // with the single canvas function: a pixel whose neighbourhood is a
       // blend of two colours within it (text, two-colour antialiasing) is left
@@ -229,14 +232,21 @@ void StealthAssertDeclarationsComplete() {
        []() { return StaticPrefs::zoom_stealth_screen_maximized_ui(); }, 1},
       {"zoom.stealth.screen.popup_ui",
        []() { return StaticPrefs::zoom_stealth_screen_popup_ui(); }, 1},
-      {"zoom.stealth.screen.popup_position",
-       []() { return StaticPrefs::zoom_stealth_screen_popup_position(); }, 0},
+      // The popup's client top, added with the out-of-process frame's
+      // pre-matrix origin: a popup's client area always starts below its top.
+      {"zoom.stealth.screen.popup_client_top",
+       []() { return StaticPrefs::zoom_stealth_screen_popup_client_top(); }, 1},
       {"zoom.stealth.screen.avail_device_width",
        []() { return StaticPrefs::zoom_stealth_screen_avail_device_width(); },
        320},
       {"zoom.stealth.screen.avail_device_height",
        []() { return StaticPrefs::zoom_stealth_screen_avail_device_height(); },
        240},
+      // The declared screen in device pixels.
+      {"zoom.stealth.screen.device_width",
+       []() { return StaticPrefs::zoom_stealth_screen_device_width(); }, 320},
+      {"zoom.stealth.screen.device_height",
+       []() { return StaticPrefs::zoom_stealth_screen_device_height(); }, 240},
       // The CSS interaction media features, added 2026-08-09. Floor 1 rather
       // than 0: PointerCapabilities::None is a legal value of the enum and a
       // nonsensical value for a machine somebody is browsing from, so a zero
@@ -246,16 +256,17 @@ void StealthAssertDeclarationsComplete() {
       {"zoom.stealth.pointer.all",
        []() { return StaticPrefs::zoom_stealth_pointer_all(); }, 1},
       // Six that this gate did NOT cover until 2026-08-09, and every one of
-      // them is declared unconditionally by invisible_core. That is exactly
+      // them is declared unconditionally by the core. That is exactly
       // what made the hole invisible: nothing is broken in normal operation,
       // so no measurement could see it. What it costs is the refusal - if any
       // of these six ever went missing (a refactor dropping a line from
       // prefs.py, an older launcher, a direct launch), the engine would not
       // stop. It would read the REAL MACHINE and carry on:
       //
-      //   screen.width / height  -> nsScreen::GetRect falls to the real
-      //                             monitor, and GetAvailRect and
-      //                             GetOuterSize fall with it
+      //   screen.width / height  -> the Screen objects (StealthDeclaredScreens)
+      //                             stay the real monitor's, and nsScreen,
+      //                             the media features and GetOuterSize
+      //                             read it
       //   hw_concurrency         -> the real CPU core count, on the main
       //                             thread AND inside every Worker
       //   audio.sample_rate      -> the real device rate through cubeb
@@ -360,9 +371,9 @@ Maybe<StealthWindowFrame> StealthDeclaredWindowFrame() {
       StaticPrefs::zoom_stealth_screen_frame_border(),
       StaticPrefs::zoom_stealth_screen_maximized_ui(),
       StaticPrefs::zoom_stealth_screen_popup_ui(),
-      StaticPrefs::zoom_stealth_screen_popup_position()};
+      StaticPrefs::zoom_stealth_screen_popup_client_top()};
   if (frame.mBorder < 0 || frame.mMaximizedUi < 1 || frame.mPopupUi < 1 ||
-      frame.mPopupPosition < 0) {
+      frame.mPopupClientTop < 1) {
     // Unreachable in practice: the gate refuses at launch in the parent, so a
     // process that is serving pages has these. Kept as a refusal rather than a
     // fallback, because the day it becomes reachable the right behaviour is
@@ -371,6 +382,60 @@ Maybe<StealthWindowFrame> StealthDeclaredWindowFrame() {
     return Nothing();
   }
   return Some(frame);
+}
+
+Maybe<LayoutDeviceIntRect> StealthDeclaredAvailDeviceRect() {
+  const Maybe<StealthWindowFrame> frame = StealthDeclaredWindowFrame();
+  if (frame.isNothing()) {
+    return Nothing();
+  }
+  const int32_t w = StaticPrefs::zoom_stealth_screen_avail_device_width();
+  const int32_t h = StaticPrefs::zoom_stealth_screen_avail_device_height();
+  if (w < 320 || h < 240) {
+    StealthAssertDeclarationsComplete();
+    return Nothing();
+  }
+  return Some(LayoutDeviceIntRect(0, 0, w, h));
+}
+
+Maybe<LayoutDeviceIntRect> StealthDeclaredScreenDeviceRect() {
+  if (!StealthEngineActive()) {
+    return Nothing();
+  }
+  const int32_t w = StaticPrefs::zoom_stealth_screen_device_width();
+  const int32_t h = StaticPrefs::zoom_stealth_screen_device_height();
+  if (w < 320 || h < 240) {
+    StealthAssertDeclarationsComplete();
+    return Nothing();
+  }
+  return Some(LayoutDeviceIntRect(0, 0, w, h));
+}
+
+StealthFreshProfile StealthFreshProfileSize(const CSSIntSize& aAvailCss) {
+  // browser-init.js:129-135. The attribute is the double min(avail * 0.9,
+  // target), and Firefox reads an attribute as an integer.
+  constexpr double kTargetWidth = 1280;
+  constexpr double kTargetHeight = 1040;
+  const double width = std::min(double(aAvailCss.width) * 0.9, kTargetWidth);
+  const double height = std::min(double(aAvailCss.height) * 0.9, kTargetHeight);
+  return StealthFreshProfile{CSSIntSize(int32_t(width), int32_t(height)),
+                             width < kTargetWidth && height < kTargetHeight};
+}
+
+LayoutDeviceIntMargin StealthDeclaredClientToWindowMargin(
+    const StealthWindowFrame& aFrame, bool aCustomTitlebar) {
+  // LayoutDeviceIntMargin is (top, right, bottom, left).
+  return LayoutDeviceIntMargin(aCustomTitlebar ? 0 : aFrame.mPopupClientTop,
+                               aFrame.mBorder, aFrame.mBorder, aFrame.mBorder);
+}
+
+LayoutDeviceIntMargin StealthDeclaredMaximizedClientToWindowMargin(
+    const StealthWindowFrame& aFrame, bool aCustomTitlebar) {
+  // The window is a border off the screen on every side, so a window with a
+  // custom titlebar has the border on top too; a popup keeps its caption.
+  return LayoutDeviceIntMargin(
+      aCustomTitlebar ? aFrame.mBorder : aFrame.mPopupClientTop, aFrame.mBorder,
+      aFrame.mBorder, aFrame.mBorder);
 }
 
 Maybe<LayoutDeviceIntRect> StealthDeclaredMaximizedWindow() {
@@ -385,28 +450,470 @@ Maybe<LayoutDeviceIntRect> StealthDeclaredMaximizedWindow() {
     return Nothing();
   }
   const int32_t b = frame->mBorder;
-  return Some(LayoutDeviceIntRect(-b, -b, w + 2 * b, h + 2 * b));
+  const LayoutDeviceIntPoint topLeft = StealthMaximizedWindowTopLeft(*frame);
+  return Some(LayoutDeviceIntRect(topLeft.x, topLeft.y, w + 2 * b, h + 2 * b));
 }
 
-Maybe<nsPoint> StealthDeclaredOriginShift(
-    const nsPoint& aRealContentOrigin,
-    const Maybe<LayoutDeviceIntPoint>& aPopupWindowOrigin, bool aFullscreen,
-    int32_t aAppUnitsPerDevPixel) {
+LayoutDeviceIntPoint StealthMaximizedWindowTopLeft(
+    const StealthWindowFrame& aFrame) {
+  return LayoutDeviceIntPoint(-aFrame.mBorder, -aFrame.mBorder);
+}
+
+LayoutDeviceIntPoint StealthDeclaredContentOrigin(
+    const StealthWindowFrame& aFrame,
+    const Maybe<LayoutDeviceIntPoint>& aPopupWindowOrigin, bool aFullscreen) {
+  // A fullscreen window's content is the screen; the maximized window's
+  // starts at the screen's left edge, the UI height below its top; a popup's
+  // starts a border in and the popup UI down from wherever the popup really is.
+  return aFullscreen ? LayoutDeviceIntPoint(0, 0)
+         : aPopupWindowOrigin
+             ? *aPopupWindowOrigin +
+                   LayoutDeviceIntPoint(aFrame.mBorder, aFrame.mPopupUi)
+             : LayoutDeviceIntPoint(0, aFrame.mMaximizedUi);
+}
+
+LayoutDeviceIntPoint StealthDeclaredClientOrigin(
+    const StealthWindowFrame& aFrame,
+    const Maybe<LayoutDeviceIntPoint>& aPopupWindowOrigin, bool aFullscreen) {
+  if (aFullscreen) {
+    return LayoutDeviceIntPoint(0, 0);
+  }
+  if (aPopupWindowOrigin) {
+    return *aPopupWindowOrigin +
+           LayoutDeviceIntPoint(aFrame.mBorder, aFrame.mPopupClientTop);
+  }
+  return StealthMaximizedWindowTopLeft(aFrame) +
+         LayoutDeviceIntPoint(aFrame.mBorder, aFrame.mBorder);
+}
+
+int32_t StealthClampPopupAxis(int32_t aPosition, int32_t aWindowSize,
+                              int32_t aAvailStart, int32_t aAvailEnd) {
+  // nsWindowWatcher.cpp:2434-2452, the same order: the end first, then the
+  // start, so a window larger than the work area keeps its start on screen.
+  int32_t position = aPosition;
+  if (int64_t(position) + int64_t(aWindowSize) > int64_t(aAvailEnd)) {
+    position = aAvailEnd - aWindowSize;
+  }
+  if (position < aAvailStart) {
+    position = aAvailStart;
+  }
+  return position;
+}
+
+LayoutDeviceIntPoint StealthStaggerPopupPosition(
+    const LayoutDeviceIntPoint& aStart, float aScale,
+    Span<const LayoutDeviceIntPoint> aOthers,
+    const LayoutDeviceIntSize& aWindowSize, const LayoutDeviceIntRect& aAvail) {
+  // AppWindow::StaggerPosition (AppWindow.cpp:1347-1470). The constants are
+  // CSS pixels turned into device pixels with the screen's scale
+  // (AppWindow.cpp:1389-1390); the window's size is the CSS size LoadPositionFromXUL
+  // gives it (AppWindow.cpp:1143-1153, 1392-1393), turned back with the same scale.
+  const int32_t kOffset =
+      std::lround(float(kStealthPopupStaggerOffsetCss) * aScale);
+  const int32_t kSlop =
+      std::lround(float(kStealthPopupStaggerSlopCss) * aScale);
+  if (kOffset < 1) {
+    // Firefox would never leave its loop; no declared scale gets here.
+    return aStart;
+  }
+  const int32_t specWidth = std::lround(
+      float(std::lround(float(aWindowSize.width) / aScale)) * aScale);
+  const int32_t specHeight = std::lround(
+      float(std::lround(float(aWindowSize.height) / aScale)) * aScale);
+
+  int32_t x = aStart.x;
+  int32_t y = aStart.y;
+  int bouncedX = 0;  // bounced off the vertical edge of the screen
+  int bouncedY = 0;  // bounced off the horizontal edge
+  bool keepTrying;
+  // Firefox's loop ends by its bounces; the count only bounds a work area too
+  // small for the window.
+  int guard = 10000;
+  do {
+    keepTrying = false;
+    for (const LayoutDeviceIntPoint& other : aOthers) {
+      if (std::abs(other.x - x) <= kSlop && std::abs(other.y - y) <= kSlop) {
+        // Collision: offset and start over.
+        if (bouncedX & 0x1) {
+          x -= kOffset;
+        } else {
+          x += kOffset;
+        }
+        y += kOffset;
+
+        // Moving right and past the edge: bounce.
+        if (!(bouncedX & 0x1) && (x + specWidth) > aAvail.XMost()) {
+          x = aAvail.XMost() - specWidth;
+          ++bouncedX;
+        }
+        // Moving left and past the edge: bounce.
+        if ((bouncedX & 0x1) && x < aAvail.X()) {
+          x = aAvail.X();
+          ++bouncedX;
+        }
+        // At the bottom: back to the top.
+        if (y + specHeight > aAvail.YMost()) {
+          y = aAvail.Y();
+          ++bouncedY;
+        }
+        keepTrying = bouncedX < 2 || bouncedY == 0;
+        break;
+      }
+    }
+  } while (keepTrying && --guard > 0);
+  return LayoutDeviceIntPoint(x, y);
+}
+
+LayoutDeviceIntPoint StealthConstrainPopupPosition(
+    const LayoutDeviceIntPoint& aPoint, const LayoutDeviceIntSize& aWindowSize,
+    const LayoutDeviceIntRect& aAvail, int32_t aBorder) {
+  // nsWindow::ConstrainPosition (nsWindow.cpp:2318-2381): a window at (0, 0)
+  // is left alone; the work area is inflated by the resize border on the
+  // left, right and bottom; ConstrainPositionToBounds (nsIWidget.cpp:1724-1755)
+  // keeps the window in it, the end first and then the start.
+  if (aPoint.x == 0 && aPoint.y == 0) {
+    return aPoint;
+  }
+  const LayoutDeviceIntRect screen(aAvail.X() - aBorder, aAvail.Y(),
+                                   aAvail.Width() + 2 * aBorder,
+                                   aAvail.Height() + aBorder);
+  const int32_t width = std::max(aWindowSize.width, 1);
+  const int32_t height = std::max(aWindowSize.height, 1);
+  const int32_t maxX = screen.XMost() - width;
+  const int32_t maxY = screen.YMost() - height;
+  LayoutDeviceIntPoint point = aPoint;
+  if (point.x >= maxX) {
+    point.x = maxX;
+  }
+  if (point.x < screen.X()) {
+    point.x = screen.X();
+  }
+  if (point.y >= maxY) {
+    point.y = maxY;
+  }
+  if (point.y < screen.Y()) {
+    point.y = screen.Y();
+  }
+  return point;
+}
+
+bool StealthPopupOpensMaximized(const StealthPopupRequest& aRequest) {
+  return aRequest.mLeft.isNothing() && aRequest.mTop.isNothing() &&
+         aRequest.mWidth.isNothing() && aRequest.mHeight.isNothing();
+}
+
+LayoutDeviceIntSize StealthDeclaredPopupOuterSize(
+    const StealthPopupRequest& aRequest, const StealthWindowFrame& aFrame,
+    const LayoutDeviceIntRect& aAvail, float aScale) {
+  // The maximized window: the work area and a border on each side.
+  if (StealthPopupOpensMaximized(aRequest)) {
+    return LayoutDeviceIntSize(aAvail.Width() + 2 * aFrame.mBorder,
+                               aAvail.Height() + 2 * aFrame.mBorder);
+  }
+  // The work area in CSS pixels, as screen.availWidth/availHeight answer it.
+  const CSSIntSize availCss(int32_t(std::lround(float(aAvail.Width()) / aScale)),
+                            int32_t(std::lround(float(aAvail.Height()) / aScale)));
+  const LayoutDeviceIntMargin margin =
+      StealthDeclaredClientToWindowMargin(aFrame, false);
+  StealthPopupSizingInput input;
+  input.mScale = aScale;
+  input.mAvailCss = availCss;
+  input.mNonClient =
+      LayoutDeviceIntSize(margin.LeftRight(), margin.TopBottom());
+  // The popup's toolbar: from the client top to the content top.
+  input.mToolbar =
+      LayoutDeviceIntSize(0, aFrame.mPopupUi - aFrame.mPopupClientTop);
+  // A popup is born from the window store, which a maximized main window
+  // filled with its restored size (StealthStoredWindowOuterSize).
+  const LayoutDeviceIntMargin mainMargin =
+      StealthDeclaredClientToWindowMargin(aFrame, true);
+  input.mSpec = StealthStoredWindowOuterSize(
+      availCss, LayoutDeviceIntSize(mainMargin.LeftRight(), mainMargin.TopBottom()),
+      aScale);
+
+  // An inner size is the model's. An outer size is the window itself
+  // (SizeOpenedWindow sets it as it is): at least 100 and at most the work
+  // area, rounded to device pixels.
+  StealthPopupAsk ask;
+  if (aRequest.mWidth && aRequest.mWidthIsInner) {
+    ask.mWidth = aRequest.mWidth;
+  }
+  if (aRequest.mHeight && aRequest.mHeightIsInner) {
+    ask.mHeight = aRequest.mHeight;
+  }
+  const StealthPopupSizing sizing = StealthPopupWindowSize(input, ask);
+  const auto outer = [&](const Maybe<int32_t>& aGiven, bool aInner,
+                         int32_t aModel, int32_t aAvailCss) {
+    if (!aGiven || aInner) {
+      return aModel;
+    }
+    const int32_t css =
+        std::min(std::max(*aGiven, kStealthPopupMinContentCss), aAvailCss);
+    return int32_t(std::floor(double(css) * double(aScale) + 0.5));
+  };
+  return LayoutDeviceIntSize(
+      outer(aRequest.mWidth, aRequest.mWidthIsInner, sizing.mWindow.width,
+            availCss.width),
+      outer(aRequest.mHeight, aRequest.mHeightIsInner, sizing.mWindow.height,
+            availCss.height));
+}
+
+namespace {
+
+// R(x), the rounding of Gecko's NSToIntRound.
+int32_t RoundHalfUp(double aValue) {
+  return int32_t(std::floor(aValue + 0.5));
+}
+
+int32_t AppUnitsPerDevPixelAt(float aScale) {
+  return std::max(1, int32_t(std::lround(float(AppUnitsPerCSSPixel()) / aScale)));
+}
+
+}  // namespace
+
+int32_t StealthCssOfDevice(int32_t aDevice, float aScale) {
+  return RoundHalfUp(double(aDevice) * double(AppUnitsPerDevPixelAt(aScale)) /
+                     double(AppUnitsPerCSSPixel()));
+}
+
+CSSIntSize StealthFreshPopupSpec(const CSSIntSize& aAttribute,
+                                 const LayoutDeviceIntSize& aNonClient,
+                                 float aScale) {
+  return CSSIntSize(
+      aAttribute.width + RoundHalfUp(double(aNonClient.width) / double(aScale)),
+      aAttribute.height +
+          RoundHalfUp(double(aNonClient.height) / double(aScale)));
+}
+
+CSSIntSize StealthStoredWindowOuterSize(const CSSIntSize& aAvailCss,
+                                        const LayoutDeviceIntSize& aNonClient,
+                                        float aScale) {
+  // The window browser-init sizes (the attribute is the client size, so the
+  // outer size is the attribute plus the rounded frame), in device pixels; what
+  // is stored is its outer size without the frame, turned into CSS pixels, and
+  // the rounded frame added again.
+  const CSSIntSize spec = StealthFreshPopupSpec(
+      StealthFreshProfileSize(aAvailCss).mSize, aNonClient, aScale);
+  const auto stored = [&](int32_t aSpec, int32_t aNonClientDevice) {
+    const int32_t window = RoundHalfUp(double(aSpec) * double(aScale));
+    return StealthCssOfDevice(window - aNonClientDevice, aScale) +
+           RoundHalfUp(double(aNonClientDevice) / double(aScale));
+  };
+  return CSSIntSize(stored(spec.width, aNonClient.width),
+                    stored(spec.height, aNonClient.height));
+}
+
+Maybe<StealthStoredWindow> StealthStoredMainWindow() {
+  if (!StealthEngineActive()) {
+    return Nothing();
+  }
+  const Maybe<StealthWindowFrame> frame = StealthDeclaredWindowFrame();
+  const Maybe<LayoutDeviceIntRect> avail = StealthDeclaredAvailDeviceRect();
+  const float scale = StaticPrefs::layout_css_devPixelsPerPx();
+  if (frame.isNothing() || avail.isNothing() || !(scale > 0.0f)) {
+    return Nothing();
+  }
+  const CSSIntSize availCss(int32_t(std::lround(float(avail->Width()) / scale)),
+                            int32_t(std::lround(float(avail->Height()) / scale)));
+  const LayoutDeviceIntMargin margin =
+      StealthDeclaredClientToWindowMargin(*frame, true);
+  return Some(StealthStoredWindow{
+      StealthStoredWindowOuterSize(
+          availCss, LayoutDeviceIntSize(margin.LeftRight(), margin.TopBottom()),
+          scale),
+      kStealthPopupXulPosition, kStealthPopupXulPosition});
+}
+
+StealthPopupSizing StealthPopupWindowSize(const StealthPopupSizingInput& aInput,
+                                          const StealthPopupAsk& aAsk) {
+  const double scale = double(aInput.mScale);
+  // One axis. aSpec and aAvail are CSS pixels, aNonClient and aToolbar device
+  // pixels; aBoth says whether both axes were asked.
+  struct Axis {
+    int32_t mWindow;
+    int32_t mContent;
+  };
+  const auto axis = [&](const Maybe<int32_t>& aAsked, int32_t aSpec,
+                        int32_t aAvail, int32_t aNonClient, int32_t aToolbar,
+                        bool aBoth) -> Axis {
+    const int32_t w0 = RoundHalfUp(double(std::min(aSpec, aAvail)) * scale);
+    const int32_t c0 = w0 - aNonClient - aToolbar;
+    if (!aAsked) {
+      return Axis{w0, c0};
+    }
+    // The chrome in CSS pixels, each term rounded on its own.
+    const int32_t ch =
+        StealthCssOfDevice(w0, aInput.mScale) -
+        StealthCssOfDevice(c0, aInput.mScale);
+    // SizeOpenedWindow: at least 100, and no more than the work area leaves.
+    int32_t asked = std::max(*aAsked, kStealthPopupMinContentCss);
+    if (asked + ch > aAvail) {
+      asked = aAvail - ch;
+    }
+    if (!aBoth) {
+      const int32_t window = RoundHalfUp(double(asked + ch) * scale);
+      return Axis{window, window - aNonClient - aToolbar};
+    }
+    const int32_t e =
+        RoundHalfUp(double(StealthCssOfDevice(c0, aInput.mScale)) * scale);
+    const int32_t askedDevice = RoundHalfUp(double(asked) * scale);
+    return Axis{w0 + askedDevice - e, askedDevice + c0 - e};
+  };
+  const bool both = aAsk.mWidth && aAsk.mHeight;
+  const Axis x = axis(aAsk.mWidth, aInput.mSpec.width, aInput.mAvailCss.width,
+                      aInput.mNonClient.width, aInput.mToolbar.width, both);
+  const Axis y = axis(aAsk.mHeight, aInput.mSpec.height, aInput.mAvailCss.height,
+                      aInput.mNonClient.height, aInput.mToolbar.height, both);
+  return StealthPopupSizing{LayoutDeviceIntSize(x.mWindow, y.mWindow),
+                            LayoutDeviceIntSize(x.mContent, y.mContent)};
+}
+
+LayoutDeviceIntSize StealthRequestedOuterSize(
+    const StealthOuterRequest& aRequest,
+    const LayoutDeviceIntSize& aDeclaredOuter) {
+  return LayoutDeviceIntSize(aRequest.mWidth.valueOr(aDeclaredOuter.width),
+                             aRequest.mHeight.valueOr(aDeclaredOuter.height));
+}
+
+LayoutDeviceIntSize StealthOuterSizeAfterInnerRequest(
+    const StealthOuterRequest& aInnerRequest,
+    const LayoutDeviceIntSize& aDeclaredOuter,
+    const LayoutDeviceIntSize& aTopInner) {
+  // The inner size is the same on both sides, so the declared window grows by
+  // what the inner size grows by and keeps its declared frame.
+  return LayoutDeviceIntSize(
+      aDeclaredOuter.width +
+          (aInnerRequest.mWidth ? *aInnerRequest.mWidth - aTopInner.width : 0),
+      aDeclaredOuter.height +
+          (aInnerRequest.mHeight ? *aInnerRequest.mHeight - aTopInner.height
+                                 : 0));
+}
+
+LayoutDeviceIntPoint StealthDeclaredPopupPosition(
+    const StealthPopupRequest& aRequest, const StealthWindowFrame& aFrame,
+    const LayoutDeviceIntRect& aAvail, float aScale,
+    Span<const LayoutDeviceIntPoint> aOthers) {
+  const int32_t border = aFrame.mBorder;
+  if (StealthPopupOpensMaximized(aRequest)) {
+    return StealthMaximizedWindowTopLeft(aFrame);
+  }
+  const LayoutDeviceIntSize initial(kStealthPopupInitialWidth,
+                                    kStealthPopupInitialHeight);
+
+  // Where the window is when the page's features reach SizeOpenedWindow: the
+  // markup's position, staggered, constrained (LoadPositionFromXUL).
+  const LayoutDeviceIntPoint base = StealthConstrainPopupPosition(
+      StealthStaggerPopupPosition(
+          LayoutDeviceIntPoint(kStealthPopupXulPosition,
+                               kStealthPopupXulPosition),
+          aScale, aOthers, initial, aAvail),
+      initial, aAvail, border);
+
+  // The window's size, as SizeOpenedWindow sizes it.
+  const LayoutDeviceIntSize window =
+      StealthDeclaredPopupOuterSize(aRequest, aFrame, aAvail, aScale);
+  const int32_t windowWidth = window.width;
+  const int32_t windowHeight = window.height;
+
+  return LayoutDeviceIntPoint(
+      StealthClampPopupAxis(aRequest.mLeft ? *aRequest.mLeft : base.x.value,
+                            windowWidth, aAvail.X(), aAvail.XMost()),
+      StealthClampPopupAxis(aRequest.mTop ? *aRequest.mTop : base.y.value,
+                            windowHeight, aAvail.Y(), aAvail.YMost()));
+}
+
+DesktopIntPoint StealthRealPopupPosition(
+    const LayoutDeviceIntPoint& aDeclared) {
+  // The identity: a real window's desktop to device scale is 1 (the gtest
+  // ARealWindowsDesktopPixelIsItsDevicePixel... holds it).
+  return DesktopIntPoint(aDeclared.x.value, aDeclared.y.value);
+}
+
+bool StealthOuterSizeIsDeclared(const LayoutDeviceIntSize& aRealOuter) {
+  return aRealOuter.width != 0 || aRealOuter.height != 0;
+}
+
+StealthDeclaredDimensions StealthDeclaredWindowDimensions(
+    const StealthWindowFrame& aFrame, const LayoutDeviceIntRect& aMaximized,
+    const LayoutDeviceIntSize& aScreen, const StealthDeclaredWindowState& aState) {
+  // f(0x0) = 0x0: a window that has no size yet stays empty, with no offsets.
+  if (!StealthOuterSizeIsDeclared(aState.mRealOuter)) {
+    return StealthDeclaredDimensions{};
+  }
+  // The popup's position: declared at birth (StealthPlacePopup stores it for
+  // every popup whose window it can see), or, as a guard, Firefox's own
+  // markup position with no other window to stagger from. Never a position
+  // that anything real decided.
+  const Maybe<LayoutDeviceIntPoint> popup =
+      aState.mPopup
+          ? Some(aState.mPopupPosition.valueOr(LayoutDeviceIntPoint(
+                kStealthPopupXulPosition, kStealthPopupXulPosition)))
+          : Nothing();
+  const LayoutDeviceIntPoint client =
+      StealthDeclaredClientOrigin(aFrame, popup, aState.mFullscreen);
+  const LayoutDeviceIntPoint content =
+      StealthDeclaredContentOrigin(aFrame, popup, aState.mFullscreen);
+  LayoutDeviceIntRect rect;
+  if (aState.mFullscreen) {
+    rect = LayoutDeviceIntRect(LayoutDeviceIntPoint(0, 0), aScreen);
+  } else if (popup) {
+    // The outer size declared at birth (StealthDeclaredPopupOuterSize), or, as
+    // a guard, the top's inner size plus the declared frame.
+    rect = LayoutDeviceIntRect(
+        *popup, aState.mPopupOuter.valueOr(
+                    aState.mTopInner +
+                    LayoutDeviceIntSize(2 * aFrame.mBorder,
+                                        aFrame.mPopupUi + aFrame.mBorder)));
+  } else {
+    rect = aMaximized;
+  }
+  return StealthDeclaredDimensions{
+      rect, client - rect.TopLeft(),
+      aState.mBridged ? LayoutDeviceIntPoint() : content - client};
+}
+
+Maybe<StealthDeclaredDimensions> StealthDeclaredWindowDimensionsNow(
+    const CSSToLayoutDeviceScale& aScale, const StealthDeclaredWindowState& aState) {
   const Maybe<StealthWindowFrame> frame = StealthDeclaredWindowFrame();
   if (frame.isNothing()) {
     return Nothing();
   }
-  // A fullscreen window's content is the screen; the maximized window's
-  // starts at the screen's left edge, the UI height below its top; a popup's
-  // starts a border in and the popup UI down from wherever the popup really is.
-  const LayoutDeviceIntPoint declared =
-      aFullscreen ? LayoutDeviceIntPoint(0, 0)
-      : aPopupWindowOrigin
-          ? *aPopupWindowOrigin +
-                LayoutDeviceIntPoint(frame->mBorder, frame->mPopupUi)
-          : LayoutDeviceIntPoint(0, frame->mMaximizedUi);
-  return Some(LayoutDevicePixel::ToAppUnits(declared, aAppUnitsPerDevPixel) -
-              aRealContentOrigin);
+  // The same guard StealthOuterSize had: a declaration that is incomplete
+  // refuses here, before a value is handed back.
+  StealthAssertDeclarationsComplete();
+  const Maybe<LayoutDeviceIntRect> maximized = StealthDeclaredMaximizedWindow();
+  const Maybe<CSSIntRect> screen = StealthDeclaredScreenRect();
+  if (maximized.isNothing() || screen.isNothing()) {
+    // Unreachable: the gate refuses at launch without the declaration.
+    return Nothing();
+  }
+  return Some(StealthDeclaredWindowDimensions(
+      *frame, *maximized,
+      RoundedToInt(CSSSize(screen->width, screen->height) * aScale), aState));
+}
+
+StealthOuterRequest StealthRealOuterRequest(
+    const StealthOuterRequest& aRequest, const LayoutDeviceIntRect& aDeclared,
+    const LayoutDeviceIntRect& aReal) {
+  const auto toReal = [](const Maybe<int32_t>& aValue, int32_t aDeclaredValue,
+                         int32_t aRealValue) -> Maybe<int32_t> {
+    return aValue ? Some(aRealValue + (*aValue - aDeclaredValue)) : Nothing();
+  };
+  return StealthOuterRequest{
+      toReal(aRequest.mX, aDeclared.x, aReal.x),
+      toReal(aRequest.mY, aDeclared.y, aReal.y),
+      toReal(aRequest.mWidth, aDeclared.width, aReal.width),
+      toReal(aRequest.mHeight, aDeclared.height, aReal.height)};
+}
+
+Maybe<LayoutDeviceIntPoint> StealthRequestedPosition(
+    const StealthOuterRequest& aRequest,
+    const LayoutDeviceIntPoint& aDeclaredPosition) {
+  if (!aRequest.mX && !aRequest.mY) {
+    return Nothing();
+  }
+  return Some(LayoutDeviceIntPoint(aRequest.mX.valueOr(aDeclaredPosition.x),
+                                   aRequest.mY.valueOr(aDeclaredPosition.y)));
 }
 
 int32_t StealthDeclaredPixelDepth() {
@@ -419,20 +926,6 @@ Maybe<CSSIntRect> StealthDeclaredScreenRect() {
   const int32_t h = StaticPrefs::zoom_stealth_screen_height();
   if (w > 0 && h > 0) {
     return Some(CSSIntRect(0, 0, w, h));
-  }
-  return Nothing();
-}
-
-Maybe<CSSIntRect> StealthDeclaredAvailRect() {
-  const int32_t w = StaticPrefs::zoom_stealth_screen_width();
-  const int32_t h = StaticPrefs::zoom_stealth_screen_height();
-  if (w > 0 && h > 0) {
-    // First use of a declared value in this process refuses if the set is
-    // incomplete. Cheap after the first call, and it runs BEFORE the value is
-    // handed back, so nothing can be served from a compiled default.
-    StealthAssertDeclarationsComplete();
-    return Some(
-        CSSIntRect(0, 0, w, h - StaticPrefs::zoom_stealth_screen_taskbar_px()));
   }
   return Nothing();
 }

@@ -1,46 +1,73 @@
+diff --git a/docshell/base/CanonicalBrowsingContext.h b/docshell/base/CanonicalBrowsingContext.h
+index 01c2f59dd92f2fb36c258e878da4c88208566ced..3e3d50d3b8b07db98a6f27413cdd7cb8e6e44693 100644
+--- a/docshell/base/CanonicalBrowsingContext.h
++++ b/docshell/base/CanonicalBrowsingContext.h
+@@ -25,6 +25,7 @@
+ #include "nsHashKeys.h"
+ #include "nsISecureBrowserUI.h"
+ 
++#include "StealthDeclaredPopup.h"  // STEALTH-HOOK(fingerprint/screen-window/popup-position)
+ class nsIBrowserDOMWindow;
+ class nsISHistory;
+ class nsIWidget;
+@@ -384,6 +385,7 @@ class CanonicalBrowsingContext final : public BrowsingContext {
+   void SynchronizeNavigationAPIState(nsIStructuredCloneContainer* aState);
+ 
+   void ResetScalingZoom();
++  gfx::StealthDeclaredPopup& StealthPopup() { return mStealthPopup; }  // STEALTH-HOOK(fingerprint/screen-window/popup-position)
+ 
+   void SetContainerPermissionsPolicy(
+       Maybe<PermissionsPolicyInfo>&& aContainerPermissionsPolicyInfo);
+@@ -713,6 +715,7 @@ class CanonicalBrowsingContext final : public BrowsingContext {
+   RefPtr<PendingRemotenessChange> mPendingRemotenessChange;
+ 
+   RefPtr<nsSHistory> mSessionHistory;
++  gfx::StealthDeclaredPopup mStealthPopup;  // STEALTH-HOOK(fingerprint/screen-window/popup-position)
+ 
+   // Tab media controller is used to control all media existing in the same
+   // browsing context tree, so it would only exist in the top level browsing
+diff --git a/dom/events/test/gtest/moz.build b/dom/events/test/gtest/moz.build
+index 41c8ef1419811b6556fdbb69f445f81435488b99..1dc0a93a917505d713e8ca8b01a472c9c39eaa4f 100644
+--- a/dom/events/test/gtest/moz.build
++++ b/dom/events/test/gtest/moz.build
+@@ -9,6 +9,7 @@ UNIFIED_SOURCES += [
+     "TestShortcutKeyDefinitions.cpp",
+ ]
+ UNIFIED_SOURCES += ["TestStealthWindowGeometry.cpp"]  # STEALTH-HOOK(fingerprint/screen-window/geometry)
++UNIFIED_SOURCES += ["TestStealthPopupSizing.cpp"]  # STEALTH-HOOK(fingerprint/screen-window/popup-position)
+ 
+ LOCAL_INCLUDES += ["/dom/events"]
+ 
+diff --git a/toolkit/components/windowwatcher/moz.build b/toolkit/components/windowwatcher/moz.build
+index 54c299fef9cc6803792067c39a6ddf21b09773cb..13fa7db13d634947d4226ebdfa627b80257bd302 100644
+--- a/toolkit/components/windowwatcher/moz.build
++++ b/toolkit/components/windowwatcher/moz.build
+@@ -31,6 +31,7 @@ UNIFIED_SOURCES += [
+     "nsWindowWatcher.cpp",
+ ]
+ UNIFIED_SOURCES += ["JugglerWindowSize.cpp"]  # STEALTH-HOOK(automation/window-size)
++UNIFIED_SOURCES += ["StealthWindowPlacement.cpp"]  # STEALTH-HOOK(fingerprint/screen-window/popup-position)
+ 
+ FINAL_LIBRARY = "xul"
+ # For nsJSUtils
 diff --git a/toolkit/components/windowwatcher/nsWindowWatcher.cpp b/toolkit/components/windowwatcher/nsWindowWatcher.cpp
-index a1044338912d917f109fb89bda437cece4007e09..a49128e3aff5ea2653f6329e15453bd82782b918 100644
+index 4de5c2290a01997a5fe0784b15525055d56f6893..43fc6c5eda56a5b348a5142509502406800787fb 100644
 --- a/toolkit/components/windowwatcher/nsWindowWatcher.cpp
 +++ b/toolkit/components/windowwatcher/nsWindowWatcher.cpp
-@@ -76,6 +76,9 @@
- #include "nsIAppWindow.h"
- #include "nsIXULBrowserWindow.h"
+@@ -78,6 +78,8 @@
  #include "ReferrerInfo.h"
-+#include "JugglerWindowSize.h"  // STEALTH-HOOK(automation/window-size)
-+// STEALTH-HOOK(fingerprint/screen-window/popup-position)
-+#include "StealthWindowPlacement.h"
  
+ #include "JugglerWindowSize.h"  // STEALTH-HOOK(automation/window-size)
++#include "StealthWindowPlacement.h"  // STEALTH-HOOK(fingerprint/screen-window/popup-position)
++
  using namespace mozilla;
  using namespace mozilla::dom;
-@@ -1902,7 +1905,8 @@ uint32_t nsWindowWatcher::CalculateChromeFlagsForContent(
-     return nsIWebBrowserChrome::CHROME_DOCUMENT_PICTURE_IN_PICTURE_FLAGS;
-   }
-   *aIsPopupRequested = ShouldOpenPopup(aFeatures);
--  return *aIsPopupRequested ? nsIWebBrowserChrome::CHROME_MINIMAL_POPUP
-+  // STEALTH-HOOK(automation/window-size)
-+  return *aIsPopupRequested ? mozilla::JugglerPopupChromeFlags(aFeatures)
-                             : nsIWebBrowserChrome::CHROME_ALL;
- }
  
-@@ -2322,6 +2326,11 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
-     top = *aSizeSpec.mTop;
+@@ -2340,6 +2342,7 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
    }
  
-+  // STEALTH-HOOK(fingerprint/screen-window/popup-position)
-+  const bool stealthPlaced = mozilla::StealthPlacePopupAtDefault(
-+      aIsCallerChrome, treeOwnerAsWin, aSizeSpec.mLeft.isSome(),
-+      aSizeSpec.mTop.isSome(), left, top);
-+
-   // Set up width
-   if (aSizeSpec.mOuterWidth) {
-     width = *aSizeSpec.mOuterWidth;
-@@ -2338,7 +2347,8 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
-     height = *aSizeSpec.mInnerHeight;
-   }
- 
--  bool positionSpecified = aSizeSpec.PositionSpecified();
-+  // STEALTH-HOOK(fingerprint/screen-window/popup-position)
-+  bool positionSpecified = aSizeSpec.PositionSpecified() || stealthPlaced;
+   bool positionSpecified = aSizeSpec.PositionSpecified();
++  mozilla::StealthPlacePopupAtDefault(aIsCallerChrome, treeOwnerAsWin, aSizeSpec, left, top, positionSpecified);  // STEALTH-HOOK(fingerprint/screen-window/popup-position)
  
    // Check security state for use in determining window dimensions
    bool enabled = false;

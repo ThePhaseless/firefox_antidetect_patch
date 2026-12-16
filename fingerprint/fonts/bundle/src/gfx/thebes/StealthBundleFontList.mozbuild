@@ -16,5 +16,11 @@ SOURCES += [
 
 if CONFIG["MOZ_WIDGET_TOOLKIT"] == "windows":
     SOURCES += [
+        "StealthBundleDWriteFile.cpp",
         "StealthDWriteFontList.cpp",
+    ]
+
+if CONFIG["MOZ_WIDGET_TOOLKIT"] == "gtk":
+    SOURCES += [
+        "StealthBundleFTFace.cpp",
     ]

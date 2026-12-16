@@ -1,0 +1,139 @@
+[
+ {
+  "file": "dom/base/test/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"TestStealthStackFrames.cpp\"]  # STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "test": "gtest:StealthStackFrames.JugglersFrameIsNotInTheStackAPageReads"
+ },
+ {
+  "file": "js/src/gc/GC.cpp",
+  "function": "void Realm::destroy(JS::GCContext* gcx) {",
+  "kind": "add",
+  "form": "notice",
+  "line": "  StealthDropStackPrincipal(mStealthStack, gcx);  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "test": "gtest:StealthStackFrames.APageFunctionTheWorldCallsReadsOnlyThePagesFramesInTheStack"
+ },
+ {
+  "file": "js/src/vm/ErrorObject.cpp",
+  "function": "bool js::ErrorObject::getStack_impl(JSContext* cx, const CallArgs& args) {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  JSPrincipals* principals = StealthObserverPrincipals(cx, obj->as<ErrorObject>().realm())->principals();  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "removed": "  JSPrincipals* principals = obj->as<ErrorObject>().realm()->principals();",
+  "test": "gtest:StealthStackFrames.AnErrorTheWorldThrowsCarriesTheWorldsFrameForTheWorldAndNotForThePage"
+ },
+ {
+  "file": "js/src/vm/ErrorObject.cpp",
+  "function": "JSString* js::ComputeStackString(JSContext* cx) {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  if (!BuildStackString(cx, StealthObserverPrincipals(cx, cx->realm())->principals(), stack, &str)) {  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "removed": "  if (!BuildStackString(cx, cx->realm()->principals(), stack, &str)) {",
+  "test": "gtest:StealthStackFrames.APageFunctionTheWorldCallsReadsOnlyThePagesFramesInTheStack"
+ },
+ {
+  "file": "js/src/vm/ErrorObject.cpp",
+  "function": "bool JS::ErrorReportBuilder::populateUncaughtExceptionReportUTF8VA(",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "      cx, UnwrapSavedFrame(cx, StealthObserverPrincipals(cx, cx->realm())->principals(), stack,  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "removed": "      cx, UnwrapSavedFrame(cx, cx->realm()->principals(), stack,",
+  "test": "gtest:StealthStackFrames.AnErrorTheWorldThrowsCarriesTheWorldsFrameForTheWorldAndNotForThePage"
+ },
+ {
+  "file": "js/src/vm/FrameIter.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"vm/StealthStackObserver.h\"  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "test": "gtest:StealthStackFrames.ThePagesFunctionReadsNullAsTheCallerOfAFunctionOfTheWorld"
+ },
+ {
+  "file": "js/src/vm/FrameIter.cpp",
+  "function": "bool FrameIter::principalsSubsumeFrame() const {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  return subsumes(data_.principals_, StealthTagPrincipals(realm())->principals());  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "removed": "  return subsumes(data_.principals_, realm()->principals());",
+  "test": "gtest:StealthStackFrames.ThePagesFunctionReadsNullAsTheCallerOfAFunctionOfTheWorld"
+ },
+ {
+  "file": "js/src/vm/JSFunction.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"vm/StealthStackObserver.h\"  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "test": "gtest:StealthStackFrames.ThePagesFunctionReadsNullAsTheCallerOfAFunctionOfTheWorld"
+ },
+ {
+  "file": "js/src/vm/JSFunction.cpp",
+  "function": "static bool CallerGetterImpl(JSContext* cx, const CallArgs& args) {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "    JSObject* callerObj = StealthCallerSeenBy(cx, CheckedUnwrapStatic(caller));  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "removed": "    JSObject* callerObj = CheckedUnwrapStatic(caller);",
+  "test": "gtest:StealthStackFrames.ThePagesFunctionReadsNullAsTheCallerOfAFunctionOfTheWorld"
+ },
+ {
+  "file": "js/src/vm/Realm.h",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"vm/StealthStackPrincipal.h\"  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "test": "gtest:StealthStackFrames.APageFunctionTheWorldCallsReadsOnlyThePagesFramesInTheStack"
+ },
+ {
+  "file": "js/src/vm/Realm.h",
+  "function": "class JS::Realm : public JS::shadow::Realm {",
+  "kind": "add",
+  "form": "member",
+  "line": "  StealthStackPrincipal mStealthStack;  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "test": "gtest:StealthStackFrames.APageFunctionTheWorldCallsReadsOnlyThePagesFramesInTheStack"
+ },
+ {
+  "file": "js/src/vm/SavedStacks.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"vm/StealthStackFrames.h\"  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "test": "gtest:StealthStackFrames.JugglersFrameIsNotInTheStackAPageReads"
+ },
+ {
+  "file": "js/src/vm/SavedStacks.cpp",
+  "function": "JS_PUBLIC_API bool BuildStackString(JSContext* cx, JSPrincipals* principals,",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "        roots, StealthUnwrapVisibleFrame(cx, principals, stack,  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "removed": "        roots, UnwrapSavedFrame(cx, principals, stack,",
+  "test": "gtest:StealthStackFrames.JugglersFrameIsNotInTheStackAPageReads"
+ },
+ {
+  "file": "js/src/vm/SavedStacks.cpp",
+  "function": "JS_PUBLIC_API bool BuildStackString(JSContext* cx, JSPrincipals* principals,",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "      nextFrame = StealthFirstVisibleFrame(cx, principals, parent,  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "removed": "      nextFrame = js::GetFirstSubsumedFrame(cx, principals, parent,",
+  "test": "gtest:StealthStackFrames.JugglersFrameIsNotInTheStackAPageReads"
+ },
+ {
+  "file": "js/src/vm/SavedStacks.cpp",
+  "function": "JS_PUBLIC_API bool BuildStackString(JSContext* cx, JSPrincipals* principals,",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "          if (!FormatV8StackFrame(cx, sb, frame, indent, StealthIsLastFrame(!nextFrame))) {  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "removed": "          if (!FormatV8StackFrame(cx, sb, frame, indent, !nextFrame)) {",
+  "test": "gtest:StealthStackFrames.TheV8FormatKeepsTheNewlineOfTheLastShownFrameWhenJugglersFramesEndTheStack"
+ },
+ {
+  "file": "js/src/vm/SavedStacks.cpp",
+  "function": "bool SavedStacks::insertFrames(JSContext* cx, MutableHandle<SavedFrame*> frame,",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "    auto principals = StealthTagPrincipals(iter.realm())->principals();  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)",
+  "removed": "    auto principals = iter.realm()->principals();",
+  "test": "gtest:StealthStackFrames.APageChainKeepsItsThreeFramesWhenTheWorldStartedIt"
+ }
+]

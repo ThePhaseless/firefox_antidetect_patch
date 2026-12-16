@@ -9,8 +9,9 @@
 // What a WebGL context says about the machine it runs on, replaced by the
 // values the session declares: getParameter, the renderer and vendor strings,
 // getShaderPrecisionFormat and the extension list. Called from hooks in
-// ClientWebGLContext.cpp; every function reports "not overridden" (false or
-// Nothing()) when its pref is empty, and the caller then runs Mozilla's code.
+// ClientWebGLContext.cpp, WebGLContext*.cpp; every function reports "not
+// overridden" (false or Nothing()) when its pref is empty, and the caller then
+// runs Mozilla's code.
 // The prefs are the contract with the core: zoom.stealth.webgl.* and
 // zoom.stealth.webgl2.*.
 
@@ -18,6 +19,7 @@
 
 #include "WebGLTypes.h"
 #include "js/TypeDecls.h"
+#include "mozilla/AlreadyAddRefed.h"
 #include "mozilla/EnumeratedRange.h"
 #include "mozilla/Maybe.h"
 #include "nsTArray.h"
@@ -26,7 +28,9 @@
 namespace mozilla {
 
 class ClientWebGLContext;
+class WebGLShaderPrecisionFormatJS;
 class ErrorResult;
+class WebGLContext;
 
 // getParameter(pname) from one of three prefs, each a comma-separated list of
 // "ENUM|VALUE" entries (ENUM in decimal):
@@ -70,6 +74,30 @@ class MOZ_RAII StealthWebGLParameterAnswer final {
   ErrorResult& mRv;
 };
 
+// The first statement of ClientWebGLContext::GetParameter: RENDERER,
+// UNMASKED_RENDERER_WEBGL and UNMASKED_VENDOR_WEBGL answered from the declared
+// values, before Mozilla's code runs; true and aRetval set, or false and the
+// call goes on as Mozilla wrote it. The answer is what Mozilla's own code gave
+// once the pref was set: the string, in aRetval, and the entries of
+// StealthWebGLParameterOverride applied after it (what the guard
+// StealthWebGLParameterAnswer did on the way out). False, so Mozilla answers,
+// when: aDebug is set (the debug-only parameters), the context is lost
+// (Mozilla returns null), the pref for the pname is empty (the answer is then
+// Mozilla's own, host or resist-fingerprinting), the pname is any other, or
+// it is an UNMASKED_* one and WEBGL_debug_renderer_info is not enabled
+// (Mozilla queues INVALID_ENUM). Reads no member of the context but through its
+// public accessors.
+bool StealthWebGLParameter(ClientWebGLContext& aCtx, JSContext* aCx,
+                           GLenum aPname, JS::MutableHandle<JS::Value> aRetval,
+                           ErrorResult& aRv, bool aDebug);
+
+// What the guard above decides from the pname alone: true and aAnswer set when
+// the pname is RENDERER, or UNMASKED_RENDERER_WEBGL / UNMASKED_VENDOR_WEBGL with
+// WEBGL_debug_renderer_info enabled (aDebugRendererInfoEnabled), and the pref
+// for it is set; false, and aAnswer left as it was, otherwise.
+bool StealthWebGLParameterString(GLenum aPname, bool aDebugRendererInfoEnabled,
+                                 Maybe<std::string>& aAnswer);
+
 // gl.RENDERER when zoom.stealth.webgl.renderer is set: the pref, through
 // SanitizeRenderer, as a retail browser does with the real renderer. True and
 // aRet set when the pref is set.
@@ -106,6 +134,16 @@ bool StealthWebGLUnmaskedVendorOverride(Maybe<std::string>& aRet);
 Maybe<webgl::ShaderPrecisionFormat> StealthWebGLShaderPrecision(
     GLenum aShaderType, GLenum aPrecisionType);
 
+// getShaderPrecisionFormat: a guard in ClientWebGLContext::
+// GetShaderPrecisionFormat, right after Mozilla's lost-context check and BEFORE
+// Mozilla reads the precisions the host reported: when the pref has a triple
+// for the pair, aOut is the answer (an object built here) and the result is
+// true, and the host's table is never looked at (and no INVALID_ENUM is raised
+// for a pair the host lacks). The pref is read once.
+bool StealthWebGLShaderPrecisionFormat(
+    GLenum aShaderType, GLenum aPrecisionType,
+    already_AddRefed<WebGLShaderPrecisionFormatJS>* aOut);
+
 // The extension whitelist: zoom.stealth.webgl.extensions (WebGL 1) or
 // zoom.stealth.webgl2.extensions (WebGL 2), comma-separated names, trimmed. An
 // empty pref means no override. The pref is re-read and re-parsed on every
@@ -122,10 +160,10 @@ Maybe<bool> StealthWebGLExtensionVerdict(bool aIsWebGL2, WebGLExtensionID aExt);
 bool StealthDeclaredExtension(bool aIsWebGL2, WebGLExtensionID aExt,
                               bool aServed);
 
-// Applied at the END of MakeLimits, so every limit Mozilla derives from the
-// extension bits inside it (draw buffers, ASTC HDR, multiview) is computed
-// from what the GL serves; only the bits handed to the content process are
-// the declared ones.
+// Applied at the END of MakeLimits (the hook sits right before its
+// `return limits;`), so every limit Mozilla derives from the extension bits
+// inside it (draw buffers, ASTC HDR, multiview) is computed from what the GL
+// serves; only the bits handed to the content process are the declared ones.
 template <typename Bits>
 void StealthDeclareExtensions(const bool aIsWebGL2, Bits& aBits) {
   for (const auto ext : MakeEnumeratedRange(WebGLExtensionID::Max)) {
@@ -133,6 +171,46 @@ void StealthDeclareExtensions(const bool aIsWebGL2, Bits& aBits) {
     aBits[ext] = StealthDeclaredExtension(aIsWebGL2, ext, served);
   }
 }
+
+void StealthDeclareLimits(const WebGLContext& aWebGL, webgl::Limits* aLimits);
+
+// IsExtensionSupported, in the case of WEBGL_provoking_vertex, after Mozilla's
+// check that the GL has the feature: the host serves the extension when the
+// persona declares it for this context, ahead of Mozilla's per-platform
+// policy (ANGLE or macOS only). True when it is declared; otherwise Mozilla's
+// policy answers, as it did. The page is told the persona's
+// list on the client side; a declared extension the host refused tripped the
+// assert in ProvokingVertex and took the main process down on Linux
+// (2026-11-07).
+bool StealthWebGLExtensionServed(const WebGLContext* aCtx,
+                                 WebGLExtensionID aExt);
+
+// RequestExtension, after Mozilla's check of the limits: a declared extension
+// the host does not serve is harmless (nothing is created).
+bool StealthWebGLExtensionUnserved(const WebGLContext* aCtx,
+                                   WebGLExtensionID aExt);
+
+// The entry points of extensions the persona declares and the host may not
+// have enabled. They sit after Mozilla's IsContextLost() check (which has a
+// side effect, HandlePendingContextLoss, that must run first) and, for the
+// indexed variants, after Mozilla's validation of the enums: an entry point
+// whose extension the host never enabled returns before Mozilla's
+// MOZ_RELEASE_ASSERT, which stays. Until firefox-56 one call from the page
+// aborted the host process (Linux: the main process). True when the call must
+// return. Read with symbols 2026-11-07.
+bool StealthWebGLDrawBuffersIndexedMissing(const WebGLContext* aCtx);
+bool StealthWebGLPolygonOffsetClampMissing(const WebGLContext* aCtx);
+bool StealthWebGLProvokingVertexMissing(const WebGLContext* aCtx);
+bool StealthWebGLClipControlMissing(const WebGLContext* aCtx);
+
+// InitAndValidateGL, in place of the host read of the four stencil masks
+// (STENCIL_VALUE_MASK, STENCIL_BACK_VALUE_MASK, STENCIL_WRITEMASK,
+// STENCIL_BACK_WRITEMASK): the initial value of each is all ones, a constant of
+// the GL ES 3.0 spec identical on every machine; the host GL is never asked.
+// Any other pname is a bug of the caller and crashes. The GL context comes
+// first only because the call replaces Mozilla's gl->GetUIntegerv: it is never
+// used.
+void StealthGetUIntegerv(const gl::GLContext* aGL, GLenum aPname, GLuint* aOut);
 
 }  // namespace mozilla
 

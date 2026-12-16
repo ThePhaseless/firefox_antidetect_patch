@@ -1,0 +1,182 @@
+{
+ "build": {
+  "if": null,
+  "needs": [
+   "plan",
+   "node",
+   "py-deps-build-core",
+   "py-deps-build-mach",
+   "py-deps-build-lavapipe"
+  ]
+ },
+ "cache-trim": {
+  "if": "always() && needs.build.result != 'skipped'",
+  "needs": [
+   "plan",
+   "build"
+  ]
+ },
+ "checks": {
+  "if": null,
+  "needs": "plan"
+ },
+ "gate": {
+  "if": "needs.plan.outputs.stop_after != 'objects'",
+  "needs": [
+   "plan",
+   "build"
+  ]
+ },
+ "gate-reuse": {
+  "if": "needs.plan.outputs.reuse_run_id != ''",
+  "needs": "plan"
+ },
+ "gtest-cross": {
+  "if": null,
+  "needs": [
+   "plan",
+   "build"
+  ]
+ },
+ "gtest-linux": {
+  "if": null,
+  "needs": [
+   "plan",
+   "build",
+   "linux-deps-gtest"
+  ]
+ },
+ "hook-tests-judge": {
+  "if": "always() && needs.plan.result == 'success' && needs.plan.outputs.stop_after != 'objects' && needs.build.result == 'success'",
+  "needs": [
+   "plan",
+   "checks",
+   "build",
+   "gate",
+   "gtest-cross",
+   "gtest-linux",
+   "junit-py"
+  ]
+ },
+ "hook-tests-judge-reuse": {
+  "if": "always() && needs.plan.result == 'success' && needs.plan.outputs.reuse_run_id != ''",
+  "needs": [
+   "plan",
+   "checks",
+   "gate-reuse",
+   "junit-py"
+  ]
+ },
+ "junit-py": {
+  "if": "always()",
+  "needs": [
+   "checks",
+   "gate",
+   "gate-reuse"
+  ]
+ },
+ "linux-deps-gtest": {
+  "if": null,
+  "needs": []
+ },
+ "node": {
+  "if": "needs.plan.outputs.attempt == github.run_attempt && needs.plan.outputs.reuse_run_id == ''",
+  "needs": [
+   "plan",
+   "checks",
+   "still-head"
+  ]
+ },
+ "plan": {
+  "if": null,
+  "needs": []
+ },
+ "publish": {
+  "if": "!cancelled() && needs.plan.outputs.kind == 'release' && needs.plan.result == 'success' && needs.build.result == 'success' && needs.gate.result == 'success' && needs.gtest-cross.result == 'success' && needs.gtest-linux.result == 'success' && needs.hook-tests-judge.result == 'success' && needs.wrapper-refs.result == 'success'",
+  "needs": [
+   "plan",
+   "build",
+   "gate",
+   "gtest-cross",
+   "gtest-linux",
+   "hook-tests-judge",
+   "wrapper-refs"
+  ]
+ },
+ "py-deps-build-core": {
+  "if": "needs.plan.outputs.attempt == github.run_attempt && needs.plan.outputs.reuse_run_id == ''",
+  "needs": [
+   "plan",
+   "checks",
+   "still-head"
+  ]
+ },
+ "py-deps-build-lavapipe": {
+  "if": "needs.plan.outputs.attempt == github.run_attempt && needs.plan.outputs.reuse_run_id == ''",
+  "needs": [
+   "plan",
+   "checks",
+   "still-head"
+  ]
+ },
+ "py-deps-build-mach": {
+  "if": "needs.plan.outputs.attempt == github.run_attempt && needs.plan.outputs.reuse_run_id == ''",
+  "needs": [
+   "plan",
+   "checks",
+   "still-head"
+  ]
+ },
+ "report": {
+  "if": "always() && needs.build.result != 'skipped'",
+  "needs": [
+   "plan",
+   "build"
+  ]
+ },
+ "rerun-refused": {
+  "if": "always() && needs.plan.result == 'success' && needs.plan.outputs.attempt != github.run_attempt",
+  "needs": [
+   "plan",
+   "build"
+  ]
+ },
+ "still-head": {
+  "if": null,
+  "needs": [
+   "checks"
+  ]
+ },
+ "stop-node": {
+  "if": "always() && needs.plan.result == 'success'",
+  "needs": [
+   "plan",
+   "node",
+   "watch-1",
+   "watch-2"
+  ]
+ },
+ "supersede": {
+  "if": "inputs.kind != 'release' && inputs.kind != 'red-on-old'",
+  "needs": []
+ },
+ "watch-1": {
+  "if": "always() && needs.plan.result == 'success' && needs.node.result == 'success' && needs.plan.outputs.attempt == github.run_attempt",
+  "needs": [
+   "plan",
+   "node"
+  ]
+ },
+ "watch-2": {
+  "if": "always() && needs.plan.result == 'success' && needs.node.result == 'success' && needs.plan.outputs.attempt == github.run_attempt && !contains(fromJSON('[\"done\",\"lost\",\"failed\"]'), needs.watch-1.outputs.verdict)",
+  "needs": [
+   "plan",
+   "node",
+   "watch-1"
+  ]
+ },
+ "wrapper-refs": {
+  "if": "needs.plan.outputs.kind != 'red-on-old'",
+  "needs": "plan"
+ }
+}

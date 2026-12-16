@@ -52,7 +52,7 @@ const queue = [];
 const { FrameTree } = load('content/FrameTree.js', {
   Components: { interfaces: Ci, results: Cr, utils: {} },
   ChromeUtils: { importESModule: () => ({ Helper }) },
-  Services: { tm: { dispatchToMainThread: fn => queue.push(fn) } },
+  Services: { tm: { dispatchToMainThread: fn => queue.push(fn) }, appinfo: { uniqueProcessID: 4242 } },
   dump: () => {},
 }, ['FrameTree']);
 
@@ -64,20 +64,25 @@ function runQueue() {
 // A tree as far as the answer needs it: one main frame and one child frame on
 // their docShells, and what it emits.
 function setup() {
-  const mainShell = { destroyed: false, browsingContext: { isInBFCache: false },
+  const mainShell = { destroyed: false, browsingContext: { isInBFCache: false, id: 7 },
                       isBeingDestroyed() { return this.destroyed; },
                       currentURI: { spec: 'http://x/old' }, QueryInterface() { return this; } };
-  const childShell = { destroyed: false, browsingContext: { isInBFCache: false },
+  const childShell = { destroyed: false, browsingContext: { isInBFCache: false, id: 8 },
                        isBeingDestroyed() { return this.destroyed; } };
-  const main = { _pendingNavigationId: 'nav-1', _children: new Set() };
-  const child = { _pendingNavigationId: 'nav-2', _children: new Set() };
+  // The page's main frame has no parent browsing context; a child has one (FrameTree._isPageMain).
+  const main = { _pendingNavigationId: 'nav-1', _children: new Set(), _browsingContext: { parent: null } };
+  const child = { _pendingNavigationId: 'nav-2', _children: new Set(), _browsingContext: { parent: {} } };
   const emitted = [];
   const t = {
     _mainFrame: main,
+    _isPageMain: FrameTree.prototype._isPageMain,
     frameForDocShell: shell => shell === mainShell ? main : shell === childShell ? child : null,
-    emit: (event, frame, ...args) => emitted.push([event, frame === main ? 'main' : 'child', ...args]),
+    // Copied into this realm: the tree runs in a vm context, whose objects have another prototype.
+    emit: (event, frame, ...args) => emitted.push([event, frame === main ? 'main' : 'child', ...args.map(a => a && typeof a === 'object' ? { ...a } : a)]),
     forcePageReady: () => emitted.push(['pageReady']),
     _detachFrame() {},
+    _frameNavigationCommitted: FrameTree.prototype._frameNavigationCommitted,
+    _commit: FrameTree.prototype._commit,
     _installMainFrameInputListeners() {},
   };
   return { t, main, child, mainShell, childShell, emitted };
@@ -93,13 +98,17 @@ function docElementInserted(t, shell) {
 }
 
 const ABORTED = FrameTree.Events.NavigationAborted;
+// Who tells an end, for the parent: the browsing context of the docShell and this process (the parent knows where it moved a
+// navigation from, FrameNavigations.onNavigationMoved).
+const MAIN_REPORTER = { browsingContextId: 7, childId: 4242 };
+const CHILD_REPORTER = { browsingContextId: 8, childId: 4242 };
 const COMMITTED = FrameTree.Events.NavigationCommitted;
 
 test('a real abort of the main frame (document.open, window.stop) is reported', () => {
   const { t, mainShell, emitted } = setup();
   stop(t, mainShell, Cr.NS_BINDING_ABORTED);
   runQueue();
-  assert.deepEqual(emitted, [[ABORTED, 'main', 'nav-1', 'NS_BINDING_ABORTED']]);
+  assert.deepEqual(emitted, [[ABORTED, 'main', 'nav-1', 'NS_BINDING_ABORTED', MAIN_REPORTER]]);
 });
 
 test('the document.write after the abort is not taken for the navigation\'s commit', () => {
@@ -109,7 +118,8 @@ test('the document.write after the abort is not taken for the navigation\'s comm
   runQueue();
   assert.equal(main._pendingNavigationId, null);
   assert.equal(emitted.filter(e => e[0] === COMMITTED).length, 0);
-  assert.deepEqual(emitted, [[ABORTED, 'main', 'nav-1', 'NS_BINDING_ABORTED']]);
+  // The document is still said to the parent, with no navigation: the one in flight was aborted.
+  assert.deepEqual(emitted, [['documentinserted', 'main', undefined], [ABORTED, 'main', 'nav-1', 'NS_BINDING_ABORTED', MAIN_REPORTER]]);
 });
 
 test('the process swap\'s abort, the old document entering the BFCache in the same task, is not reported', () => {
@@ -131,11 +141,103 @@ test('the process swap\'s abort while the old docShell is destroyed is not repor
 test('a network failure of the main frame is reported at once, and readies the page', () => {
   const { t, mainShell, emitted } = setup();
   stop(t, mainShell, Cr.NS_ERROR_CONNECTION_REFUSED);
-  assert.deepEqual(emitted, [[ABORTED, 'main', 'nav-1', 'NS_ERROR_CONNECTION_REFUSED'], ['pageReady']]);
+  assert.deepEqual(emitted, [[ABORTED, 'main', 'nav-1', 'NS_ERROR_CONNECTION_REFUSED', MAIN_REPORTER], ['pageReady']]);
 });
 
-test('a child frame\'s abort is reported at once', () => {
+test('a child frame\'s real abort (the iframe\'s window.stop) is reported, once the task has ended', () => {
   const { t, childShell, emitted } = setup();
   stop(t, childShell, Cr.NS_BINDING_ABORTED);
-  assert.deepEqual(emitted, [[ABORTED, 'child', 'nav-2', 'NS_BINDING_ABORTED']]);
+  runQueue();
+  assert.deepEqual(emitted, [[ABORTED, 'child', 'nav-2', 'NS_BINDING_ABORTED', CHILD_REPORTER]]);
+});
+
+test('the abort an iframe\'s old process makes when the iframe goes to another process is not the navigation\'s', () => {
+  // Measured on the engine (strategy 1): an iframe that navigates to another site gets, from the process it leaves,
+  // STATE_STOP with NS_BINDING_ABORTED while its docShell is being destroyed. Reported, the parent ended the
+  // navigation and the document that committed in the new process found none in flight: the client saw an abort, never
+  // the commit, and page.frames kept the old url.
+  const { t, childShell, child, emitted } = setup();
+  childShell.destroyed = true;
+  stop(t, childShell, Cr.NS_BINDING_ABORTED);
+  runQueue();
+  assert.deepEqual(emitted, [], 'nothing is reported for a frame whose docShell the swap is destroying');
+  assert.equal(child._pendingNavigationId, null, 'and nothing of this process is in flight');
+});
+
+test('the abort of an iframe that is in the cache by the end of the task is not reported either', () => {
+  const { t, childShell, emitted } = setup();
+  stop(t, childShell, Cr.NS_BINDING_ABORTED);
+  childShell.browsingContext.isInBFCache = true;
+  runQueue();
+  assert.deepEqual(emitted, []);
+});
+
+// ── the abort held back as a swap's, and the document that is not the navigation's ───────────────────────────────────────────
+//
+// Measured on firefox-62 (4 browsers loading, the client's goto sent right after a page's own location.replace): the client's
+// navigation (nav-221) started, the page's navigation (load 15032385539) was cancelled by it and RESTARTED under the same load
+// identifier, the client's was cancelled in turn and its abort held back as a swap's (the old document was in the cache by the
+// end of the task); the document that appeared was the page's, so no commit and no abort was ever told for nav-221 and the
+// client waited 15 s ("started and has neither committed nor been aborted"), 3 times in 200.
+
+test('an abort held back as a swap\'s is reported when the document that appears is another navigation\'s', () => {
+  const { t, main, mainShell, emitted } = setup();
+  stop(t, mainShell, Cr.NS_BINDING_ABORTED);
+  mainShell.browsingContext.isInBFCache = true;
+  runQueue();
+  assert.deepEqual(emitted, []);                      // held: not yet known to be the swap's
+  main._pendingNavigationId = 'nav-page';             // the page's own navigation, restarted under its own load identifier
+  docElementInserted(t, mainShell);
+  assert.deepEqual(emitted.map(e => e[0]), [ABORTED, COMMITTED, 'documentinserted', 'pageReady'],
+                   'the abort of the held navigation, then the commit and the document of the other one');
+  assert.deepEqual(emitted[0], [ABORTED, 'main', 'nav-1', 'NS_BINDING_ABORTED', MAIN_REPORTER]);
+  assert.equal(main._suppressedAbort, null);
+});
+
+test('an abort held back as a swap\'s stays silent when the navigation\'s own document appears', () => {
+  const { t, main, mainShell, emitted } = setup();
+  stop(t, mainShell, Cr.NS_BINDING_ABORTED);
+  mainShell.browsingContext.isInBFCache = true;
+  runQueue();
+  main._pendingNavigationId = 'nav-1';                // the same navigation, carried to the new document
+  docElementInserted(t, mainShell);
+  assert.equal(emitted.filter(e => e[0] === ABORTED).length, 0);
+  assert.deepEqual(emitted.map(e => e[0]), [COMMITTED, 'documentinserted', 'pageReady']);
+});
+
+test('an abort held back as a swap\'s is dropped by the next document, once', () => {
+  const { t, main, mainShell, emitted } = setup();
+  stop(t, mainShell, Cr.NS_BINDING_ABORTED);
+  mainShell.browsingContext.isInBFCache = true;
+  runQueue();
+  main._pendingNavigationId = 'nav-page';
+  docElementInserted(t, mainShell);
+  docElementInserted(t, mainShell);                   // a later document must not repeat it
+  assert.equal(emitted.filter(e => e[0] === ABORTED).length, 1);
+});
+
+test("an abort held back as a swap's stays silent when the document that appears carries no navigation id", () => {
+  const { t, main, mainShell, emitted } = setup();
+  stop(t, mainShell, Cr.NS_BINDING_ABORTED);
+  mainShell.browsingContext.isInBFCache = true;
+  runQueue();
+  assert.equal(main._pendingNavigationId, null);      // the swap cleared it and nothing restarted it
+  docElementInserted(t, mainShell);
+  assert.equal(emitted.filter(e => e[0] === ABORTED).length, 0, "it may be this navigation's own document: not ours to end");
+});
+
+test('a docShell that cannot say which browsing context it is tells its end with no reporter: the parent takes it as it always did', () => {
+  const { t, mainShell, emitted } = setup();
+  Object.defineProperty(mainShell.browsingContext, 'id', { get() { throw new Error('the docShell is going away'); } });
+  stop(t, mainShell, Cr.NS_BINDING_ABORTED);
+  runQueue();
+  assert.deepEqual(emitted, [[ABORTED, 'main', 'nav-1', 'NS_BINDING_ABORTED', undefined]]);
+});
+
+test('the reporter of an abort is the docShell that was stopped, told when it was stopped and not when the task decides', () => {
+  const { t, mainShell, emitted } = setup();
+  stop(t, mainShell, Cr.NS_BINDING_ABORTED);
+  mainShell.browsingContext.id = 99;                 // by the time the task runs, the browsing context is another
+  runQueue();
+  assert.deepEqual(emitted, [[ABORTED, 'main', 'nav-1', 'NS_BINDING_ABORTED', MAIN_REPORTER]]);
 });

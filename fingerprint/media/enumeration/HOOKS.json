@@ -1,0 +1,71 @@
+[
+ {
+  "file": "dom/media/MediaManager.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthMediaEnumeration.h\"  // STEALTH-HOOK(fingerprint/media/enumeration)",
+  "test": "wrapper:tests/test_the_device_enumeration_takes_the_declared_time_e2e.py::test_the_engine_waits_the_declared_time_and_never_asks_the_host"
+ },
+ {
+  "file": "dom/media/MediaManager.cpp",
+  "function": "bool MediaManager::EnumerationParams::RealDeviceRequested() const {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "         StealthHostSpeakersRequested(mFlags.contains(EnumerationFlag::EnumerateAudioOutputs));  // STEALTH-HOOK(fingerprint/media/enumeration)",
+  "removed": "         mFlags.contains(EnumerationFlag::EnumerateAudioOutputs);",
+  "test": "wrapper:tests/test_the_device_enumeration_takes_the_declared_time_e2e.py::test_the_engine_waits_the_declared_time_and_never_asks_the_host"
+ },
+ {
+  "file": "dom/media/MediaManager.cpp",
+  "function": "MediaManager::MaybeRequestPermissionAndEnumerateRawDevices(",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "      StealthHostSpeakersRequested(aParams.mFlags.contains(EnumerationFlag::EnumerateAudioOutputs));  // STEALTH-HOOK(fingerprint/media/enumeration)",
+  "removed": "      aParams.mFlags.contains(EnumerationFlag::EnumerateAudioOutputs);",
+  "test": "wrapper:tests/test_the_device_enumeration_takes_the_declared_time_e2e.py::test_the_engine_waits_the_declared_time_and_never_asks_the_host"
+ },
+ {
+  "file": "dom/media/MediaManager.cpp",
+  "function": "MediaManager::EnumerateRawDevices(EnumerationParams aParams) {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  if (StealthHostSpeakersRequested(aParams.mFlags.contains(EnumerationFlag::EnumerateAudioOutputs))) {  // STEALTH-HOOK(fingerprint/media/enumeration)",
+  "removed": "  if (aParams.mFlags.contains(EnumerationFlag::EnumerateAudioOutputs)) {",
+  "test": "wrapper:tests/test_the_device_enumeration_takes_the_declared_time_e2e.py::test_the_engine_waits_the_declared_time_and_never_asks_the_host"
+ },
+ {
+  "file": "dom/media/MediaManager.cpp",
+  "function": "MediaManager::EnumerateRawDevices(EnumerationParams aParams) {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "    if (StealthHostSpeakersForCorrelation(videoBackend == realBackend)) {  // STEALTH-HOOK(fingerprint/media/enumeration)",
+  "removed": "    if (videoBackend == realBackend) {",
+  "test": "wrapper:tests/test_the_device_enumeration_takes_the_declared_time_e2e.py::test_the_camera_only_enumeration_never_asks_the_host_speakers"
+ },
+ {
+  "file": "dom/media/MediaManager.cpp",
+  "function": "RefPtr<ConstDeviceSetPromise> MediaManager::GetPhysicalDevices() {",
+  "kind": "add",
+  "form": "wrap-expression",
+  "line": "          StealthDeclaredEnumeration(  // STEALTH-HOOK(fingerprint/media/enumeration)",
+  "test": "wrapper:tests/test_the_device_enumeration_takes_the_declared_time_e2e.py::test_the_first_enumeration_takes_the_declared_time"
+ },
+ {
+  "file": "dom/media/MediaManager.cpp",
+  "function": "RefPtr<ConstDeviceSetPromise> MediaManager::GetPhysicalDevices() {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "          }),  // STEALTH-HOOK(fingerprint/media/enumeration)",
+  "removed": "          },",
+  "test": "wrapper:tests/test_the_device_enumeration_takes_the_declared_time_e2e.py::test_the_first_enumeration_takes_the_declared_time"
+ },
+ {
+  "file": "dom/media/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"TestStealthMediaEnumeration.cpp\"]  # STEALTH-HOOK(fingerprint/media/enumeration)",
+  "test": "gtest:StealthMediaEnumeration.WithADeclarationTheCallbackRunsLaterWithTheSameValue"
+ }
+]

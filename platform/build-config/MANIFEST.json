@@ -3,5 +3,8 @@
  "added": {
   ".mozconfig": "100644"
  },
+ "sha256": {
+  ".mozconfig": "96665d9af525d02a05f87ba51fa93f79924c65097d52801c768c7c4cd8e30e90"
+ },
  "inventory": []
 }

@@ -1,5 +1,5 @@
 diff --git a/dom/base/moz.build b/dom/base/moz.build
-index f94e5a88fcbd5d22d9cbce9d308c01bfadaa10f3..05224ba537b07c12f3b1b1fe5c1ad98e4509ec78 100644
+index 222e26b30adee294e42d6bcabff2268bba20234b..415491a012f54cb6d19398f801ecc841ce9e93d2 100644
 --- a/dom/base/moz.build
 +++ b/dom/base/moz.build
 @@ -301,6 +301,7 @@ EXPORTS.mozilla.dom += [
@@ -15,6 +15,102 @@ index f94e5a88fcbd5d22d9cbce9d308c01bfadaa10f3..05224ba537b07c12f3b1b1fe5c1ad98e
      "XPathGenerator.cpp",
  ]
 +UNIFIED_SOURCES += ["StealthSessionDeclaration.cpp"]  # STEALTH-HOOK(fingerprint/locale-time/session-declaration)
+ UNIFIED_SOURCES += ["StealthInputEventBirth.cpp"]  # STEALTH-HOOK(fingerprint/input/event-birth)
  
  if CONFIG["FUZZING"]:
-     UNIFIED_SOURCES += [
+diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
+index 59a1a4671078a3fc3491a5200c30d908fd87cbf1..16d1dcdf246d5ba38992bd380724852f656e186f 100644
+--- a/dom/base/nsGlobalWindowOuter.cpp
++++ b/dom/base/nsGlobalWindowOuter.cpp
+@@ -235,6 +235,8 @@
+ #include "prrng.h"
+ #include "xpcprivate.h"
+ 
++#include "mozilla/dom/StealthSessionDeclaration.h"  // STEALTH-HOOK(fingerprint/locale-time/session-declaration)
++
+ #ifdef MOZ_WEBSPEECH
+ #  include "mozilla/dom/SpeechSynthesis.h"
+ #endif
+@@ -2095,8 +2097,7 @@ static nsresult CreateNativeGlobalForInner(
+       aDocument->ShouldResistFingerprinting(RFPTarget::JSDateTimeUTC),
+       aDocument->ShouldResistFingerprinting(RFPTarget::JSMathFdlibm),
+       aDocument->ShouldResistFingerprinting(RFPTarget::JSLocale),
+-      aDocument->GetBrowsingContext()->Top()->GetLanguageOverride(),
+-      aDocument->GetBrowsingContext()->Top()->GetTimezoneOverride());
++      GetDeclaredRealmLanguage(aDocument), GetDeclaredRealmTimezone(aDocument));  // STEALTH-HOOK(fingerprint/locale-time/session-declaration)
+ 
+   if (principal->IsSystemPrincipal()) {
+     creationOptions.setFreezeBuiltins(true);
+diff --git a/dom/base/test/gtest/moz.build b/dom/base/test/gtest/moz.build
+index 63914adb00c8f52a91ee0a7e07d64a7ea86701da..784cb675a30d1552276f5f2f7a9aae0cd2cc36b3 100644
+--- a/dom/base/test/gtest/moz.build
++++ b/dom/base/test/gtest/moz.build
+@@ -14,6 +14,7 @@ UNIFIED_SOURCES += [
+     "TestXPathGenerator.cpp",
+ ]
+ UNIFIED_SOURCES += ["TestStealthCallerObject.cpp"]  # STEALTH-HOOK(automation/hybrid-xrays)
++UNIFIED_SOURCES += ["TestStealthDocumentLanguage.cpp"]  # STEALTH-HOOK(fingerprint/locale-time/session-declaration)
+ UNIFIED_SOURCES += ["TestStealthHardwareConcurrency.cpp"]  # STEALTH-HOOK(fingerprint/hardware/concurrency)
+ UNIFIED_SOURCES += ["TestStealthInputEventBirth.cpp"]  # STEALTH-HOOK(fingerprint/input/event-birth)
+ UNIFIED_SOURCES += ["TestStealthStackFrames.cpp"]  # STEALTH-HOOK(fingerprint/js-surface/stack-frames)
+diff --git a/intl/locale/OSPreferences.cpp b/intl/locale/OSPreferences.cpp
+index b185d97c87a71fec3d9736d429d9bd1c2d73760e..a2eebb50fd64fe9efb6cc86184ecc6fba81fff98 100644
+--- a/intl/locale/OSPreferences.cpp
++++ b/intl/locale/OSPreferences.cpp
+@@ -18,6 +18,8 @@
+ #include "mozilla/Services.h"
+ #include "nsIObserverService.h"
+ 
++#include "mozilla/intl/StealthSessionPrefs.h"  // STEALTH-HOOK(fingerprint/locale-time/session-declaration)
++
+ using namespace mozilla::intl;
+ 
+ NS_IMPL_ISUPPORTS(OSPreferences, mozIOSPreferences)
+@@ -410,6 +412,7 @@ bool OSPreferences::GetDateTimeConnectorPattern(const nsACString& aLocale,
+  */
+ NS_IMETHODIMP
+ OSPreferences::GetSystemLocales(nsTArray<nsCString>& aRetVal) {
++  if (SessionSystemLocales(aRetVal)) return NS_OK;  // STEALTH-HOOK(fingerprint/locale-time/session-declaration)
+   if (!mSystemLocales.IsEmpty()) {
+     aRetVal = mSystemLocales.Clone();
+     return NS_OK;
+@@ -429,6 +432,7 @@ OSPreferences::GetSystemLocales(nsTArray<nsCString>& aRetVal) {
+ 
+ NS_IMETHODIMP
+ OSPreferences::GetSystemLocale(nsACString& aRetVal) {
++  if (SessionSystemLocale(aRetVal)) return NS_OK;  // STEALTH-HOOK(fingerprint/locale-time/session-declaration)
+   if (!mSystemLocales.IsEmpty()) {
+     aRetVal = mSystemLocales[0];
+   } else {
+diff --git a/intl/locale/moz.build b/intl/locale/moz.build
+index 4d6ff0428de7faaa6f6c6570708f7f5690e0e4df..d26b374eba597ef4982743711ae4bc1ae7fdbcb8 100644
+--- a/intl/locale/moz.build
++++ b/intl/locale/moz.build
+@@ -40,6 +40,7 @@ EXPORTS.mozilla.intl += [
+     "OSPreferences.h",
+     "Quotes.h",
+ ]
++EXPORTS.mozilla.intl += ["StealthSessionPrefs.h"]  # STEALTH-HOOK(fingerprint/locale-time/session-declaration)
+ 
+ UNIFIED_SOURCES += [
+     "AppCollator.cpp",
+@@ -51,6 +52,7 @@ UNIFIED_SOURCES += [
+     "OSPreferences.cpp",
+     "Quotes.cpp",
+ ]
++UNIFIED_SOURCES += ["StealthSessionPrefs.cpp"]  # STEALTH-HOOK(fingerprint/locale-time/session-declaration)
+ 
+ MOZ_SRC_FILES += [
+     "LangPackMatcher.sys.mjs",
+diff --git a/intl/locale/tests/gtest/moz.build b/intl/locale/tests/gtest/moz.build
+index 7d33342db9d1806eea737680d87b490491446fa9..2c54417efc5b8ad375192b36f3e1e41a17f2b3c1 100644
+--- a/intl/locale/tests/gtest/moz.build
++++ b/intl/locale/tests/gtest/moz.build
+@@ -8,6 +8,7 @@ UNIFIED_SOURCES += [
+     "TestLocaleServiceNegotiate.cpp",
+     "TestOSPreferences.cpp",
+ ]
++UNIFIED_SOURCES += ["TestStealthSystemLocales.cpp"]  # STEALTH-HOOK(fingerprint/locale-time/session-declaration)
+ UNIFIED_SOURCES += ["TestStealthRegionalLocales.cpp"]  # STEALTH-HOOK(fingerprint/locale-time/language)
+ 
+ FINAL_LIBRARY = "xul-gtest"

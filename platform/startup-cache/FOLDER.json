@@ -1,0 +1,5 @@
+{
+ "relation": "defect",
+ "upstream": "not-filed",
+ "cost": "cpu"
+}

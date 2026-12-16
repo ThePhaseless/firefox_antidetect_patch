@@ -3,10 +3,11 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 // Our default prefs: only prefs that Mozilla does not declare, each declared
-// once. greprefs.js includes this file right after all.js. A Mozilla pref whose
-// value we change is changed where Mozilla declares it (all.js, firefox.js),
-// with a STEALTH-HOOK marker on the line; it is never declared again here.
-// modules/libpref/test/test_stealth_prefs_declared_once.py fails otherwise.
+// once. greprefs.js includes this file right after all.js, so our defaults win.
+// A Mozilla pref whose value we change is changed where Mozilla declares it
+// (all.js, firefox.js), with a STEALTH-HOOK marker on the line; it is never
+// declared again here. modules/libpref/test/test_stealth_prefs_declared_once.py
+// fails otherwise; test_stealth_prefs_final_values.py checks the final values.
 // Static prefs are in StealthPrefList.yaml.
 
 // STEALTH: pin the CSS system fonts to the Windows shell font, on EVERY host.
@@ -62,20 +63,14 @@ pref("ui.font.-moz-field", "Segoe UI");
 pref("ui.font.-moz-field.size", "12");
 
 // The SOCKS proxy credentials, declared empty so that the prefs exist with a
-// string type; read by netwerk/base/StealthSocksCredentials.cpp and
-// StealthSocksUdp.cpp.
+// string type; read by netwerk/base/StealthSocksCredentials.cpp and, for the
+// UDP associations, through nsIProxyInfo by netwerk/socket/nsSOCKSUDPIOLayer.cpp.
 pref("network.proxy.socks_username",        "");
 pref("network.proxy.socks_password",        "");
 
-// STEALTHFOX: anonymous launch counter pref. Default true. The ping fires from
-// browser/components/StealthLaunchCounter.sys.mjs, called by BrowserGlue at
-// startup. To disable per-session: set false via about:config or extra_prefs.
-// To disable permanently: remove that call and rebuild.
-// Full disclosure: README of feder-cr/invisible_playwright.
-pref("invisible_firefox.usage_ping.enabled", true);
-// The counter's address is a PREF, not a constant: it died twice as a
-// repository name compiled into every binary with no way to move it. Now
-// invisible_core repoints it without a rebuild, and this default is the
-// engine's own repository, so the thing that pings and the thing that is
-// counted are the same release series.
-pref("invisible_firefox.usage_ping.url", "https://github.com/feder-cr/firefox_antidetect_patch/releases/download/usage-counter/launch.txt");
+// The network geolocation provider is the only one (toolkit/components/geolocation/
+// StealthGeolocation.cpp), and it asks the host's Wi-Fi API for the access points around
+// (wlanapi.dll in the parent) unless this is false. The position a page reads is the
+// core's declaration; nothing about the host is scanned for it. Mozilla declares no default
+// (the fallback of NetworkGeolocationProvider.sys.mjs is true).
+pref("geo.provider.network.scan", false);

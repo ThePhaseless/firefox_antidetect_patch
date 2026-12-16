@@ -3,15 +3,15 @@
 #
 # When a release run's builds all SUCCEEDED but the publish was blocked by a
 # GATE/TEST bug (not a binary defect), rebuilding every target (hours) just to
-# re-run a few-minute test is wasteful. Erano cinque fino a firefox-20, sono tre
-# dal 21: il numero non e' scritto qui apposta, la matrice sotto e' l'autorita'.
+# re-run a few-minute test is wasteful. There were five up to firefox-20, three
+# from 21: the number is deliberately not written here, the matrix below is the authority.
 #
-# ⛔ E il caso vero e' successo il 2026-08-26: le tre build di firefox-21 erano
-# verdi e i tre job `gate` sono usciti rossi per un comando di protocollo tolto
-# per sbaglio. Questo workflow sarebbe stato la via d'uscita - e non avrebbe
-# funzionato, perche' il suo assert pretendeva ancora i due archivi macOS che una
-# release a tre gambe non produce. La via d'uscita era rotta nel momento in cui
-# serviva, e nessuno poteva saperlo: questo workflow si lancia a mano. This workflow downloads the binary artifacts
+# The real case happened on 2026-08-26: the three firefox-21 builds were
+# green and the three `gate` jobs came out red because of a protocol command removed
+# by mistake. This workflow would have been the way out - and would not have
+# worked, because its assert still demanded the two macOS archives that a
+# three-leg release does not produce. The way out was broken at the moment it
+# was needed, and nobody could know: this workflow is launched by hand. This workflow downloads the binary artifacts
 # from a prior `release` run, re-runs the (now-fixed) drive gate + hidden-desktop/WebGL guards
 # against those exact byte-identical binaries on their native runners, and — only if
 # green — publishes the DRAFT release. Same publish logic as release.yml (draft, notes,
@@ -37,8 +37,8 @@ on:
         description: 'invisible_playwright ref the gate drives with (as in release.yml)'
         default: 'main'
       core_ref:
-        description: 'invisible_core ref the gate installs (as in release.yml)'
-        default: 'main'
+        description: 'invisible_core ref the gate installs (as in release.yml: empty is the core the wrapper pins, which the plan resolves)'
+        default: ''
 
 jobs:
   # Always a release, so the plan only checks the tag and names what comes out
@@ -50,23 +50,41 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       num: ${{ steps.plan.outputs.num }}
       prevtag: ${{ steps.plan.outputs.prevtag }}
+      # The refs the plan resolved (scripts/release_plan.py), the ones the gate installs: as release.yml's plan hands them on.
+      core_ref: ${{ steps.plan.outputs.core_ref }}
+      wrapper_ref: ${{ steps.plan.outputs.wrapper_ref }}
     steps:
       - name: The series (this repository, this commit)
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { path: .series, fetch-depth: 1 }
+      # The closed directories of the series (CLOSED.json), fetched read-only with the deploy key, which is in THIS step's env and nowhere else, and checked against
+      # their pinned tree_sha256 (scripts/ci/fetch_closed.py). A republish is always a release: the next step requires them.
+      - name: The closed directories of the series
+        id: closed
+        env:
+          CLOSED_SOURCE_DEPLOY_KEY: ${{ secrets.CLOSED_SOURCE_DEPLOY_KEY }}
+        run: python3 .series/platform/ci/src/scripts/ci/fetch_closed.py --series .series
       - name: The source tree, the Mozilla tag with our series applied (tools/engine.py)
         shell: bash
-        run: python3 .series/tools/engine.py materialize --into .
+        env:
+          CLOSED_ARGS: ${{ steps.closed.outputs.closed_args }}
+        run: python3 .series/tools/engine.py materialize --into . $CLOSED_ARGS --require-closed
       - name: The plan refuses what it must
         run: python3 scripts/test_release_plan.py
       - name: Plan
         id: plan
         env:
+          # The plan reads the wrapper's pyproject.toml through the API to find the core it pins (scripts/release_plan.py), as release.yml's plan does.
+          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
+          CORE_REF: ${{ inputs.core_ref }}
+          WRAPPER_REF: ${{ inputs.wrapper_ref }}
         run: |
           set -e
           python3 scripts/release_plan.py --event workflow_dispatch --kind release \
-            --release-tag "$RELEASE_TAG" > plan.txt
+            --release-tag "$RELEASE_TAG" \
+            --core-ref "$CORE_REF" --wrapper-ref "$WRAPPER_REF" \
+            --gtest-suites .series/tools/gtest-suites.json > plan.txt
           cat plan.txt
           cat plan.txt >> "$GITHUB_OUTPUT"
 
@@ -79,16 +97,18 @@ jobs:
     with:
       build_run_id: ${{ inputs.build_run_id }}
       seal_tag: ${{ needs.plan.outputs.tag }}
-      wrapper_ref: ${{ inputs.wrapper_ref }}
-      core_ref: ${{ inputs.core_ref }}
+      wrapper_ref: ${{ needs.plan.outputs.wrapper_ref }}
+      core_ref: ${{ needs.plan.outputs.core_ref }}
 
   publish:
     needs: [plan, gate]
     permissions: { actions: read, contents: write }
     uses: ./.github/workflows/publish.yml
+    secrets:
+      CLOSED_SOURCE_DEPLOY_KEY: ${{ secrets.CLOSED_SOURCE_DEPLOY_KEY }}
     with:
       build_run_id: ${{ inputs.build_run_id }}
       tag: ${{ needs.plan.outputs.tag }}
       num: ${{ needs.plan.outputs.num }}
       prevtag: ${{ needs.plan.outputs.prevtag }}
-      wrapper_ref: ${{ inputs.wrapper_ref }}
+      wrapper_ref: ${{ needs.plan.outputs.wrapper_ref }}

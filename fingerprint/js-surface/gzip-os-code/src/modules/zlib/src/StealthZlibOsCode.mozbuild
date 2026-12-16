@@ -1,0 +1,14 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+# The gtest that pins the bytes of the gzip header CompressionStream writes,
+# the OS byte among them. That byte is written by zlib-rs, not by this
+# directory: with USE_LIBZ_RS (moz.configure, default on) libxul does not link
+# this zlib (toolkit/library/moz.build) and the MOZ_Z_ symbols of zlib.h are
+# libz-rs-sys's (python/mozbuild/mozbuild/rust_commands.py,
+# LIBZ_RS_SYS_PREFIX). The value is set where it is born,
+# third_party/rust/zlib-rs/src/c_api.rs (gz_header::OS_CODE). One line in
+# moz.build includes this file.
+
+TEST_DIRS += ["stealth-gtest"]

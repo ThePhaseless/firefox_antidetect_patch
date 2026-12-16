@@ -1,0 +1,102 @@
+diff --git a/dom/geolocation/GeolocationSystemWin.cpp b/dom/geolocation/GeolocationSystemWin.cpp
+index 1dd8b1dc74a81474fccf842c4be76d21b64b4f61..9443a83630a62f1d402c0a2033e0020bbb09256a 100644
+--- a/dom/geolocation/GeolocationSystemWin.cpp
++++ b/dom/geolocation/GeolocationSystemWin.cpp
+@@ -14,6 +14,8 @@
+ #include "nsIWifiListener.h"
+ #include "nsIWifiMonitor.h"
+ 
++#include "mozilla/StealthGeolocation.h"  // STEALTH-HOOK(fingerprint/geolocation/no-host-provider)
++
+ namespace mozilla::dom::geolocation {
+ 
+ using namespace ABI::Windows::Foundation;
+@@ -333,6 +335,7 @@ NS_IMPL_ISUPPORTS(LocationPermissionWifiScanListener, nsIWifiListener)
+ //-----------------------------------------------------------------------------
+ 
+ SystemGeolocationPermissionBehavior GetGeolocationPermissionBehavior() {
++  if (StealthSystemLocationDeclaredOn()) return SystemGeolocationPermissionBehavior::NoPrompt;  // STEALTH-HOOK(fingerprint/geolocation/no-host-provider)
+   auto locationAccess = GetLocationAccess();
+   if (SystemWillPromptForPermissionHint(locationAccess)) {
+     return SystemGeolocationPermissionBehavior::SystemWillPromptUser;
+diff --git a/dom/permission/PermissionObserver.cpp b/dom/permission/PermissionObserver.cpp
+index ba044dac59c9f61c4c8dd833428f9dba9fb3d859..1ffbda5c81629c0b0d5961b4d8aceeca587ba24d 100644
+--- a/dom/permission/PermissionObserver.cpp
++++ b/dom/permission/PermissionObserver.cpp
+@@ -20,6 +20,8 @@
+ #include "nsPIDOMWindowInlines.h"
+ #include "nsXULAppAPI.h"
+ 
++#include "mozilla/StealthGeolocation.h"  // STEALTH-HOOK(fingerprint/geolocation/no-host-provider)
++
+ namespace mozilla::dom {
+ 
+ namespace {
+@@ -217,6 +219,7 @@ void PermissionObserver::RemoveSink(PermissionStatusSink* aSink) {
+ 
+ /* static */
+ void PermissionObserver::EnsureMonitoringInParent(PermissionName aName) {
++  if (StealthSkipsPermissionMonitor(aName)) return;  // STEALTH-HOOK(fingerprint/geolocation/no-host-provider)
+   MOZ_ASSERT(XRE_IsParentProcess());
+   EnsureOSMonitoring(aName);
+ }
+diff --git a/modules/libpref/init/all.js b/modules/libpref/init/all.js
+index 15ce93f214584925c2030095eb4beab744c50c84..352bfe577470e4137262e0c791b6f1e3d3761482 100644
+--- a/modules/libpref/init/all.js
++++ b/modules/libpref/init/all.js
+@@ -3070,7 +3070,7 @@ pref("network.tcp.keepalive.idle_time", 600); // seconds; 10 mins
+ // All the Geolocation preferences are here.
+ //
+ #if !defined(ANDROID) && !defined(XP_WIN)
+-  pref("geo.provider.network.url", "https://www.googleapis.com/geolocation/v1/geolocate?key=%GOOGLE_LOCATION_SERVICE_API_KEY%&solution_channel=%OS%");
++  pref("geo.provider.network.url", "");  // STEALTH-HOOK(fingerprint/geolocation/no-host-provider)
+ 
+   // Timeout to wait before sending the location request.
+   pref("geo.provider.network.timeToWaitBeforeSending", 5000);
+diff --git a/toolkit/components/geolocation/GeolocationService.cpp b/toolkit/components/geolocation/GeolocationService.cpp
+index 70af7ec0c23833766fdee173c1bcf35448e3af85..e8904de4d409309e4ab39546acb33f5eeccdc76e 100644
+--- a/toolkit/components/geolocation/GeolocationService.cpp
++++ b/toolkit/components/geolocation/GeolocationService.cpp
+@@ -34,6 +34,8 @@
+ #include "mozilla/dom/Geolocation.h"
+ #include "mozilla/dom/GeolocationPositionErrorBinding.h"
+ 
++#include "mozilla/StealthGeolocation.h"  // STEALTH-HOOK(fingerprint/geolocation/no-host-provider)
++
+ using namespace mozilla;
+ using namespace mozilla::dom;
+ 
+@@ -68,6 +70,7 @@ nsresult GeolocationService::Init() {
+   }
+ 
+   obs->AddObserver(this, "xpcom-shutdown", false);
++  if (StealthSelectGeolocationProvider(mProvider)) return NS_OK;  // STEALTH-HOOK(fingerprint/geolocation/no-host-provider)
+ 
+ #ifdef MOZ_WIDGET_ANDROID
+   mProvider = new AndroidLocationProvider();
+diff --git a/toolkit/components/geolocation/moz.build b/toolkit/components/geolocation/moz.build
+index b75eb473a9cc53fc8d5ff7f7b933cdd16d73d30a..27d28196cdb9265f0f164671318d5d9ee5d4a883 100644
+--- a/toolkit/components/geolocation/moz.build
++++ b/toolkit/components/geolocation/moz.build
+@@ -8,10 +8,12 @@ with Files("**"):
+ EXPORTS.mozilla += [
+     "GeolocationService.h",
+ ]
++EXPORTS.mozilla += ["StealthGeolocation.h"]  # STEALTH-HOOK(fingerprint/geolocation/no-host-provider)
+ 
+ UNIFIED_SOURCES += [
+     "GeolocationService.cpp",
+ ]
++UNIFIED_SOURCES += ["StealthGeolocation.cpp"]  # STEALTH-HOOK(fingerprint/geolocation/no-host-provider)
+ 
+ XPCOM_MANIFESTS += [
+     "components.conf",
+@@ -19,6 +21,8 @@ XPCOM_MANIFESTS += [
+ XPIDL_SOURCES += ["nsIGeolocationService.idl"]
+ XPIDL_MODULE = "toolkit_geolocation"
+ 
++TEST_DIRS += ["test/gtest"]  # STEALTH-HOOK(fingerprint/geolocation/no-host-provider)
++
+ include("/ipc/chromium/chromium-config.mozbuild")
+ 
+ FINAL_LIBRARY = "xul"

@@ -1,29 +1,77 @@
 {
  "modified": [
+  "docshell/base/CanonicalBrowsingContext.h",
+  "dom/events/test/gtest/moz.build",
+  "toolkit/components/windowwatcher/moz.build",
   "toolkit/components/windowwatcher/nsWindowWatcher.cpp"
  ],
  "added": {
+  "dom/events/test/gtest/TestStealthPopupSizing.cpp": "100644",
   "toolkit/components/windowwatcher/StealthWindowPlacement.cpp": "100644",
   "toolkit/components/windowwatcher/StealthWindowPlacement.h": "100644"
  },
+ "sha256": {
+  "dom/events/test/gtest/TestStealthPopupSizing.cpp": "24bff3172e643630b4cc3424fce15a0bd36dd4ec1409539cd2a181013a19fe9e",
+  "toolkit/components/windowwatcher/StealthWindowPlacement.cpp": "b415c335a9b7b5e16eb3fbfefe62508e66e0dbc1f548c095c7dddba2652c65f2",
+  "toolkit/components/windowwatcher/StealthWindowPlacement.h": "b3702e8a0b94ee0f1b475ead39a1b2243b61c5c89a49359eaf29b1189588d7e2"
+ },
  "inventory": [
+  {
+   "file": "docshell/base/CanonicalBrowsingContext.h",
+   "category": "spoof",
+   "feature": "popup-default-position",
+   "prefs": [],
+   "added": 3,
+   "removed": 0,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "after the members of the class (the three members follow one another)",
+   "notes": "The popup's position at birth: mStealthPopupPosition (Maybe of a device-pixel point), its accessor StealthPopupPosition() and the setter StealthSetPopupPosition (defined in StealthWindowPlacement.cpp). The position is set when the popup is created and read by the window origin."
+  },
+  {
+   "file": "dom/events/test/gtest/moz.build",
+   "category": "other",
+   "feature": "popup-default-position",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "UNIFIED_SOURCES += [",
+   "notes": "Registers the gtest of the popup sizing arithmetic (StealthPopupSizing).",
+   "verifier": {
+    "changed": [
+     "notes"
+    ],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "toolkit/components/windowwatcher/moz.build",
+   "category": "build",
+   "feature": "popup-default-position",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "UNIFIED_SOURCES of toolkit/components/windowwatcher (StealthWindowPlacement.cpp, after the JugglerWindowSize.cpp line)",
+   "notes": "Registers StealthWindowPlacement.cpp, which places a window a page opens without left and top at the declared default position (StealthPlacePopupAtDefault)."
+  },
   {
    "file": "toolkit/components/windowwatcher/nsWindowWatcher.cpp",
    "category": "spoof",
    "feature": "popup-default-position",
    "prefs": [],
-   "added": 46,
-   "removed": 3,
-   "hunks": 4,
-   "inline_logic_lines": 19,
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
    "hookable": "movable",
    "anchor": "nsWindowWatcher::CalculateChromeFlagsForContent (hunk 2); static SizeOpenedWindow (hunks 3 and 4); include at top (hunk 1)",
-   "evidence": [
-    "+  const Maybe<mozilla::gfx::StealthWindowFrame> stealthFrame =",
-    "+  if (HaveSpecifiedSize(aFeatures)) {",
-    "-  bool positionSpecified = aSizeSpec.PositionSpecified();",
-    "+  bool positionSpecified = aSizeSpec.PositionSpecified() || stealthFrame;"
-   ],
    "notes": "File mixes two features: this spoof part (popup default position, which a page reads as screenX/screenY, and the chrome flags) and the Juggler flag JUGGLER_WINDOW_EXPLICIT_SIZE (feature juggler-popup-explicit-size, see nsIWebBrowserChrome.idl). Split them in the series. Verified: StealthDeclarationGate.h is gfx/thebes/StealthDeclarationGate.h (struct StealthWindowFrame line 124, StealthDeclaredWindowFrame line 135). Chrome callers keep stock behaviour. The B258 reference is the author's.",
    "verifier": {
     "changed": [

@@ -1,0 +1,15 @@
+[
+  {
+    "kind": "function",
+    "file": "failure.py",
+    "function": "_render",
+    "why": "the one template of a failure line: it has to write the FAIL text that every other site gets from fail()"
+  },
+  {
+    "kind": "list",
+    "file": "births.py",
+    "function": "_signature",
+    "name": "found",
+    "why": "`found` there collects the matches of a signature in a patch, not problems"
+  }
+]

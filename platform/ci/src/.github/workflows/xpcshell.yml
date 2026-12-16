@@ -1,0 +1,559 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# xpcshell.yml — OUR xpcshell tests on the candidate's packaged binary, `firefox -xpcshell`, on each leg's native runner. No build, no network
+# beyond GitHub: the package has the shell (browser/app/nsBrowserApp.cpp handles `-xpcshell` before anything else) and not Mozilla's harness, so
+# scripts/ci/xpcshell_run.py is the part of testing/xpcshell/runxpcshelltests.py that the package needs (the command line, the environment, the
+# profile, the structured log) and scripts/ci/xpcshell_support.json locks the unmodified Mozilla files that the tests import (head.js, the modules of
+# resource://testing-common/, the head files of the manifests: a path and a sha256 each, at the tag of the series' UPSTREAM.json).
+#
+# WHERE THE FILES COME FROM. Ours (the tests): the series, checked out at the commit THE BINARY WAS BUILT FROM (decision ci-09: tests and binary come from the same
+# commit; the seal's series_commit of a release, the series-commit.txt of a run's build, and for this run's own build the pushed commit, proved equal), sparse
+# (`<group>/<folder>/src/**/tests/`); the runner and the resolvers are the pushed commit's.
+# Mozilla's: raw.githubusercontent.com/mozilla-firefox/firefox/<tag>/<path>, one request per file (27 files, 4.2 MB, the biggest is sinon 3.7 MB),
+# each checked against the lock. A clone of the tag (even blobless and depth 1: every tree of Firefox) or a source archive is hundreds of MB for what
+# is a handful of files, and GitHub is already the one host the legs read. No cache entry: the repository's Actions cache is capped and release.yml's
+# entries must not be evicted for 4 MB that take seconds to fetch.
+#
+# THE VERDICT is this job's: red when a test fails or is skipped, a process exits non-zero or hangs, a declared file collects no test, a support file is
+# not the locked one, or fewer tests were collected than `min_tests` of scripts/ci/xpcshell_tests.json. The list grows as the folders land.
+#
+# WHICH ENGINE. The gate calls this with the candidate's build_run_id: the candidate's own archives are what runs (a call that names none: this run's own).
+# Alone, a push to a branch `latitude/<name>-oracles` (the measurement), or a dispatch that gives neither `build_run_id` nor `published_tag`, runs the
+# PUBLISHED engine, the latest published firefox-<N> (scripts/ci/published_release.py) unless `published_tag` says another: the release's archives are
+# downloaded with `gh release download` and checked against the sha256 of the release's seal.json (xpcshell_run.py verify-asset), so the verdict of a
+# push is that of the engine users have, with the tests of the series at the commit that engine was built from. No run id is written here: a run's artifacts expire.
+# `build_run_id` is for the gate call and for a dispatch that names a candidate run; a `published_tag` that is set wins over it.
+#
+# THE LIST IS THE SET. Before anything is downloaded, `xpcshell_run.py check` computes from the series checkout the xpcshell tests of OURS (test_*.js in
+# an xpcshell folder of a feature's src/) and compares them with scripts/ci/xpcshell_tests.json: a test of ours that the list does not run is red, so
+# is a listed file that the series does not have. `run` makes the same comparison again, so the verdict carries it.
+#
+# THE JUDGE IS MAIN'S, not the candidate's: every call of scripts/ci/xpcshell_run.py that decides or measures (check, verify-asset, run, prefs, prefs-compare,
+# prefs-summary) runs from a checkout of the series at `ref: main` (.series-main); a branch that edits the runner is not judged by its own edit. Main has no
+# xpcshell_run.py yet: the job says so and FAILS (closed); the branch's copy never runs in its place. Only `fetch` (it downloads Mozilla's files, and `run` checks
+# every one against the lock again) and the resolvers (published_release.py, binary_series.py) come from the pushed commit. What is judged stays the judged
+# commit's: the tests, xpcshell_tests.json and xpcshell_support.json, tools/prefs-declared.json, the binaries. Held by scripts/ci/test_judges_read_from_main.py.
+#
+# Called by gate.yml (workflow_call), and run alone for a MEASUREMENT. The seconds of every file and of every test are in the result JSON and in the
+# job's summary.
+# ─────────────────────────────────────────────────────────────────────────────
+name: xpcshell
+run-name: xpcshell, our tests on the packaged binary (${{ inputs.build_run_id || github.ref_name }})
+
+on:
+  workflow_call:
+    inputs:
+      build_run_id:
+        description: the run whose asset-* artifacts to test (the caller's own, or another's)
+        type: string
+        required: true
+      wrapper_ref:
+        description: unused here; the gate passes it to every workflow it calls
+        type: string
+        default: main
+      published_tag:
+        description: a release tag whose archives to test instead of the run's (empty - the candidate's own, and on this workflow's own push or dispatch with no build_run_id the latest published firefox-<N>, resolved at run time)
+        type: string
+        default: ''
+  push:
+    branches: ['latitude/*-oracles']
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: the run whose asset-* artifacts to test (empty, with no published_tag - the latest published firefox-<N>, resolved at run time)
+        type: string
+        default: ''
+      published_tag:
+        description: a release tag whose archives to test instead of the run's artifacts (empty - the run's, or the latest published firefox-<N> when build_run_id is empty too)
+        type: string
+        default: ''
+
+permissions: { actions: read, contents: read }
+
+jobs:
+  # The Ubuntu packages of the Linux legs, from Ubuntu's archive once per runner image and list (linux-deps.yml), never by a leg.
+  linux-deps:
+    name: linux-deps-xpcshell
+    uses: ./.github/workflows/linux-deps.yml
+    with:
+      name: xpcshell
+      packages_no_recommends: xvfb libgtk-3-0t64 libdbus-glib-1-2 libxt6t64 libasound2t64 libx11-xcb1
+
+  xpcshell:
+    name: xpcshell-${{ matrix.leg }}
+    needs: linux-deps
+    runs-on: ${{ matrix.runner }}
+    # TEMP and TMP on D:\a\_temp (see gate.yml): every run makes a profile in TEMP and on C: they saturate the disk.
+    env:
+      TEMP: ${{ startsWith(matrix.runner, 'windows') && 'D:\a\_temp' || '/tmp' }}
+      TMP: ${{ startsWith(matrix.runner, 'windows') && 'D:\a\_temp' || '/tmp' }}
+      # The release whose archives run: the input, else the latest published firefox-<N> on this workflow's own push or dispatch with no build_run_id (the
+      # measurement; the step "The latest published engine" resolves it and writes PUBLISHED_TAG to GITHUB_ENV), else none (the run's artifacts).
+      # A call from the gate has github.event_name of ITS caller (release.yml is also run by a push), but github.workflow is the caller's name too: only this
+      # workflow's own event has github.workflow == 'xpcshell', so that is what says "the measurement", never the event name alone.
+      PUBLISHED_TAG: ${{ inputs.published_tag }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { leg: linux-x86_64, runner: ubuntu-24.04, kind: linux }
+          - { leg: win-x86_64, runner: windows-latest, kind: win }
+    steps:
+      # TESTS AND BINARY COME FROM THE SAME COMMIT (decision ci-09). The binary here is never built by this job: a release's archives, or the archives of a run
+      # (another's, or this run's, built by an earlier job). So the tests are the series at the commit the binary was built from, not the commit pushed: the
+      # series_commit of the seal for a release, the series-commit.txt that the build recorded (else the head_sha of its run) for a run, and for this run's own
+      # build the commit pushed, which the resolver proves equal (binary_series.py fails on a difference). The first checkout is the pushed commit's CI code that
+      # resolves and fetches (the resolvers, `fetch`); the judge is main's (.series-main); the series checkout below is at that commit and holds the tests, their list
+      # (xpcshell_tests.json), the lock of Mozilla's files (xpcshell_support.json) and UPSTREAM.json, all read from it.
+      - name: Checkout the CI code (the pushed commit - the resolvers and the fetch of Mozilla's files)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: engine-ci
+          fetch-depth: 1
+          sparse-checkout: |
+            /platform/ci/src/scripts/ci/xpcshell_run.py
+            /platform/ci/src/scripts/ci/published_release.py
+            /platform/ci/src/scripts/ci/binary_series.py
+          sparse-checkout-cone-mode: false
+      - name: The series on main (the judge)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          path: .series-main
+          fetch-depth: 1
+          sparse-checkout: platform/ci/src/scripts/ci
+      - name: The judge exists on main
+        shell: bash
+        run: |
+          J=.series-main/platform/ci/src/scripts/ci/xpcshell_run.py
+          if [ ! -f "$J" ]; then
+            SAID="main of ${GITHUB_REPOSITORY} has no platform/ci/src/scripts/ci/xpcshell_run.py yet: the tests cannot be judged, and the branch's own copy does not judge itself (the first merge to main ends this)"
+            echo "::error::$SAID"
+            echo "**$SAID**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.11' }
+      - name: The latest published engine (this workflow's own push or dispatch, no published_tag and no build_run_id given)
+        if: inputs.published_tag == '' && inputs.build_run_id == '' && github.workflow == 'xpcshell'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python engine-ci/platform/ci/src/scripts/ci/published_release.py --repo "$GITHUB_REPOSITORY" --github-env "$GITHUB_ENV" --name PUBLISHED_TAG
+      # WHICH SERIES COMMIT THE BINARY CAME FROM, before anything big is downloaded: the release's seal.json (a few kB), or the artifact source-commit of the run.
+      - name: The seal of the published engine
+        if: env.PUBLISHED_TAG != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p art
+          gh release download "$PUBLISHED_TAG" -R "$GITHUB_REPOSITORY" --pattern seal.json --dir art
+      - name: The series commit the run's build recorded
+        if: env.PUBLISHED_TAG == ''
+        # continue-on-error: an optional download (a build from before the artifact existed has none; the head_sha of its run is the fallback)
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: source-commit
+          path: source-commit
+          run-id: ${{ inputs.build_run_id || github.run_id }}
+          github-token: ${{ (inputs.build_run_id || github.run_id) != github.run_id && github.token || '' }}
+      - name: The series commit of the binary (the seal's, or the build's; this run's own is proved equal to the pushed commit)
+        id: binary
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id || github.run_id }}
+        run: |
+          set -e
+          RESOLVE=engine-ci/platform/ci/src/scripts/ci/binary_series.py
+          if [ -n "$PUBLISHED_TAG" ]; then
+            python "$RESOLVE" seal --dir art --github-output "$GITHUB_OUTPUT"
+          else
+            python "$RESOLVE" run --repo "$GITHUB_REPOSITORY" --run-id "$BUILD_RUN_ID" --source-commit-dir source-commit --own-run-id "$GITHUB_RUN_ID" --own-sha "$GITHUB_SHA" --github-output "$GITHUB_OUTPUT"
+          fi
+      # The tests are ours and live in the series, at that commit, sparse, as gate.yml does for the tests of the security state. `/*/*/src/**/tests/` is every
+      # tests folder of every folder of the series; UPSTREAM.json names the Mozilla tag.
+      - name: Checkout the series at the binary's commit (our tests, their list and minimum, the lock of Mozilla's files, the Mozilla tag)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ steps.binary.outputs.series_commit }}
+          path: engine-series
+          fetch-depth: 1
+          sparse-checkout: |
+            /UPSTREAM.json
+            /platform/ci/src/scripts/ci/xpcshell_tests.json
+            /platform/ci/src/scripts/ci/xpcshell_support.json
+            /*/*/src/**/tests/
+            /*/*/src/**/test/
+            /*/*/*/src/**/tests/
+            /*/*/*/src/**/test/
+          sparse-checkout-cone-mode: false
+      # THE KNOWN MOZILLA DEFECTS: the matcher is the core's main (scripts/ci_mozilla_defects.py) and the list is this series' on main (tools/mozilla-defects.json), as the judge is main's
+      # (above); the engine's Firefox version is the mozilla_tag of engine-series/UPSTREAM.json. `xpcshell_run.py run` ends red, with the reason, when any of them is missing.
+      - name: Core's main (the matcher of the known Mozilla defects)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: oss-invisible/core
+          ref: main
+          path: .core-main
+          fetch-depth: 1
+          sparse-checkout: scripts/ci_mozilla_defects.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: The series' list of known Mozilla defects, on main
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          path: .defects-main
+          fetch-depth: 1
+          sparse-checkout: /tools/mozilla-defects.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # No binary download, no install: the list and the series, in the first seconds of the job.
+      - name: The declared list is exactly the set of our xpcshell tests
+        shell: bash
+        run: python .series-main/platform/ci/src/scripts/ci/xpcshell_run.py check --series engine-series --list engine-series/platform/ci/src/scripts/ci/xpcshell_tests.json
+      - name: Download asset (the run's)
+        if: env.PUBLISHED_TAG == ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: asset-${{ matrix.leg }}
+          path: art
+          # another run's artifacts need the token; this run's do not. A call that names no run reads this run's own; this workflow's own push or
+          # dispatch with no build_run_id never gets here (the step above made PUBLISHED_TAG the latest published release).
+          run-id: ${{ inputs.build_run_id || github.run_id }}
+          github-token: ${{ (inputs.build_run_id || github.run_id) != github.run_id && github.token || '' }}
+      # The published engine: the release's seal.json and this leg's archive, the archive's sha256 checked against the seal (as the core does).
+      - name: Download asset (the published engine's, as sealed)
+        if: env.PUBLISHED_TAG != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p art
+          gh release download "$PUBLISHED_TAG" -R "$GITHUB_REPOSITORY" --clobber --pattern seal.json --pattern "firefox-*-stealth-${{ matrix.leg }}.*" --dir art
+          python .series-main/platform/ci/src/scripts/ci/xpcshell_run.py verify-asset --dir art --leg ${{ matrix.leg }}
+      - name: The Linux packages (the run's linux-deps job, no mirror)
+        if: matrix.kind == 'linux'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ needs.linux-deps.outputs.artifact }}
+          path: /tmp/linux-deps
+      - name: Linux libraries and a display for the shell
+        if: matrix.kind == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The run's linux-deps repository and nothing else: apt reads only its sources list and lists folder, the files are already in apt's archives,
+          # and the roots are installed by name with --no-download: a package the repository does not hold is named here and red, never fetched.
+          read -r OS VER < /tmp/linux-deps/image.txt
+          echo "the repository was read on $OS $VER; this runner is $ImageOS $ImageVersion"
+          sudo mkdir -p /tmp/linux-deps-apt/lists/partial /tmp/linux-deps-apt/parts
+          echo "deb [trusted=yes] file:/tmp/linux-deps ./" | sudo tee /tmp/linux-deps-apt/sources.list >/dev/null
+          APT="-o Dir::Etc::SourceList=/tmp/linux-deps-apt/sources.list -o Dir::Etc::SourceParts=/tmp/linux-deps-apt/parts -o Dir::State::Lists=/tmp/linux-deps-apt/lists -o Acquire::Languages=none"
+          sudo apt-get $APT update
+          sudo cp /tmp/linux-deps/*.deb /var/cache/apt/archives/
+          sudo apt-get $APT install -y --no-download --no-install-recommends $(cat /tmp/linux-deps/roots.txt)
+      - name: Extract + locate firefox binary
+        shell: bash
+        run: |
+          set -e
+          mkdir -p ff
+          # The one archive of this leg, whatever version it carries (scripts/ci/legs.py derives the name at build time).
+          set -- art/firefox-*-stealth-${{ matrix.leg }}.*
+          [ "$#" -eq 1 ] && [ -e "$1" ] || { echo "ERROR: expected one firefox-*-stealth-${{ matrix.leg }} archive in art/, found: $*"; exit 1; }
+          A="$1"
+          case "${{ matrix.kind }}" in
+            win)   python -c "import zipfile; zipfile.ZipFile('$A').extractall('ff')"; EXE="ff/firefox.exe";;
+            linux) tar xzf "$A" -C ff; EXE="ff/firefox";;
+          esac
+          [ -e "$EXE" ] || { echo "ERROR: firefox binary not found at $EXE"; exit 1; }
+          chmod +x "$EXE" 2>/dev/null || true
+          echo "FF_EXE=$EXE" >> "$GITHUB_ENV"
+          echo "located: $EXE"
+      # The package ships its own NSS, its own libmozsandbox and the rest: ldd must see the package's folder, as the shell does (the runner sets
+      # LD_LIBRARY_PATH to it), or it reports the runner's older libnss3 and every library of the package as missing. What counts is a library
+      # that is neither found nor in the package.
+      - name: The shared libraries of the binary are all there
+        if: matrix.kind == 'linux'
+        run: |
+          missing="$(LD_LIBRARY_PATH="$PWD/ff" ldd ff/firefox ff/libxul.so 2>&1 | grep -E '=> not found|version .* not found' | sed -E 's/^[[:space:]]*([^ ]+) =>.*/\1/' | sort -u | while read -r lib; do [ -e "ff/$lib" ] || echo "$lib"; done)"
+          [ -z "$missing" ] || { echo "missing libraries:"; echo "$missing"; exit 1; }
+      - name: Mozilla's unmodified test files, at the tag, as locked
+        shell: bash
+        run: python engine-ci/platform/ci/src/scripts/ci/xpcshell_run.py fetch --series engine-series --lock engine-series/platform/ci/src/scripts/ci/xpcshell_support.json --into xpc-support
+      - name: Our xpcshell tests on the packaged binary - every listed test runs and passes
+        shell: bash
+        run: |
+          PREFIX=""; [ "${{ matrix.kind }}" = linux ] && PREFIX="xvfb-run -a"
+          # The judge is main's copy. The known defects are handed to it only when main's runner takes the flags (it is told apart by its text, as the step
+          # above inspects main's files); one that does not judges every crash red, as main does, and an unknown flag would stop it (argparse, exit 2).
+          J=.series-main/platform/ci/src/scripts/ci/xpcshell_run.py
+          DEFECT_FLAGS=""
+          if grep -q -e '--defects-checker' "$J"; then
+            DEFECT_FLAGS="--defects-checker .core-main/scripts/ci_mozilla_defects.py --defects .defects-main/tools/mozilla-defects.json"
+            # While the series' MAIN has no list yet (the first merge of tools/mozilla-defects.json ends this), no defect is known: the list is [] and every
+            # crash is red, the strictest judgment. xpcshell_run.py itself still refuses a --defects path that does not exist.
+            if [ ! -f .defects-main/tools/mozilla-defects.json ]; then
+              echo "series main has no tools/mozilla-defects.json yet: no defect is known, every crash is red"
+              mkdir -p .defects-main/tools
+              echo '[]' > .defects-main/tools/mozilla-defects.json
+            fi
+          else
+            echo "main's xpcshell_run.py does not judge known defects yet: every crash is red, as main judges it"
+          fi
+          $PREFIX python .series-main/platform/ci/src/scripts/ci/xpcshell_run.py run --binary "$FF_EXE" --series engine-series --support xpc-support --list engine-series/platform/ci/src/scripts/ci/xpcshell_tests.json --lock engine-series/platform/ci/src/scripts/ci/xpcshell_support.json --out xpcshell-result $DEFECT_FLAGS
+      - name: The seconds of every file and test
+        if: always()
+        shell: bash
+        run: |
+          [ -f xpcshell-result/xpcshell-summary.md ] && { echo "### xpcshell ${{ matrix.leg }}"; cat xpcshell-result/xpcshell-summary.md; } >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: xpcshell-${{ matrix.leg }}
+          path: xpcshell-result
+          if-no-files-found: warn
+          retention-days: 14
+      # THE JUNIT for the named hook tests judge (the artifact `junit-xpcshell`, put together by the `junit` job below): one file per xpcshell test file,
+      # written by xpcshell_run.py at xpcshell-result/junit-xpcshell/<path>.xml, here under this leg's name. It runs whatever the tests said and does not
+      # change the verdict.
+      - name: This leg's junit, one file per test file
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p junit-xpcshell
+          if [ -d xpcshell-result/junit-xpcshell ]; then cp -R xpcshell-result/junit-xpcshell "junit-xpcshell/${{ matrix.leg }}"; fi
+      - name: Keep the junit (this leg's part of junit-xpcshell)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junitpart-xpcshell-${{ matrix.leg }}
+          path: junit-xpcshell
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # THE ARTIFACT `junit-xpcshell`, one for the run (an artifact name is one per run, and the two legs cannot both write it): the legs' parts, put together
+  # as junit-xpcshell/<leg>/<path of the test file>.xml. The judge reads `junit-*` folders by their name, so a part is named `junitpart-*`, which it does not
+  # read. This job reads and uploads only: its steps do not fail it, so the verdict of the workflow stays the legs'.
+  junit:
+    name: junit-xpcshell
+    needs: xpcshell
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Both legs' junit
+        # continue-on-error: an optional download (a leg that never got to upload its part leaves none); the judge is red for a named test with no junit
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: junitpart-xpcshell-*
+          path: junit-xpcshell
+          merge-multiple: true
+      - name: Keep junit-xpcshell
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junit-xpcshell
+          path: junit-xpcshell
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  # prefs: EVERY preference the packaged engine has, the latest published firefox-<N> against the candidate, ZERO differences allowed after the declared rows.
+  #
+  # scripts/ci/prefs_dump.js runs in `firefox -xpcshell` (the same command line and environment as the legs above, a fresh empty profile folder) and
+  # writes the default branch (name, type, value, locked) and the user branch of that fresh profile. `xpcshell_run.py prefs-compare` is red on every
+  # added, missing or changed preference and says its name and both values.
+  #
+  # WHAT A RELEASE DECLARES. The one list is tools/prefs-declared.json of the series checkout of this run (engine-series, the commit the run is on): rows
+  # {name, branch, type, value, reason, decided_by}, written by hand, every row read by the pm in its pull request. They are a delta against the latest
+  # published engine: `prefs-compare --declared` applies them to the BASELINE (the published dump) and then still allows zero differences. A row the candidate
+  # does not hold as declared (no such pref, another type or value, locked) is red, and so is a STALE row, one that the baseline already holds: once a release
+  # has published the change the row is removed, and the next candidate is red until it is. A second kind of row, {kind: "removed", name, reason, decided_by},
+  # says the release REMOVES a preference the published engine has: its name is deleted from every branch of the baseline, and a baseline pref the candidate
+  # lacks is accepted only through such a row. It is red when the baseline holds that name in no branch (stale) and when the candidate still holds it in any
+  # branch. The control (the published engine twice) takes no row.
+  #
+  # THE CONTROL COMES FIRST. The published engine is dumped TWICE and the two are compared (the A/A): a difference there is "broken control" (exit 2),
+  # the dump is not repeatable, and nothing is read from the candidate. Both engines are extracted to the same folder (`ff`) and dumped with the same
+  # profile folder, so that no value that holds a path can differ between them. The published engine is the release's archive, checked against the
+  # sha256 of its seal.json (verify-asset); the candidate is the run's asset-<leg> artifact (build_run_id; a call that names none: this run's own). This
+  # workflow's own push or dispatch with no build_run_id has no run to take: its candidate is the latest published release's archive too, checked the same
+  # way (so its prefs verdict is the engine against itself, the control of the job). `published_tag` is for the legs above: the baseline here is
+  # PREFS_BASE_TAG.
+  # ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  prefs:
+    name: prefs-${{ matrix.leg }}
+    needs: linux-deps
+    runs-on: ${{ matrix.runner }}
+    env:
+      TEMP: ${{ startsWith(matrix.runner, 'windows') && 'D:\a\_temp' || '/tmp' }}
+      TMP: ${{ startsWith(matrix.runner, 'windows') && 'D:\a\_temp' || '/tmp' }}
+      # The baseline: the latest published firefox-<N>, resolved by the step "The latest published engine" below (it writes PREFS_BASE_TAG to GITHUB_ENV).
+      PREFS_BASE_TAG: ''
+      # The candidate's release: empty - the run's asset; the same step sets it to the latest published firefox-<N> when this workflow's own push or dispatch
+      # names no build_run_id.
+      PREFS_CAND_TAG: ''
+      PREFS_PY: .series-main/platform/ci/src/scripts/ci/xpcshell_run.py
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { leg: linux-x86_64, runner: ubuntu-24.04, kind: linux }
+          - { leg: win-x86_64, runner: windows-latest, kind: win }
+    steps:
+      - name: Checkout the series (the resolver and the declared rows)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: engine-series
+          fetch-depth: 1
+          sparse-checkout: |
+            /UPSTREAM.json
+            /platform/ci/src/scripts/ci/published_release.py
+            /tools/prefs-declared.json
+          sparse-checkout-cone-mode: false
+      # The runner, the dump script and the comparison are main's (PREFS_PY): the folder of the scripts at ref main; a main without the runner is a red.
+      - name: The series on main (the judge and the dump script)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          path: .series-main
+          fetch-depth: 1
+          sparse-checkout: platform/ci/src/scripts/ci
+      - name: The judge exists on main
+        shell: bash
+        run: |
+          if [ ! -f "$PREFS_PY" ]; then
+            SAID="main of ${GITHUB_REPOSITORY} has no platform/ci/src/scripts/ci/xpcshell_run.py yet: the preferences cannot be compared, and the branch's own copy does not judge itself (the first merge to main ends this)"
+            echo "::error::$SAID"
+            echo "**$SAID**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.11' }
+      - name: The latest published engine
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWN_RUN: ${{ inputs.build_run_id == '' && github.workflow == 'xpcshell' && 'yes' || '' }}
+        run: |
+          set -euo pipefail
+          LATEST="$(python engine-series/platform/ci/src/scripts/ci/published_release.py --repo "$GITHUB_REPOSITORY")"
+          echo "the latest published engine: $LATEST"
+          echo "PREFS_BASE_TAG=$LATEST" >> "$GITHUB_ENV"
+          # this workflow's own push or dispatch names no run: its candidate is that release too
+          if [ -n "$OWN_RUN" ]; then echo "PREFS_CAND_TAG=$LATEST" >> "$GITHUB_ENV"; fi
+      - name: Download the candidate (the run's asset)
+        if: env.PREFS_CAND_TAG == ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: asset-${{ matrix.leg }}
+          path: art-cand
+          run-id: ${{ inputs.build_run_id || github.run_id }}
+          github-token: ${{ (inputs.build_run_id || github.run_id) != github.run_id && github.token || '' }}
+      - name: Download the candidate (the latest published engine's, as sealed)
+        if: env.PREFS_CAND_TAG != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p art-cand
+          gh release download "$PREFS_CAND_TAG" -R "$GITHUB_REPOSITORY" --pattern seal.json --pattern "firefox-*-stealth-${{ matrix.leg }}.*" --dir art-cand
+          python "$PREFS_PY" verify-asset --dir art-cand --leg ${{ matrix.leg }}
+      - name: Download the published engine (as sealed)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p art-pub
+          gh release download "$PREFS_BASE_TAG" -R "$GITHUB_REPOSITORY" --pattern seal.json --pattern "firefox-*-stealth-${{ matrix.leg }}.*" --dir art-pub
+          python "$PREFS_PY" verify-asset --dir art-pub --leg ${{ matrix.leg }}
+      - name: The Linux packages (the run's linux-deps job, no mirror)
+        if: matrix.kind == 'linux'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ needs.linux-deps.outputs.artifact }}
+          path: /tmp/linux-deps
+      - name: Linux libraries and a display for the shell
+        if: matrix.kind == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The run's linux-deps repository and nothing else: apt reads only its sources list and lists folder, the files are already in apt's archives,
+          # and the roots are installed by name with --no-download: a package the repository does not hold is named here and red, never fetched.
+          read -r OS VER < /tmp/linux-deps/image.txt
+          echo "the repository was read on $OS $VER; this runner is $ImageOS $ImageVersion"
+          sudo mkdir -p /tmp/linux-deps-apt/lists/partial /tmp/linux-deps-apt/parts
+          echo "deb [trusted=yes] file:/tmp/linux-deps ./" | sudo tee /tmp/linux-deps-apt/sources.list >/dev/null
+          APT="-o Dir::Etc::SourceList=/tmp/linux-deps-apt/sources.list -o Dir::Etc::SourceParts=/tmp/linux-deps-apt/parts -o Dir::State::Lists=/tmp/linux-deps-apt/lists -o Acquire::Languages=none"
+          sudo apt-get $APT update
+          sudo cp /tmp/linux-deps/*.deb /var/cache/apt/archives/
+          sudo apt-get $APT install -y --no-download --no-install-recommends $(cat /tmp/linux-deps/roots.txt)
+      # The control: the published engine twice. Red here (exit 2, "BROKEN CONTROL") means the dump is not repeatable: the candidate is not read.
+      - name: Control (A/A) - the published engine dumped twice must not differ
+        shell: bash
+        run: |
+          set -e
+          rm -rf ff; mkdir -p ff prefs-out
+          set -- art-pub/firefox-*-stealth-${{ matrix.leg }}.*
+          [ "$#" -eq 1 ] && [ -e "$1" ] || { echo "ERROR: expected one archive in art-pub/, found: $*"; exit 1; }
+          case "${{ matrix.kind }}" in
+            win)   python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall('ff')" "$1"; EXE="ff/firefox.exe";;
+            linux) tar xzf "$1" -C ff; EXE="ff/firefox";;
+          esac
+          [ -e "$EXE" ] || { echo "ERROR: firefox binary not found at $EXE"; exit 1; }
+          chmod +x "$EXE" 2>/dev/null || true
+          PREFIX=""; [ "${{ matrix.kind }}" = linux ] && PREFIX="xvfb-run -a"
+          $PREFIX python "$PREFS_PY" prefs --binary "$EXE" --out prefs-out/published-1.json --root prefs-profile
+          $PREFIX python "$PREFS_PY" prefs --binary "$EXE" --out prefs-out/published-2.json --root prefs-profile
+          python "$PREFS_PY" prefs-compare prefs-out/published-1.json prefs-out/published-2.json --control --out prefs-out/control-diff.json
+      - name: Candidate - dumped with the same command, folders and profile path
+        shell: bash
+        run: |
+          set -e
+          rm -rf ff; mkdir -p ff
+          set -- art-cand/firefox-*-stealth-${{ matrix.leg }}.*
+          [ "$#" -eq 1 ] && [ -e "$1" ] || { echo "ERROR: expected one archive in art-cand/, found: $*"; exit 1; }
+          case "${{ matrix.kind }}" in
+            win)   python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall('ff')" "$1"; EXE="ff/firefox.exe";;
+            linux) tar xzf "$1" -C ff; EXE="ff/firefox";;
+          esac
+          [ -e "$EXE" ] || { echo "ERROR: firefox binary not found at $EXE"; exit 1; }
+          chmod +x "$EXE" 2>/dev/null || true
+          PREFIX=""; [ "${{ matrix.kind }}" = linux ] && PREFIX="xvfb-run -a"
+          $PREFIX python "$PREFS_PY" prefs --binary "$EXE" --out prefs-out/candidate.json --root prefs-profile
+      - name: Published against candidate - zero differences after the declared rows
+        shell: bash
+        run: python "$PREFS_PY" prefs-compare prefs-out/published-1.json prefs-out/candidate.json --declared engine-series/tools/prefs-declared.json --out prefs-out/diff.json
+      - name: The differences
+        if: always()
+        shell: bash
+        run: python "$PREFS_PY" prefs-summary prefs-out --title "prefs ${{ matrix.leg }}" >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Keep the dumps and the diff
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: prefs-${{ matrix.leg }}
+          path: prefs-out
+          if-no-files-found: warn
+          retention-days: 14

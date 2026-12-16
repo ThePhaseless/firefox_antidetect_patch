@@ -31,8 +31,8 @@ unknown. It writes no byte of the output.
 And `--lto-partitions`: the trace of candidate 41912498170 said 320 s of LTO's optimiser,
 serial by design, then 428 s of code generation on one thread, the default partition.
 Code generation in LTO_PARTITIONS pieces runs on as many threads, one per thread of the
-L3 group link_pin.py keeps the link on (12 on the node's 4484PX). Federico chose it on
-04/11 knowing the cost: the same optimisation, full LTO and PGO, but the code is laid out
+L3 group link_pin.py keeps the link on (12 on the node's 4484PX). The choice knows the cost:
+the same optimisation, full LTO and PGO, but the code is laid out
 by partition and not as the retail's single one, and calls between partitions lose what
 code generation alone would have done across them. Not on Windows: there xul.dll's link
 broke, "llvm.localrecover first argument must be function defined in this module" (an SEH

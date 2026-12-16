@@ -1,0 +1,286 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# package-ab.yml — the package manifest A/B: the files of the archives of the engine published before, against a candidate's, per leg.
+#
+# Red: a file added or missing, or a non-binary file whose content changed (a member of omni.ja too) and that neither a source of ours explains (the files of
+# the series that changed between the series commit of the published seal and the candidate's) nor is build identity (its differing lines carry only the
+# BuildID and the source stamp tokens the build writes; scripts/ci/ab_package.py says by which rules); a new call into the host in a binary that changed: a
+# function a PE imports (the delay-loaded too) or a symbol an ELF needs (with its version), or a DT_NEEDED, that no library of the package answers. Reported
+# only: compiled binaries, the new calls the package answers, the calls that are gone. Of every changed text file the report and the step summary carry a
+# unified diff (40 lines at most). The published archives are verified against the seal and checksums.txt before anything is compared. The lists and the
+# reports are the artifact package-ab (package-ab-aa for the A/A).
+#
+# THE CANDIDATE is the asset-* artifacts of one run (inputs.build_run_id), or, when inputs.candidate_tag is set, the archives of that release (checked against its
+# seal and checksums.txt like the published one): the A/A, the published engine against itself, whose verdict is red when ANYTHING changed, of any class.
+# THE CANDIDATE of a run: the asset-* artifacts of inputs.build_run_id (none given in a call: this run's own). THE SERIES COMMIT it was built from is the one
+# that run recorded (series-commit.txt of its artifact source-commit), else the head_sha of that run; the commit is fetched when this checkout's history does
+# not hold it (a run of another branch).
+# THE COMPARATOR IS MAIN'S, not the candidate's: every call of scripts/ci/ab_package.py (seal-check, explain, list, compare) runs from a checkout of the series at
+# `ref: main` (.series-main), so a branch that edits the comparator is not compared by its own edit. Main has no ab_package.py yet: the job says so and FAILS
+# (closed); the branch's copy never runs in its place. What is judged stays the judged commit's: the series checkout (the diff of sources), the archives. The rule is
+# held by scripts/ci/test_judges_read_from_main.py.
+# Called by gate.yml (so it runs beside the rest of the gate, on the build's own archives) and on a push to latitude/*-oracles, which has no inputs and no run
+# of its own to measure: no run id is written here (a run's artifacts expire), the push takes the archives of the releases. Its A/B leg is an A/B of two
+# releases (the candidate_tag path below): the latest published firefox-<N> against the one published before it (scripts/ci/published_release.py, --rank 2),
+# the comparator being the pushed commit's; its second leg is the A/A of the latest published release with itself (matrix mode: ab, tag). Both releases are
+# checked against their seal.json and checksums.txt before anything is compared.
+# ─────────────────────────────────────────────────────────────────────────────
+name: package-ab
+
+on:
+  workflow_call:
+    inputs:
+      build_run_id:
+        description: the run whose asset-* artifacts are the candidate (the caller's own, or another's); empty - this run's own
+        type: string
+        default: ''
+      published_tag:
+        description: the engine published before, whose archives the candidate's are compared with (its seal names the series commit it came from); empty - the latest published firefox-<N>, resolved at run time (scripts/ci/published_release.py)
+        type: string
+        default: ''
+      candidate_tag:
+        description: the A/A, or an A/B of two releases - when set, the candidate is the archives of this release instead of the artifacts of build_run_id (the A/A when it is published_tag)
+        type: string
+        default: ''
+  push:
+    branches: ['latitude/*-oracles']
+    paths-ignore: ['**.md']
+
+permissions: { actions: read, contents: read }
+
+# A newer push to the branch replaces the older run; a called run, or any other event, has a group of its own.
+concurrency:
+  group: package-ab-${{ github.event_name == 'push' && github.workflow == 'package-ab' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.workflow == 'package-ab' }}
+
+jobs:
+  # The series' own tests' packages (pytest, pyyaml: scripts/ci/locks/tools.txt) from the index ONCE per runner image, Python and lock (py-deps.yml); the job
+  # installs from the wheelhouse, offline, by name. Python 3.11, as the job's. A name of its own: checks.yml, in the same run, has a wheelhouse of Python 3.12.
+  py-deps:
+    uses: ./.github/workflows/py-deps.yml
+    with:
+      name: tools-package-ab
+      python: '3.11'
+      lock: scripts/ci/locks/tools.txt
+
+  package-ab:
+    name: package-ab${{ matrix.mode == 'tag' && ' (A/A)' || '' }}
+    needs: py-deps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # a call with candidate_tag is the tag leg alone; a push is both legs (the A/B of the latest published release against the one before it, and the A/A of
+        # the latest published release with itself);
+        # any other call (the gate's) is the A/B of its build
+        mode: ${{ fromJSON(inputs.candidate_tag != '' && '["tag"]' || github.event_name == 'push' && '["ab","tag"]' || '["ab"]') }}
+    env:
+      # The run whose artifacts are the candidate: the input, else this run's own (a call that names none). A push has no inputs and measures no run: its
+      # candidate is a release (CAND_TAG), so these artifacts are never read there.
+      BUILD_RUN_ID: ${{ inputs.build_run_id || github.run_id }}
+      # The published engine: the input when it is set; when it is empty, the step "The latest published engine" below resolves it and writes TAG (and
+      # CAND_TAG of a push's legs) to GITHUB_ENV, which the steps after it read.
+      TAG: ${{ inputs.published_tag }}
+      # the release whose archives are the candidate: the tag leg (the A/A when it is the published one); on a push's A/B leg the resolver step sets it
+      CAND_TAG: ${{ matrix.mode == 'tag' && (inputs.candidate_tag || inputs.published_tag) || '' }}
+      # The comparator: main's (the step "The comparator, from main" puts it there).
+      AB: .series-main/platform/ci/src/scripts/ci/ab_package.py
+    steps:
+      - name: Checkout the series (its history is the diff of the sources; its scripts are the comparator)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: engine-series
+          fetch-depth: 0
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.11' }
+      - name: The wheelhouse of the run's py-deps job
+        if: matrix.mode == 'ab'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: py-deps-tools-package-ab-linux
+          path: ${{ runner.temp }}/py-deps
+      # THE JUNIT OF THE SERIES' OWN PYTHON TESTS (tools/tests, the ones `series.yml` runs on the series' own push), for the named hook tests judge: the part
+      # `junitpart-py-package-ab` of the artifact `junit-py` (put together with the `checks` job's part by the job `junit-py` of release.yml), a testcase per test
+      # named `py:tools/tests/<file>::<test>` there. This job has the series checkout whole, with its history. It comes first, before anything that can stop the
+      # job; a failed test turns this job red now (the judge is red for a named test that did not pass as well), and its upload runs whatever happened. `--rootdir=.` so
+      # the classname is the path in the series. The A/B leg only: the A/A leg of a push would upload the same name twice.
+      - name: The series' own python tests, as junit
+        if: matrix.mode == 'ab'
+        timeout-minutes: 8
+        shell: bash
+        working-directory: engine-series
+        run: |
+          mkdir -p ../junit-py/package-ab
+          python -m pip install --quiet --no-index --find-links "$RUNNER_TEMP/py-deps" --require-hashes -r "$RUNNER_TEMP/py-deps/lock.txt"
+          python -m pytest tools/tests -q -p no:cacheprovider -o addopts='' -o junit_family=xunit2 --rootdir=. --junitxml=../junit-py/package-ab/tools-tests.xml
+      - name: Keep the junit (the part of this job, junitpart-py-package-ab)
+        if: always() && matrix.mode == 'ab'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junitpart-py-package-ab
+          path: junit-py
+          if-no-files-found: ignore
+          retention-days: 14
+      # The comparator is main's: a second checkout at ref main, only the folder of the scripts, and a main that has no ab_package.py yet is a red, never the
+      # branch's copy (the first merge to main ends this).
+      - name: The series on main (the comparator)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          path: .series-main
+          fetch-depth: 1
+          sparse-checkout: |
+            platform/ci/src/scripts/ci
+            platform/ci/src/scripts/upstream_toolchain.py
+            platform/ci/src/scripts/linux_sanitize.py
+          sparse-checkout-cone-mode: false
+      - name: The comparator exists on main
+        shell: bash
+        run: |
+          if [ ! -f "$AB" ]; then
+            SAID="main of ${GITHUB_REPOSITORY} has no platform/ci/src/scripts/ci/ab_package.py yet: the package cannot be compared, and the branch's own copy does not compare itself (the first merge to main ends this)"
+            echo "::error::$SAID"
+            echo "**$SAID**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      # Only when no published_tag was given: the latest release that is published (not a draft, not a prerelease) and named firefox-<N>. An explicit input wins.
+      # On this workflow's own push (no inputs, no run to measure) the A/B leg is two releases: the latest is the candidate and the one before it the published
+      # engine; the A/A leg is the latest with itself.
+      - name: The latest published engine (no published_tag given)
+        if: inputs.published_tag == ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ matrix.mode }}
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          OWN_PUSH: ${{ github.event_name == 'push' && github.workflow == 'package-ab' && inputs.build_run_id == '' && 'yes' || '' }}
+        run: |
+          set -euo pipefail
+          RESOLVE="python engine-series/platform/ci/src/scripts/ci/published_release.py --repo $GITHUB_REPOSITORY"
+          LATEST="$($RESOLVE)"
+          echo "the latest published engine: $LATEST"
+          BASE="$LATEST"
+          if [ "$MODE" = ab ] && [ -n "$OWN_PUSH" ]; then
+            # no run to measure: the A/B of two releases, the latest against the one published before it
+            BASE="$($RESOLVE --rank 2)"
+            echo "the one published before it: $BASE"
+            echo "CAND_TAG=$LATEST" >> "$GITHUB_ENV"
+          elif [ "$MODE" = tag ] && [ -z "$CANDIDATE_TAG" ]; then
+            # the A/A (a push's tag leg) compares the published engine with itself
+            echo "CAND_TAG=$LATEST" >> "$GITHUB_ENV"
+          fi
+          echo "TAG=$BASE" >> "$GITHUB_ENV"
+      - name: The published engine, verified against its seal and checksums.txt
+        id: published
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p published
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir published -p checksums.txt -p seal.json -p 'firefox-*-stealth-*'
+          (cd published && sha256sum -c checksums.txt)
+          python "$AB" seal-check published --github-output "$GITHUB_OUTPUT"
+      - name: The candidate release, verified against its seal and checksums.txt, its archives in place of the artifacts of a run
+        id: candidate_release
+        if: env.CAND_TAG != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p candidate-release candidate/linux-x86_64 candidate/win-x86_64
+          gh release download "$CAND_TAG" --repo "$GITHUB_REPOSITORY" --dir candidate-release -p checksums.txt -p seal.json -p 'firefox-*-stealth-*'
+          (cd candidate-release && sha256sum -c checksums.txt)
+          python "$AB" seal-check candidate-release --github-output "$GITHUB_OUTPUT" --output-name candidate_series_commit
+          for LEG in linux-x86_64 win-x86_64; do
+            set -- candidate-release/firefox-*-stealth-"$LEG".*
+            [ "$#" -eq 1 ] && [ -e "$1" ] || { echo "ERROR: expected one archive of $LEG in $CAND_TAG, found: $*"; exit 1; }
+            cp "$1" candidate/"$LEG"/
+          done
+      - name: The candidate, linux
+        if: env.CAND_TAG == ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: asset-linux-x86_64
+          path: candidate/linux-x86_64
+          run-id: ${{ env.BUILD_RUN_ID }}
+          github-token: ${{ env.BUILD_RUN_ID != github.run_id && github.token || '' }}
+      - name: The candidate, windows
+        if: env.CAND_TAG == ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: asset-win-x86_64
+          path: candidate/win-x86_64
+          run-id: ${{ env.BUILD_RUN_ID }}
+          github-token: ${{ env.BUILD_RUN_ID != github.run_id && github.token || '' }}
+      # The series commit the candidate was built from is the one its build recorded (series-commit.txt of the artifact source-commit); the head_sha of its run
+      # when the build did not record one.
+      - name: The series commit the candidate was built from
+        id: built
+        if: env.CAND_TAG == ''
+        # continue-on-error: an optional download (a build from before the artifact existed has none; the head_sha of its run is the fallback)
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: source-commit
+          path: source-commit
+          run-id: ${{ env.BUILD_RUN_ID }}
+          github-token: ${{ env.BUILD_RUN_ID != github.run_id && github.token || '' }}
+      - name: The A/B of the manifests, per leg
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ steps.published.outputs.series_commit }}
+          CAND_FROM: ${{ steps.candidate_release.outputs.candidate_series_commit }}
+        run: |
+          set -euo pipefail
+          EXPECT=""
+          NEWER=""
+          if [ -n "$CAND_TAG" ]; then
+            TO="$CAND_FROM"
+            # the newer side is a sealed release: a stale declared import is reported there, never red
+            NEWER="--newer-is-release"
+            # the A/A: a release against itself changes nothing, in any class
+            if [ "$CAND_TAG" = "$TAG" ]; then EXPECT="--expect-identical"; fi
+          elif [ -s source-commit/series-commit.txt ]; then
+            TO="$(tr -d '[:space:]' < source-commit/series-commit.txt)"
+          else
+            TO="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" --jq .head_sha)"
+          fi
+          [ -n "$TO" ] || { echo "ERROR: no series commit for run $BUILD_RUN_ID"; exit 1; }
+          # a commit of another branch is not in this checkout's history: fetch what is missing, by its sha
+          for C in "$FROM" "$TO"; do
+            git -C engine-series cat-file -e "${C}^{commit}" 2>/dev/null || git -C engine-series fetch --no-tags origin "$C"
+          done
+          if [ -n "$CAND_TAG" ]; then WHAT="release $CAND_TAG"; else WHAT="run $BUILD_RUN_ID"; fi
+          echo "package A/B: published $TAG (series $FROM) against $WHAT (series $TO) ${EXPECT:+(A/A: nothing may change)}" | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir -p out
+          python "$AB" explain --series engine-series --from "$FROM" --to "$TO" --out out/explained.json
+          RED=0
+          for LEG in linux-x86_64 win-x86_64; do
+            set -- published/firefox-*-stealth-"$LEG".*
+            [ "$#" -eq 1 ] && [ -e "$1" ] || { echo "ERROR: expected one published archive of $LEG, found: $*"; exit 1; }
+            PUB="$1"
+            set -- candidate/"$LEG"/firefox-*-stealth-"$LEG".*
+            [ "$#" -eq 1 ] && [ -e "$1" ] || { echo "ERROR: expected one candidate archive of $LEG, found: $*"; exit 1; }
+            python "$AB" list "$PUB" --out "out/published-$LEG.json"
+            python "$AB" list "$1" --out "out/candidate-$LEG.json"
+            # the archives are given with the lists: the content of every changed text file is read from them (its diff, and the proof of build identity)
+            python "$AB" compare "out/published-$LEG.json" "out/candidate-$LEG.json" --published-archive "$PUB" --candidate-archive "$1" $EXPECT $NEWER --rows-at "$TO" \
+              --explained out/explained.json --report "out/report-$LEG.json" --summary "out/summary-$LEG.md" || RED=1
+            { echo "### package A/B, $LEG"; echo '```'; cat "out/summary-$LEG.md"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$RED"
+      - name: Keep the lists and the reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: package-ab${{ matrix.mode == 'tag' && '-aa' || '' }}
+          path: out
+          if-no-files-found: ignore
+          retention-days: 14

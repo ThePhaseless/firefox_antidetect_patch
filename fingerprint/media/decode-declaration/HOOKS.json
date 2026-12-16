@@ -1,0 +1,128 @@
+[
+ {
+  "file": "dom/media/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"TestStealthMediaDeclaration.cpp\"]  # STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "test": "gtest:StealthMediaDeclaration.SupportsAsyncAnswersFromTheDeclaration"
+ },
+ {
+  "file": "dom/media/mediacapabilities/MediaCapabilities.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthMediaDeclaration.h\"  // STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "test": "gtest:StealthMediaDeclaration.DecodingInfoOfAFileAnswersFromTheDeclaration",
+  "quiet_anchor_why": {
+   "kind": "only-place",
+   "why": "An include of ours sits in a block of its own after Mozilla's include block. The only file-scope place after that block is the blank line before `namespace mozilla::dom {`; every quieter place is inside Mozilla's include block (C8) or inside the namespace, where our header's declarations would land in the wrong scope."
+  }
+ },
+ {
+  "file": "dom/media/mediacapabilities/MediaCapabilities.cpp",
+  "function": "static bool IsSWEncodeSmooth(const CodecType aCodec,",
+  "kind": "add",
+  "form": "shadow",
+  "line": "  const auto GetNumberOfProcessors = StealthDeclaredNumberOfProcessors;  // STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "test": "gtest:StealthMediaDeclaration.WebrtcAv1EncodeSmoothFollowsTheDeclaredCores",
+  "quiet_anchor_why": {
+   "kind": "only-place",
+   "why": "A shadow sits at the top of its function so that the name is ours for the whole body; the one quieter place (after the validity check of the dimensions, churn 1) is mid-function, outside the place the form allows."
+  }
+ },
+ {
+  "file": "dom/media/mediacapabilities/MediaCapabilities.cpp",
+  "function": "void MediaCapabilities::CreateNonWebRTCDecodingInfo(",
+  "kind": "add",
+  "form": "anchor",
+  "line": "               if (auto d = StealthDeclaredDecodingInfoFor(aConfiguration)) return promise->MaybeResolve(std::move(*d));  // STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "test": "gtest:StealthMediaDeclaration.DecodingInfoOfAFileAnswersFromTheDeclaration",
+  "anchor": "NS_ENSURE_TRUE_VOID(global); (inside the lambda of CreateNonWebRTCDecodingInfo)",
+  "why": "it sits inside a lambda of Mozilla's function, after holder->Complete() and the global check and before the reject test, where `promise` and `aConfiguration` are in scope; the lambda has no head of its own to guard (approved by the pm, media/decode-declaration 1: one line added after NS_ENSURE_TRUE_VOID(global))"
+ },
+ {
+  "file": "dom/media/moz.build",
+  "function": "EXPORTS += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "EXPORTS += [\"StealthMediaDeclaration.h\"]  # STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "test": "gtest:StealthMediaDeclaration.SupportsAsyncAnswersFromTheDeclaration"
+ },
+ {
+  "file": "dom/media/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"StealthMediaDeclaration.cpp\"]  # STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "test": "gtest:StealthMediaDeclaration.SupportsAsyncAnswersFromTheDeclaration"
+ },
+ {
+  "file": "dom/media/platforms/PDMFactory.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthMediaDeclaration.h\"  // STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "test": "gtest:StealthMediaDeclaration.SupportsAndSupportsAsyncAgree"
+ },
+ {
+  "file": "dom/media/platforms/PDMFactory.cpp",
+  "function": "DecodeSupportSet PDMFactory::Supports(",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (DecodeSupportSet declared; StealthDeclaredDecodeSupportFor(aParams, &declared)) return declared;  // STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "test": "gtest:StealthMediaDeclaration.SupportsAndSupportsAsyncAgree"
+ },
+ {
+  "file": "dom/media/platforms/PDMFactory.cpp",
+  "function": "RefPtr<PDMSupportsDecoderPromise> PDMFactory::SupportsAsync(",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (auto declared = StealthDeclaredDecodeSupportAsyncFor(aParams)) return declared;  // STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "test": "gtest:StealthMediaDeclaration.SupportsAsyncAnswersFromTheDeclaration"
+ },
+ {
+  "file": "dom/media/webrtc/jsapi/DefaultCodecPreferences.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthMediaDeclaration.h\"  // STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "test": "gtest:StealthMediaDeclaration.DeclaredH264GateIgnoresThePlugin"
+ },
+ {
+  "file": "dom/media/webrtc/jsapi/DefaultCodecPreferences.cpp",
+  "function": "bool DefaultCodecPreferences::SoftwareH264EnabledStatic() {",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (bool declared; StealthDeclaredSoftwareH264(&declared)) return declared;  // STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "test": "gtest:StealthMediaDeclaration.DeclaredH264GateIgnoresThePlugin"
+ },
+ {
+  "file": "dom/media/webrtc/jsapi/DefaultCodecPreferences.cpp",
+  "function": "bool DefaultCodecPreferences::HardwareH264EnabledStatic() {",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (bool declared; StealthDeclaredSoftwareH264(&declared)) return declared;  // STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "test": "gtest:StealthMediaDeclaration.DeclaredH264GateIgnoresThePlugin"
+ },
+ {
+  "file": "dom/media/webrtc/libwebrtcglue/WebrtcVideoCodecFactory.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthMediaDeclaration.h\"  // STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "test": "gtest:StealthMediaDeclaration.EncodeSupportAnswersFromTheDeclaration"
+ },
+ {
+  "file": "dom/media/webrtc/libwebrtcglue/WebrtcVideoCodecFactory.cpp",
+  "function": "WebrtcVideoEncoderFactory::SupportsCodec(const EncoderConfig& aConfig) {",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (auto declared = StealthDeclaredWebrtcEncodeSupport(aConfig)) return declared;  // STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "test": "gtest:StealthMediaDeclaration.EncodeSupportAnswersFromTheDeclaration",
+  "quiet_anchor_why": {
+   "kind": "only-place",
+   "why": "A guard is the first statement of WebrtcVideoEncoderFactory::SupportsCodec: any later line lets Mozilla's body run first, and every other line of the function is as busy."
+  }
+ }
+]

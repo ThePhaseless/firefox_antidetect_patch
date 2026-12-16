@@ -58,15 +58,17 @@ bool nsWindow::StealthMakeFullScreenWithoutWM(bool aFullScreen) {
   // No window manager stands between the request and the X server, so the
   // window is what was asked for: the widget's own rectangle follows now, as
   // NativeMoveResize does for the windows only we place (popups), and the
-  // ConfigureNotify that arrives later finds nothing to change.
+  // ConfigureNotify that arrives later finds nothing to change. The size mode
+  // is the new one before the listener is told the new size: a fullscreen
+  // window has no frame, so its client area is the screen.
+  mSizeMode = aFullScreen ? nsSizeMode_Fullscreen
+                          : mLastSizeModeBeforeFullscreen;
   Resize(target, true);
   mClientArea.SizeTo(mLastSizeRequest);
   mClientArea.MoveTo(mLastMoveRequest);
   NotifyWindowMoved(mClientArea.TopLeft());
   DispatchResized();
 
-  mSizeMode = aFullScreen ? nsSizeMode_Fullscreen
-                          : mLastSizeModeBeforeFullscreen;
   if (aFullScreen) {
     mSavedBounds->screenRect = target;
   }

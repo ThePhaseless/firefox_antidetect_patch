@@ -11,11 +11,11 @@
 // file unchanged. The bundle itself (manifest, mapped files) is
 // StealthBundleFontList.
 //
-// Hooks that stay inline in gfxFcPlatformFontList.cpp, because each is a
-// condition on a Mozilla member and there is nothing to move. Their comments,
-// which used to sit in that file, are here:
+// Hooks of gfxFcPlatformFontList.cpp that are a condition on a Mozilla member
+// (each is one line there, a call to a function declared below). Their
+// comments, which used to sit in that file, are here:
 //
-//  - AddPatternToFontList: `if (!aFontFamily) return;`
+//  - AddPatternToFontList: StealthDropPatternWithoutFamily(aFontFamily)
 //
 //    Stealth bundle-only: drop every pattern that arrives while aFontFamily is
 //    still null. aFontFamily is null only while the first patterns of an
@@ -32,14 +32,14 @@
 //    differs from lastFamilyName), so the sentence is replaced by the one
 //    above.
 //
-//  - InitFontListForPlatform: `if (mStealthBundleOnly) return NS_OK;`
+//  - InitFontListForPlatform: StealthSkipsSystemFontSet(this)
 //
 //    Stealth bundle-only: skip the host system-font enumeration entirely; only
 //    the app-bundled set (processed just before the hook) populates the list,
 //    so no host font enters.
 //
-//  - FindAndAddFamiliesLocked: `if (mStealthBundleOnly)` and the call to the
-//    base class.
+//  - FindAndAddFamiliesLocked: StealthBundleOnly() and the call to the base
+//    class.
 //
 //    STEALTH: no host fontconfig in name resolution, at all.
 //
@@ -76,7 +76,7 @@
 //    the tree; StealthDeclaredGenericFont is the function that does what the
 //    sentence describes.)
 //
-//  - AddGenericFonts: `usePrefFontList || mStealthBundleOnly`
+//  - AddGenericFonts: StealthUsePrefFontList(this, usePrefFontList)
 //
 //    when pref fonts exist, use standard pref font lookup. Stealth: also force
 //    this path when bundle-only, so the CSS generics resolve via the base-class
@@ -91,6 +91,8 @@
 #include <string>
 
 #include "SharedFontList.h"
+#include "StealthFcEmptyConfig.h"
+#include "StealthFontListHooks.h"
 #include "gfxFcPlatformFontList.h"
 #include "mozilla/AlreadyAddRefed.h"
 
@@ -98,46 +100,54 @@
 // StealthCreateBundleFontEntry right after it builds the entry with the
 // data-font constructor of gfxFontconfigFontEntry, which stays Mozilla's.
 //
-// STEALTH: `aFile`/`aIndex` sono il file da cui quella faccia viene, quando
-// ce n'e' uno. Per un font scaricato da una pagina non c'e' e restano vuoti,
-// che e' il comportamento upstream; per le facce del nostro bundle c'e', e
-// dichiararlo evita che WebRender riceva i BYTE al posto del percorso. Vedi
-// `70-known-bugs.md` [B154]: erano 65,9 MB nel processo padre.
+// STEALTH: `aFile`/`aIndex` are the file that face comes from, when there is
+// one. For a font downloaded by a page there is none and they stay empty,
+// which is the upstream behavior; for the faces of our bundle there is one, and
+// declaring it keeps WebRender from receiving the BYTES instead of the path.
+// See known bug B154: it was 65.9 MB in the parent process.
 void StealthDeclareFontFile(FcPattern* aPattern, const char* aFile,
                             int aIndex);
-
-// The .ttc face index of aFace (face_index & 0x7FFF), 0 when there is no face.
-uint32_t StealthTableFaceIndex(mozilla::gfx::SharedFTFace* aFace);
-
-// gfxFontEntry::GetHBFace() (the base implementation, not the override) as a
-// referenced hb_face_t.
-hb_face_t* StealthBaseHBFaceRef(gfxFontEntry* aEntry);
-
-// hb_face_reference_table on aEntry->GetHBFace() (virtual). Returns the table
-// blob, possibly the empty blob, exactly as hb_face_reference_table does.
-hb_blob_t* StealthHBFaceTable(gfxFontEntry* aEntry, uint32_t aTableTag);
 
 // Writes zoom.stealth.text.freetype_hintstyle (FC_HINT_STYLE + FC_HINTING) and
 // zoom.stealth.text.freetype_antialias (FC_ANTIALIAS) into the render pattern.
 // Must run before PrepareFontOptions.
 void StealthDeclareTextOptions(FcPattern* aPattern);
 
-// Called in gfxFontconfigFontEntry::CreateFontInstance right after Mozilla's
-// `if (!face->GetFontData())` block. When that block left aFile empty (a face made
-// from data) and the PATTERN names a file (FC_FILE and FC_INDEX), sets aFile
-// and aIndex from it. Otherwise touches nothing: a face from data with no file
-// keeps the empty name, as upstream.
-void StealthDeclaredFontFile(FcPattern* aPattern, std::string& aFile,
-                             int& aIndex);
+// The body of gfxFcPlatformFontList::UpdateSystemFontOptions, for every
+// process mode (headless included): the system font options come from the
+// declaration, and neither GDK nor Xft is asked.
+//  - antialias: CAIRO_ANTIALIAS_NONE when zoom.stealth.text.freetype_antialias
+//    is 0; otherwise SUBPIXEL for an RGB or BGR pixel geometry, GRAY for FLAT;
+//  - subpixel order: gfx.font_rendering.cleartype_params.pixel_structure, the
+//    DWRITE_PIXEL_GEOMETRY the Windows engine reads (0 FLAT: default order,
+//    1 RGB, 2 BGR);
+//  - hint style: CAIRO_HINT_STYLE_DEFAULT, the declared one is in the pattern
+//    (StealthDeclareTextOptions);
+//  - LCD filter: none declared, so Mozilla's default stays.
+// With no pixel geometry declared (-1) the options are the cairo defaults. The
+// options go through Mozilla's own UpdateSystemFontOptionsFromIpc, so
+// Factory::SetSubpixelOrder is Mozilla's SetSubpixelOrderFromCairo on them.
+// Returns whether the options changed, as UpdateSystemFontOptions does.
+bool StealthUpdateSystemFontOptions(gfxFcPlatformFontList* aList);
 
-// Called in the same function right after mUnscaledFontCache.Add. When Mozilla
-// built the path-less UnscaledFont (it chooses on GetFontData()) but aFile names
-// the file, replaces aFont with one built on the path and adds that to the
-// entry's cache. aFile is moved from then.
-void StealthPreferFileUnscaledFont(
-    gfxFontconfigFontEntry* aEntry,
-    RefPtr<mozilla::gfx::UnscaledFontFontconfig>& aFont, std::string& aFile,
-    int aIndex, mozilla::gfx::SharedFTFace* aFace);
+// The body of gfxFcPlatformFontList::GetDefaultFontForPlatform: the family of
+// the declared row "-moz-default" of zoom.stealth.fonts.generics for the
+// language group, looked up in the font list. FontFamily() when no row matches
+// or the family is not in the list: Mozilla's last resort (the first family of
+// the list) then applies.
+FontFamily StealthDefaultFontForPlatform(
+    gfxFcPlatformFontList* aList,
+    FontVisibilityProvider* aFontVisibilityProvider, nsAtom* aLanguage);
+
+// AddPatternToFontList: true when the pattern arrives with no family (see the
+// comment above). InitFontListForPlatform: true under bundle-only, when only
+// the app-bundled set (processed just before the hook) populates the list.
+// The Core takes the flag as a value so a test can see the answer of stock
+// Firefox.
+bool StealthDropPatternWithoutFamily(
+    const RefPtr<gfxFontconfigFontFamily>& aFamily);
+bool StealthSkipsSystemFontSetCore(bool aBundleOnly);
+bool StealthSkipsSystemFontSet(const gfxPlatformFontList* aList);
 
 // Bundle-only: builds the shared family list and, eagerly (Linux builds faces
 // eagerly), the faces of every family from the manifest, so no fontconfig
@@ -146,11 +156,22 @@ void StealthPreferFileUnscaledFont(
 // the null test, as the code it replaces did.
 bool StealthPopulateSharedList(mozilla::fontlist::FontList* aList);
 
+// The hook of InitSharedFontListForPlatform: under bundle-only, the shared list
+// is built from the manifest; when it is built, returns true and the function
+// returns.
+bool StealthPopulateSharedList(gfxFcPlatformFontList* aList);
+
 // Bundle-only CreateFontEntry: instantiates the face from its bundle file via
 // FreeType and wires it back to its shared-list face. Null when the file cannot
 // be read or the face cannot be opened.
 already_AddRefed<gfxFontEntry> StealthCreateBundleFontEntry(
     mozilla::fontlist::Face* aFace, const mozilla::fontlist::Family* aFamily,
     mozilla::fontlist::FontList* aList);
+
+// The hook of gfxFcPlatformFontList::CreateFontEntry: the same, with the list
+// read from the font list.
+already_AddRefed<gfxFontEntry> StealthCreateBundleFontEntry(
+    gfxFcPlatformFontList* aList, mozilla::fontlist::Face* aFace,
+    const mozilla::fontlist::Family* aFamily);
 
 #endif  // GFX_STEALTHFCFONTLIST_H

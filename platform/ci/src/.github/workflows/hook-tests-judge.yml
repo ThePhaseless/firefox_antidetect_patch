@@ -1,0 +1,307 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# hook-tests-judge.yml: every test a HOOKS.json names exists in the results of this run and passed. Called by release.yml (`hook-tests-judge`,
+# and `hook-tests-judge-reuse` for a run that reused a green build), after the gate and the gtests; it reads the run's own artifacts and nothing else.
+#
+# THE REGISTRIES OF REGRESSION TESTS (ci-14) are judged here too, by the same job and so by the same `publish` that waits for it: every row of the core's, the
+# wrapper's and the series' registry of main, for each system the row names, has a result in this candidate's junit and passed (a missing result, a failure, a skip
+# or a rerun is red). The checker is the core's main (scripts/ci_regressions.py, with ci_skips.py beside it), the registries are each repository's main: the judge
+# and the list are never the branch being judged. A registry that main does not have yet is said with a warning and skipped (the first merge ends this); a checkout or
+# a download that fails is red, never an absent registry.
+# A row is judged only when it is DUE: its fix commit is contained in the commit of its repository that this run uses (`--due-in OWNER/REPO=CHECKOUT`: the core at the
+# run's core_ref, the wrapper at the plan's wrapper_commit, the series at this commit, each a clone with the whole history and no blobs: an ancestry needs commits only). A due row with no passed
+# result is red; a row that is not due is listed by name and not counted; an ancestry that cannot be read, and a fix commit that does not exist, are red. Main's checker
+# that does not know `--due-in` yet cannot say which rows are due: the step says so and is RED (without the option the core's rows are red by construction), until the core
+# branch that adds it is merged.
+#
+# THE JUDGE IS MAIN'S, not the candidate's: a candidate that edits tools/hook_tests_judge.py does not judge itself. Main has no judge yet: the job says so and
+# FAILS (closed), and the candidate's own copy never runs in its place. Only the list (the HOOKS.json of the series, this commit) and the table of suites
+# that do not exist on a platform (gtest_run.py's NOT_ON, data) are the candidate's. The judge is a tool of the series (tools/hook_tests_judge.py) and its cases are the series' (tools/tests/test_hook_tests_judge.py); the structure of this job is held by scripts/ci/test_hook_tests_judge_job.py.
+# ─────────────────────────────────────────────────────────────────────────────
+name: hook-tests-judge
+
+on:
+  workflow_call:
+    inputs:
+      gtests:
+        description: "'true' when the run ran the gtests (the plan's)"
+        type: string
+        required: true
+      gtest_filter:
+        description: the gtest filter of the run (the plan's)
+        type: string
+        required: true
+      reuse_run_id:
+        description: the run whose gtest reports are this tree's, when this run reused a green build; empty otherwise
+        type: string
+        default: ''
+      core_ref:
+        description: the core the run uses (the plan's), the commit of the core that a regression row is due in (ci-14)
+        type: string
+        required: true
+      wrapper_commit:
+        description: the wrapper commit the run uses (the plan's), the commit of the wrapper that a regression row is due in (ci-14)
+        type: string
+        required: true
+
+jobs:
+  judge:
+    name: hook-tests-judge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # `actions: read` for the gtest reports of the run a reuse found.
+    permissions: { actions: read, contents: read }
+    steps:
+      - name: The series (this repository, this commit), with the list of named tests
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { path: .series, fetch-depth: 1 }
+      - name: The series on main (the judge)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          path: .series-main
+          fetch-depth: 1
+          sparse-checkout: tools
+      - name: The gate's verdicts, with the junit of the wrapper legs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: result-*
+          path: results
+      # The gtests of this run, or of the run a reuse found: they are that tree's. Each report is downloaded by its artifact's name, never by a pattern: with a
+      # run-id the action lists the run's artifacts through the REST API, one page of 100, and a run has more (run 45381665911: gtest-reports-win-x86_64 was not
+      # on the page and 189 hook tests went red though the win gtests had passed). By name, the files land in the folder of the artifact, which is the layout
+      # the judge reads: gtest-reports/gtest-reports-<leg>/.
+      - name: The gtest reports of the linux leg
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gtest-reports-linux-x86_64
+          path: gtest-reports/gtest-reports-linux-x86_64
+          run-id: ${{ inputs.reuse_run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: The gtest reports of the win leg
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gtest-reports-win-x86_64
+          path: gtest-reports/gtest-reports-win-x86_64
+          run-id: ${{ inputs.reuse_run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: The junit of Juggler's tests (and of any other kind of test a leg keeps as junit-*)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: junit-*
+          path: junit
+      # The core's regression tests ran in the gate, one junit part per leg (gate.yml: junitpart-regressions-core-<leg>, a part and not junit-*: the judge below reads
+      # every junit-* folder by its name and refuses a kind it does not know). Of this run, the gate's or the reuse gate's.
+      - name: The junit of the core's regression tests, one part per leg
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: junitpart-regressions-core-*
+          path: regressions-core
+          merge-multiple: true
+      # The series' own rows ran in checks.yml, one part per system (jobs regressions-prove-<os>: junitpart-regressions-series-<os>, <os>.xml), node ids the rows' own.
+      - name: The junit of the series' regression rows, one part per system
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: junitpart-regressions-series-*
+          path: regressions-series
+          merge-multiple: true
+      # The core's own e2e tests ran in the gate on the candidate binary, one part per leg: <leg>.xml and <leg>.collected (the node ids the leg collected; gate.yml, junitpart-core-e2e-<leg>).
+      - name: The junit of the core's e2e tests on the candidate binary, one part per leg
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: junitpart-core-e2e-*
+          path: core-e2e
+          merge-multiple: true
+      - name: Core's main (the checker of the regression registries, and the core's registry)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: oss-invisible/core
+          ref: main
+          path: .core-main
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/ci_regressions.py
+            scripts/ci_skips.py
+            ci/regressions.json
+            ci/allowed-skips.json
+            /tests/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # The commits each repository's rows are due in: the core at the core the run uses, the wrapper at the commit the plan resolved, the series at this commit. Whole
+      # history, no blobs (an ancestry needs the commits only), so each is seconds.
+      - name: The core at the core of this run (its history, for the rows that are due)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: oss-invisible/core
+          ref: ${{ inputs.core_ref }}
+          path: .due/core
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: ci/regressions.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: The wrapper at the commit of this run (its history, for the rows that are due)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: oss-invisible/playwright
+          ref: ${{ inputs.wrapper_commit }}
+          path: .due/playwright
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: ci/regressions.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: The series at this commit (its history, for the rows that are due)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          path: .due/series
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: tools/regressions.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: The wrapper's main (its registry)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: oss-invisible/playwright
+          ref: main
+          path: .wrapper-main
+          fetch-depth: 1
+          sparse-checkout: ci/regressions.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # Per system, one folder with every junit of the run that belongs to it: the wrapper's legs (result-<suite>-<os>), the gtest reports and the xpcshell and cargo junit of
+      # its leg, the core's part, and (linux only: the `checks` job and package-ab run there) the junit of Juggler's tests and of the series' python tests. The core's
+      # registry is read under the prefix core/ (its ids are tests/..., the wrapper's too: the junit of the core is written from a folder that has the core at core/).
+      - name: Every regression test of every registry ran in this candidate and passed, on each system
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          checker=.core-main/scripts/ci_regressions.py
+          for needed in "$checker" .core-main/scripts/ci_skips.py; do
+            if [ ! -f "$needed" ]; then
+              echo "::error::main of oss-invisible/core has no $needed: the regression tests cannot be judged, and the candidate's own copy does not judge itself"
+              exit 1
+            fi
+          done
+          if ! grep -q -e '--due-in' "$checker"; then
+            echo "::error::the checker of main of oss-invisible/core does not know --due-in yet: the rows cannot be judged as due in the core, the wrapper and the series this run uses, and without it the core's rows are red by construction (the first merge of the core branch that adds the option ends this)"
+            exit 1
+          fi
+          due=(--due-in oss-invisible/core=.due/core --due-in oss-invisible/playwright=.due/playwright --due-in oss-invisible/firefox_antidetect_patch=.due/series)
+          registries=()
+          add() { # the repository, the registry's file, the prefix its ids are looked up under (with the =), and `required` or `debt`
+            if [ -f "$2" ]; then
+              registries+=(--registry "$2$3")
+            elif [ "$4" = "debt" ]; then
+              # A repository that has no registry yet is a named debt, not a pass: it is said on every run until its registry exists, and then its word becomes `required`.
+              echo "::warning::the wrapper has no regression registry yet ($1: $2): BACKLOG, first wrapper PR after the unfreeze"
+              echo "the wrapper has no regression registry yet ($1: $2): BACKLOG, first wrapper PR after the unfreeze" >> "$GITHUB_STEP_SUMMARY"
+            else
+              # ci-14: a registry that is `required` and missing is a main that lost it (or a checkout that failed): the candidate is refused.
+              echo "::error::main of $1 has no registry of regression tests ($2): the candidate cannot be judged; restore the file on main of $1 (it is never removed: the registry only grows)"
+              echo "main of $1 has no registry of regression tests ($2): the candidate cannot be judged" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          }
+          add oss-invisible/core .core-main/ci/regressions.json =core/ required
+          add oss-invisible/playwright .wrapper-main/ci/regressions.json "" debt
+          add "$GITHUB_REPOSITORY" .series-main/tools/regressions.json "" required
+          rm -rf regressions
+          for os in linux windows; do mkdir -p "regressions/$os"; done
+          # the wrapper's legs, by the system in the artifact's name
+          for d in results/result-*-linux; do cp -R "$d" "regressions/linux/$(basename "$d")"; done
+          for d in results/result-*-windows; do cp -R "$d" "regressions/windows/$(basename "$d")"; done
+          # the gtest reports and the junit of the legs that keep one per leg
+          [ ! -d gtest-reports/gtest-reports-linux-x86_64 ] || cp -R gtest-reports/gtest-reports-linux-x86_64 regressions/linux/
+          [ ! -d gtest-reports/gtest-reports-win-x86_64 ] || cp -R gtest-reports/gtest-reports-win-x86_64 regressions/windows/
+          for kind in xpcshell cargo; do
+            [ ! -d "junit/junit-$kind/linux-x86_64" ] || cp -R "junit/junit-$kind/linux-x86_64" "regressions/linux/junit-$kind"
+            [ ! -d "junit/junit-$kind/win-x86_64" ] || cp -R "junit/junit-$kind/win-x86_64" "regressions/windows/junit-$kind"
+          done
+          for kind in node py; do
+            [ ! -d "junit/junit-$kind" ] || cp -R "junit/junit-$kind" "regressions/linux/junit-$kind"
+          done
+          # the core's part of each leg
+          [ ! -f regressions-core/linux-x86_64.xml ] || cp regressions-core/linux-x86_64.xml regressions/linux/core-regressions.xml
+          [ ! -f regressions-core/win-x86_64.xml ] || cp regressions-core/win-x86_64.xml regressions/windows/core-regressions.xml
+          # the series' rows, run from the series' root on each system by checks.yml
+          [ ! -f regressions-series/linux.xml ] || cp regressions-series/linux.xml regressions/linux/series-regressions.xml
+          [ ! -f regressions-series/windows.xml ] || cp regressions-series/windows.xml regressions/windows/series-regressions.xml
+          rc=0
+          for os in linux windows; do
+            python3 "$checker" candidate "${registries[@]}" "${due[@]}" --junit-dir "regressions/$os" --os "$os" || rc=1
+          done
+          exit "$rc"
+      # THE CORE'S E2E TESTS ON THE CANDIDATE BINARY, judged by the core's own skip judge (ci-13: nothing counts as passed that did not pass), the judge and the list of main: scripts/ci_skips.py
+      # and ci/allowed-skips.json of the core's main, never of the branch (and the core's tests/ of main beside them: a row names a test file, which has to exist under --root). The gate ran
+      # every test of its selection and deselected none: a test that only one system can run is a skip on the other, and a skip is green only through a row of the list for that system. Per
+      # leg: no failure, no error, no rerun, no skip that no row excuses, every id the gate collected has a result in the junit, and as many tests passed as were collected less the ids a row
+      # of the list excuses on this system (the exact count: ci_skips.py's own matching decides which). A leg with no junit or no collection is red: an absent part is not a pass.
+      - name: The core's e2e tests passed on the candidate binary, on each system, every skip excused by main's list
+        shell: bash
+        run: |
+          set -uo pipefail
+          for needed in .core-main/scripts/ci_skips.py .core-main/ci/allowed-skips.json .core-main/tests; do
+            if [ ! -e "$needed" ]; then
+              echo "::error::main of oss-invisible/core has no $needed: the core's e2e tests cannot be judged, and the candidate's own copy does not judge itself"
+              exit 1
+            fi
+          done
+          rc=0
+          for row in linux-x86_64:linux win-x86_64:windows; do
+            leg="${row%%:*}"; os="${row##*:}"
+            if [ ! -f "core-e2e/$leg.xml" ] || [ ! -f "core-e2e/$leg.collected" ]; then
+              echo "::error::the gate left no junit or no collection of the core's e2e tests for $leg (core-e2e/$leg.xml, core-e2e/$leg.collected): nothing says they passed"
+              rc=1
+              continue
+            fi
+            floor="$(python3 - "$leg" "$os" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, ".core-main/scripts")
+          import ci_skips
+          leg, os_name = sys.argv[1:3]
+          root = Path(".core-main")
+          rows, problems = ci_skips.read_rows(".core-main/ci/allowed-skips.json", root)
+          cases, more = ci_skips.read_junits(["core-e2e/%s.xml" % leg], root)
+          ids = [l.strip() for l in open("core-e2e/%s.collected" % leg, encoding="utf-8") if l.strip()]
+          ran = {c.nodeid for c in cases}
+          missing = [i for i in ids if i not in ran]
+          if problems or more or missing or not ids:
+              for line in problems + more:
+                  print(line, file=sys.stderr)
+              for i in missing:
+                  print("FAIL %s: the gate collected it and the junit has no result for it" % i, file=sys.stderr)
+              if not ids:
+                  print("FAIL %s: the gate collected no test" % leg, file=sys.stderr)
+              sys.exit(1)
+
+          class Id:
+              def __init__(self, nodeid):
+                  self.nodeid = nodeid
+                  self.file = nodeid.split("::", 1)[0]
+
+          excused = [i for i in ids if any(ci_skips._matches(r, Id(i), os_name, "3.11") for r in rows)]
+          print(len(ids) - len(excused))
+          PY
+            )" || { rc=1; continue; }
+            echo "$leg: the core's e2e tests, $floor must pass"
+            python3 .core-main/scripts/ci_skips.py judge --junit "core-e2e/$leg.xml" --allowed .core-main/ci/allowed-skips.json --os "$os" --python 3.11 --min-tests "$floor" --root .core-main || rc=1
+          done
+          exit "$rc"
+      - name: Every named test exists in this run and passed
+        shell: bash
+        env:
+          GTESTS: ${{ inputs.gtests }}
+          GTEST_FILTER_INPUT: ${{ inputs.gtest_filter }}
+        run: |
+          JUDGE=.series-main/tools/hook_tests_judge.py
+          if [ ! -f "$JUDGE" ]; then
+            SAID="main of ${GITHUB_REPOSITORY} has no tools/hook_tests_judge.py yet: the named hook tests cannot be judged, and the candidate's own copy does not judge itself (the first merge to main ends this)"
+            echo "::error::$SAID"
+            echo "**$SAID**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          python3 "$JUDGE" --series .series --results results --gtest-reports gtest-reports --junit junit             --gtest-filter "$GTEST_FILTER_INPUT" --gtests "$GTESTS"             --gtest-run .series/platform/ci/src/scripts/ci/gtest_run.py

@@ -1,0 +1,301 @@
+[
+ {
+  "file": "dom/base/nsContentUtils.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthJugglerEventId.h\"  // STEALTH-HOOK(automation/input)",
+  "test": "wrapper:tests/test_a_pointer_event_is_handled_before_the_call_returns_e2e.py::test_each_pointer_call_answers_after_the_page_handled_its_event"
+ },
+ {
+  "file": "dom/base/nsContentUtils.cpp",
+  "function": "Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  StealthSetJugglerId(mouseOrPointerEvent, aMouseEventData.mJugglerEventId);  // STEALTH-HOOK(automation/input)",
+  "test": "wrapper:tests/test_a_pointer_event_is_handled_before_the_call_returns_e2e.py::test_each_pointer_call_answers_after_the_page_handled_its_event",
+  "anchor": "mouseOrPointerEvent.mButton = aMouseEventData.mButton;",
+  "why": "the id of the synthesized event belongs on the event Mozilla has just begun to fill (mouseOrPointerEvent); it does not exist at the top of SynthesizeMouseEvent, so no guard or wrap there can reach it"
+ },
+ {
+  "file": "dom/base/nsContentUtils.cpp",
+  "function": "Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    StealthJugglerNotAsyncSynthesized(mouseOrPointerEvent);  // STEALTH-HOOK(automation/input)",
+  "test": "wrapper:tests/test_a_pointer_event_is_handled_before_the_call_returns_e2e.py::test_each_pointer_call_answers_after_the_page_handled_its_event",
+  "anchor": "mouseOrPointerEvent.mFlags.mIsAsyncSynthesizedForTests = aOptions.mIsDOMEventSynthesized;",
+  "why": "it takes back the flag Mozilla has just set, so it runs right after that assignment, inside the `if (aOptions.mToWindow)` block, before the event is dispatched"
+ },
+ {
+  "file": "dom/base/nsDOMWindowUtils.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthJugglerInput.h\"  // STEALTH-HOOK(automation/input)",
+  "test": "wrapper:tests/test_a_pointer_event_is_handled_before_the_call_returns_e2e.py::test_each_pointer_call_answers_after_the_page_handled_its_event"
+ },
+ {
+  "file": "dom/events/EventStateManager.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthDragGesture.h\"  // STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthDragGesture.ThePressOfJugglerDecidesWhichMovesContinueTheGesture"
+ },
+ {
+  "file": "dom/events/EventStateManager.cpp",
+  "function": "void EventStateManager::BeginTrackingDragGesture(",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  StealthDragGestureBegin(mGestureDownFromJuggler, aMouseDownOrTouchDragEvent);  // STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthDragGesture.ThePressOfJugglerDecidesWhichMovesContinueTheGesture",
+  "anchor": "mGestureDownButton = aMouseDownOrTouchDragEvent.mButton;",
+  "why": "a notice at the top would also run when the early return on a null mWidget leaves without starting a gesture, and would overwrite the flag of a gesture already being tracked; the flag belongs with the gesture fields set after that return"
+ },
+ {
+  "file": "dom/events/EventStateManager.cpp",
+  "function": "void EventStateManager::GenerateDragGesture(",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  if (StealthSkipDragGesture(mGestureDownFromJuggler, aMouseOrTouchOrPointerEvent)) return;  // STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthDragGesture.ThePressOfJugglerDecidesWhichMovesContinueTheGesture",
+  "anchor": "if (!IsTrackingDragGesture()) { return; }",
+  "why": "the decision applies only while a gesture is tracked: a guard at the top would decide before the IsTrackingDragGesture check, and the return comes from the middle of the function"
+ },
+ {
+  "file": "dom/events/EventStateManager.h",
+  "function": "class EventStateManager : public nsSupportsWeakReference, public nsIObserver {",
+  "kind": "add",
+  "form": "member",
+  "line": "  bool mGestureDownFromJuggler = false;  // STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthDragGesture.ThePressOfJugglerDecidesWhichMovesContinueTheGesture"
+ },
+ {
+  "file": "dom/interfaces/base/nsIDOMWindowUtils.idl",
+  "function": "interface nsIDOMWindowUtils : nsISupports {",
+  "kind": "add",
+  "form": "member",
+  "line": "  readonly attribute boolean stealthEngineActive;  // STEALTH-HOOK(automation/input)",
+  "test": "node:juggler/tests/a_select_search_blur_keeps_the_windows_ignorekeys.test.mjs#with the engine on, the search field blur gives shortcuts on every platform"
+ },
+ {
+  "file": "dom/interfaces/base/nsIDOMWindowUtils.idl",
+  "function": "interface nsIDOMWindowUtils : nsISupports {",
+  "kind": "add",
+  "form": "member",
+  "line": "  boolean jugglerRollupForWheel(in float aX, in float aY);  // STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthJugglerRollup.AWheelOutsideIsConsumedAndRollsNothingUpWhenThePopupDoesNotRollUpOnIt"
+ },
+ {
+  "file": "dom/interfaces/base/nsIDOMWindowUtils.idl",
+  "function": "interface nsIDOMWindowUtils : nsISupports {",
+  "kind": "add",
+  "form": "member",
+  "line": "  [can_run_script] unsigned long jugglerSendMouseEvent(in AString aType, in float aX, in float aY, in long aButton, in long aClickCount, in long aModifiers, in boolean aIgnoreRootScrollFrame, in float aPressure, in unsigned short aInputSourceArg, in boolean aIsDOMEventSynthesized, in boolean aIsWidgetEventSynthesized, in long aButtons, in unsigned long aIdentifier, in double aLatency);  // STEALTH-HOOK(automation/input)",
+  "test": "wrapper:tests/test_a_pointer_event_is_handled_before_the_call_returns_e2e.py::test_each_pointer_call_answers_after_the_page_handled_its_event"
+ },
+ {
+  "file": "dom/interfaces/base/nsIDOMWindowUtils.idl",
+  "function": "interface nsIDOMWindowUtils : nsISupports {",
+  "kind": "add",
+  "form": "member",
+  "line": "  [can_run_script] unsigned long jugglerSendDragEvent(in AString aType, in float aX, in float aY, in long aModifiers, in long aButtons);  // STEALTH-HOOK(automation/input)",
+  "test": "node:juggler/tests/a_juggler_drag_is_one_session_owned_by_the_parent.test.mjs#the idl declares the door with an id to return, and the drag service attribute exists"
+ },
+ {
+  "file": "dom/ipc/CoalescedMouseData.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthJugglerCoalesce.h\"  // STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthJugglerCoalesce.TheLastIdFoldedInWins"
+ },
+ {
+  "file": "dom/ipc/CoalescedMouseData.cpp",
+  "function": "void CoalescedMouseData::Coalesce(const WidgetMouseEvent& aMouseOrPointerEvent,",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    StealthCoalesceJugglerEventId(*mCoalescedInputEvent, aMouseOrPointerEvent);  // STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthJugglerCoalesce.TheLastIdFoldedInWins",
+  "anchor": "mCoalescedInputEvent->mPressure = aMouseOrPointerEvent.mPressure;",
+  "why": "only the else branch has a coalesced event: a call at the top would dereference null on the first event of a run"
+ },
+ {
+  "file": "dom/ipc/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"TestStealthDragGesture.cpp\", \"TestStealthJugglerCoalesce.cpp\", \"TestStealthMouseEventIPC.cpp\"]  # STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthDragGesture.ThePressOfJugglerDecidesWhichMovesContinueTheGesture",
+  "quiet_anchor_why": {
+   "kind": "only-place",
+   "why": "A moz.build registration goes directly after the closing `]` of the UNIFIED_SOURCES list it registers in, and that list is the churning one: Mozilla edits that list and the lines around it in releases 152 and 157. The other places (after an unrelated list, or at the end of the file) are not the list the line registers in."
+  }
+ },
+ {
+  "file": "dom/ipc/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"TestStealthJugglerRollup.cpp\"]  # STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthJugglerRollup.ALeftPressOutsideRollsUpWithItsPointAndTheConsumeIsHonoured",
+  "quiet_anchor_why": {
+   "kind": "only-place",
+   "why": "A moz.build registration goes directly after the closing `]` of the UNIFIED_SOURCES list it registers in, and that list is the churning one (Mozilla adds and removes gtests there between releases); every other place in the file is outside the list the line registers in."
+  }
+ },
+ {
+  "file": "dom/ipc/gtest/moz.build",
+  "function": "FINAL_LIBRARY = \"xul-gtest\"",
+  "kind": "add",
+  "form": "registration",
+  "line": "LOCAL_INCLUDES += [\"/dom/events\"]  # STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthDragGesture.ThePressOfJugglerDecidesWhichMovesContinueTheGesture"
+ },
+ {
+  "file": "dom/ipc/gtest/moz.build",
+  "function": "FINAL_LIBRARY = \"xul-gtest\"",
+  "kind": "add",
+  "form": "registration",
+  "line": "LOCAL_INCLUDES += [\"/dom/base\"]  # STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthJugglerRollup.ALeftPressOutsideRollsUpWithItsPointAndTheConsumeIsHonoured"
+ },
+ {
+  "file": "layout/base/PresShell.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthJugglerAck.h\"  // STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthJugglerMouseAck.AnEventWithAnIdIsAckedOnceWhenTheScopeEnds"
+ },
+ {
+  "file": "layout/base/PresShell.cpp",
+  "function": "nsresult PresShell::HandleEvent(nsIFrame* aFrameForPresShell,",
+  "kind": "add",
+  "form": "scope",
+  "line": "  StealthJugglerMouseAck jugglerMouseAck(aGUIEvent);  // STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthJugglerMouseAck.AnEventWithAnIdIsAckedOnceWhenTheScopeEnds"
+ },
+ {
+  "file": "layout/base/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"TestStealthJugglerMouseAck.cpp\"]  # STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthJugglerMouseAck.AnEventWithAnIdIsAckedOnceWhenTheScopeEnds"
+ },
+ {
+  "file": "layout/xul/nsMenuPopupFrame.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthMenuConsume.h\"  // STEALTH-HOOK(automation/input)",
+  "test": "wrapper:tests/test_a_press_on_an_open_select_follows_windows_rollup_e2e.py::test_a_right_press_on_the_anchor_of_an_open_select_closes_it_and_opens_the_context_menu"
+ },
+ {
+  "file": "layout/xul/nsMenuPopupFrame.cpp",
+  "function": "ConsumeOutsideClicksResult nsMenuPopupFrame::ConsumeOutsideClicks() {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    if (StealthWindowsMenuNeverConsumes(ni, parentContent)) return ConsumeOutsideClicks_Never;  // STEALTH-HOOK(automation/input)",
+  "test": "wrapper:tests/test_a_press_on_an_open_select_follows_windows_rollup_e2e.py::test_a_right_press_on_the_anchor_of_an_open_select_closes_it_and_opens_the_context_menu",
+  "anchor": "the `if (ni->Equals(nsGkAtoms::menulist, kNameSpaceID_XUL)) { return ConsumeOutsideClicks_True; }` block of ConsumeOutsideClicks, right before Mozilla's `#if defined(XP_WIN)` block",
+  "why": "it must run after Mozilla's earlier returns (the consumeoutsideclicks attribute and the menulist parent) and before the XP_WIN block, and it reads the function's locals ni and parentContent, which exist only at this point; a guard at the head cannot see them and no expression of Mozilla's can be wrapped for it"
+ },
+ {
+  "file": "toolkit/actors/SelectParent.sys.mjs",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "import { StealthSelectIgnoreKeys, StealthSelectWindowsPopup } from \"resource://gre/modules/StealthSelectKeys.sys.mjs\";  // STEALTH-HOOK(automation/input)",
+  "test": "node:juggler/tests/a_select_search_blur_keeps_the_windows_ignorekeys.test.mjs#the module is registered, and each hook has the shape of its form"
+ },
+ {
+  "file": "toolkit/actors/SelectParent.sys.mjs",
+  "function": "export var SelectParentHelper = {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "      StealthSelectIgnoreKeys(AppConstants.platform == \"win\" ? \"shortcuts\" : \"false\")  // STEALTH-HOOK(automation/input)",
+  "removed": "      AppConstants.platform == \"win\" ? \"shortcuts\" : \"false\"",
+  "test": "node:juggler/tests/a_select_search_blur_keeps_the_windows_ignorekeys.test.mjs#with the engine on, the search field blur gives shortcuts on every platform"
+ },
+ {
+  "file": "toolkit/actors/SelectParent.sys.mjs",
+  "function": "export class SelectParent extends JSWindowActorParent {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    StealthSelectWindowsPopup(popup);  // STEALTH-HOOK(automation/input)",
+  "test": "node:juggler/tests/a_select_search_blur_keeps_the_windows_ignorekeys.test.mjs#with the engine on, the popup at its birth has the attributes of Windows on every platform",
+  "anchor": "the `if (AppConstants.platform == \"win\") {...} else if (SelectParentHelper.disableMacNativeMenu()) {...}` statement in _createMenulist",
+  "why": "Mozilla sets the popup's consumeoutsideclicks and ignorekeys attributes on one platform only, and the Windows attributes must be set after that statement, on the local popup, which exists only inside _createMenulist"
+ },
+ {
+  "file": "toolkit/modules/moz.build",
+  "function": "EXTRA_JS_MODULES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "EXTRA_JS_MODULES += [\"StealthSelectKeys.sys.mjs\"]  # STEALTH-HOOK(automation/input)",
+  "test": "node:juggler/tests/a_select_search_blur_keeps_the_windows_ignorekeys.test.mjs#the module is registered, and each hook has the shape of its form"
+ },
+ {
+  "file": "widget/MouseEvents.h",
+  "function": "class WidgetMouseEventBase : public WidgetInputEvent {",
+  "kind": "add",
+  "form": "member",
+  "line": "  uint32_t mJugglerEventId = 0;  // STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthMouseEventIPC.TheIdSurvivesTheMessage"
+ },
+ {
+  "file": "widget/MouseEvents.h",
+  "function": "class WidgetMouseEventBase : public WidgetInputEvent {",
+  "kind": "add",
+  "form": "member",
+  "line": "    mJugglerEventId = aEvent.mJugglerEventId;  // STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthMouseEventCopy.DuplicateKeepsTheId"
+ },
+ {
+  "file": "widget/moz.build",
+  "function": "SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "EXPORTS.ipc += [\"StealthMouseEventIPC.h\"]  # STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthMouseEventIPC.TheIdSurvivesTheMessage"
+ },
+ {
+  "file": "widget/nsGUIEventIPC.h",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"ipc/StealthMouseEventIPC.h\"  // STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthMouseEventIPC.TheIdSurvivesTheMessage"
+ },
+ {
+  "file": "widget/nsGUIEventIPC.h",
+  "function": "struct ParamTraits<mozilla::WidgetMouseEventBase> {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    WriteParam(aWriter, aParam.mJugglerEventId);  // STEALTH-HOOK(automation/input)",
+  "test": "gtest:StealthMouseEventIPC.TheIdSurvivesTheMessage",
+  "anchor": "WriteParam(aWriter, aParam.mInputSource);",
+  "why": "the id is written after the last field of the block (G30: the last line of a block): at the head it would move in the stream, and the reader of ReadForDerivedClass reads it last"
+ },
+ {
+  "file": "widget/nsGUIEventIPC.h",
+  "function": "struct ParamTraits<mozilla::WidgetMouseEventBase> {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "           StealthReadJugglerEventId(aReader, aResult, ReadParam(aReader, &aResult->mInputSource));  // STEALTH-HOOK(automation/input)",
+  "removed": "           ReadParam(aReader, &aResult->mInputSource);",
+  "test": "gtest:StealthMouseEventIPC.TheIdSurvivesTheMessage"
+ },
+ {
+  "file": "xpcom/reflect/xptinfo/xptinfo.h",
+  "function": "static_assert(sizeof(nsXPTMethodInfo) == 8, \"wrong size\");",
+  "kind": "rewrite",
+  "form": "declared-value",
+  "line": "#  define PARAM_BUFFER_COUNT 15  // STEALTH-HOOK(automation/input)",
+  "removed": "#  define PARAM_BUFFER_COUNT 14",
+  "test": "wrapper:tests/test_a_pointer_event_is_handled_before_the_call_returns_e2e.py::test_each_pointer_call_answers_after_the_page_handled_its_event"
+ }
+]

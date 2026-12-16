@@ -1,70 +1,582 @@
 {
  "modified": [
+  "dom/media/webrtc/jsapi/PeerConnectionImpl.cpp",
+  "dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp",
+  "dom/media/webrtc/transport/ipc/WebrtcTCPSocket.h",
+  "dom/media/webrtc/transport/nr_socket_proxy_config.cpp",
+  "dom/media/webrtc/transport/nr_socket_proxy_config.h",
   "dom/media/webrtc/transport/nr_socket_prsock.cpp",
-  "netwerk/base/nsUDPSocket.cpp"
+  "dom/media/webrtc/transport/nr_socket_prsock.h",
+  "netwerk/base/nsIProxyInfo.idl",
+  "netwerk/base/nsIUDPSocket.idl",
+  "netwerk/base/nsProxyInfo.h",
+  "netwerk/base/nsUDPSocket.cpp",
+  "netwerk/base/nsUDPSocket.h",
+  "netwerk/ipc/PSocketProcess.ipdl",
+  "netwerk/ipc/ProxyConfigLookup.cpp",
+  "netwerk/ipc/ProxyConfigLookupChild.cpp",
+  "netwerk/ipc/SocketProcessChild.h",
+  "netwerk/ipc/SocketProcessParent.cpp",
+  "netwerk/ipc/SocketProcessParent.h",
+  "netwerk/ipc/moz.build",
+  "netwerk/protocol/http/AlternateServices.cpp",
+  "netwerk/protocol/http/DnsAndConnectSocket.cpp",
+  "netwerk/protocol/http/Http3Session.cpp",
+  "netwerk/protocol/http/HttpBaseChannel.cpp",
+  "netwerk/protocol/http/HttpConnectionUDP.cpp",
+  "netwerk/protocol/http/moz.build",
+  "netwerk/socket/moz.build",
+  "netwerk/socket/nsSOCKSIOLayer.cpp",
+  "toolkit/xre/moz.build",
+  "toolkit/xre/nsAppRunner.cpp"
  ],
  "added": {
+  "dom/media/webrtc/transport/StealthNrSocketProxyConfig.inc.h": "100644",
+  "dom/media/webrtc/transport/ipc/StealthWebrtcTcpSocket.h": "100644",
   "dom/media/webrtc/transport/nr_stealth_proxy_udp.h": "100644",
-  "netwerk/base/StealthSocksUdp.cpp": "100644",
-  "netwerk/base/StealthSocksUdp.h": "100644"
+  "dom/media/webrtc/transport/test/gtest/StealthTestProxyKit.cpp": "100644",
+  "dom/media/webrtc/transport/test/gtest/StealthTestProxyKit.h": "100644",
+  "dom/media/webrtc/transport/test/gtest/TestStealthNrSocketBirth.cpp": "100644",
+  "dom/media/webrtc/transport/test/gtest/TestStealthPcProxyConfig.cpp": "100644",
+  "dom/media/webrtc/transport/test/gtest/TestStealthPcUdpProxyKinds.cpp": "100644",
+  "dom/media/webrtc/transport/test/gtest/TestStealthTcpProxyRoad.cpp": "100644",
+  "dom/media/webrtc/transport/test/gtest/TestStealthUdpProxyBirth.cpp": "100644",
+  "juggler/tests/the_udp_of_a_socks5_proxy_is_a_flag_of_its_proxy_info.test.mjs": "100644",
+  "modules/libpref/test/test_stealth_ice_prefs_locked.py": "100644",
+  "netwerk/ipc/StealthDocumentChannel.cpp": "100644",
+  "netwerk/ipc/StealthDocumentChannel.h": "100644",
+  "netwerk/protocol/http/StealthHttp3Socks.cpp": "100644",
+  "netwerk/protocol/http/StealthHttp3Socks.h": "100644",
+  "netwerk/socket/StealthPcUdpProxy.cpp": "100644",
+  "netwerk/socket/StealthPcUdpProxy.h": "100644",
+  "netwerk/socket/nsSOCKSUDPIOLayer.cpp": "100644",
+  "netwerk/socket/nsSOCKSUDPIOLayer.h": "100644",
+  "netwerk/test/gtest/TestStealthHttp3Socks.cpp": "100644",
+  "netwerk/test/gtest/TestStealthLookupLoadInfo.cpp": "100644",
+  "toolkit/xre/StealthIcePrefs.cpp": "100644",
+  "toolkit/xre/StealthIcePrefs.h": "100644"
+ },
+ "sha256": {
+  "dom/media/webrtc/transport/StealthNrSocketProxyConfig.inc.h": "cf3bfc9398c9eb00bbc7d8a88bef02b34b8af707da51c396e4b1e636a1d1ebe8",
+  "dom/media/webrtc/transport/ipc/StealthWebrtcTcpSocket.h": "4bc5a04fe19efa25ede12e26fbf15af415ef4b4679f84d2910427ada0a747ba7",
+  "dom/media/webrtc/transport/nr_stealth_proxy_udp.h": "70bf536eee4de360be53dfe73a19525bb6ac35a020fbd0047f19680d7b9b2bc4",
+  "dom/media/webrtc/transport/test/gtest/StealthTestProxyKit.cpp": "ffb325d74f6fc5a85b385490bd4e1e25fbdf9b50229b9aa4cd07d124ca16f9ed",
+  "dom/media/webrtc/transport/test/gtest/StealthTestProxyKit.h": "1cceaf6371e0a7d0716499de27bd422497bec74486a929ea99b88a2e0f845502",
+  "dom/media/webrtc/transport/test/gtest/TestStealthNrSocketBirth.cpp": "37ec9bf642e10efbcf7cd7e68be6f69e6f09284c2fa1cf3b72702bbc4c7974cd",
+  "dom/media/webrtc/transport/test/gtest/TestStealthPcProxyConfig.cpp": "9c7fd6d7513c4d7e1e3f72834e2f3f13acbc2dcbc0f4159650fbfda5b09749e4",
+  "dom/media/webrtc/transport/test/gtest/TestStealthPcUdpProxyKinds.cpp": "71edde73eb2f4a546d1359b62bf391d991c6950734a262fc309380f8a998b2b7",
+  "dom/media/webrtc/transport/test/gtest/TestStealthTcpProxyRoad.cpp": "59dc19d26480e0fa538c854fdf0d07dc24072bf8630f1f460aeb06d7b3af6397",
+  "dom/media/webrtc/transport/test/gtest/TestStealthUdpProxyBirth.cpp": "ef168713044a2fbf3a713dbd9c7a07506bde020c9950c36533db521995aa42cc",
+  "juggler/tests/the_udp_of_a_socks5_proxy_is_a_flag_of_its_proxy_info.test.mjs": "1c69be9ab99644dc1eb4806a5a395a85cb7ff3ad5b89259452e45da2884ce68f",
+  "modules/libpref/test/test_stealth_ice_prefs_locked.py": "6a37eadb451082a1ac1ea2dc9bbe86ef8bc65940893c81fc1fdddac26f8b5421",
+  "netwerk/ipc/StealthDocumentChannel.cpp": "219f8673e640d0ac377f2095004779b5bb3ad346a4aea92664ebb20d46fc33e7",
+  "netwerk/ipc/StealthDocumentChannel.h": "951fc426bd8d58d107bb670c2e8413f86b2c4e91295d18ad580bf4b216abe91a",
+  "netwerk/protocol/http/StealthHttp3Socks.cpp": "e89026e38084ba23610ade4a4eb2d4d9409f2c71595b1c085ddb3874a5cd61d2",
+  "netwerk/protocol/http/StealthHttp3Socks.h": "75e087ceaba63705a6bac26bf3d85211243d32887c050df37411a2aed70e0060",
+  "netwerk/socket/StealthPcUdpProxy.cpp": "18c72b0cd5c70a16010013d642e5c44cb86f96ff676b73d7a868266f7ca583c3",
+  "netwerk/socket/StealthPcUdpProxy.h": "da6802aaef0e789334812c0d1535951e452eb0ba6f90cd135b6fa5d001bec680",
+  "netwerk/socket/nsSOCKSUDPIOLayer.cpp": "e2f2ec423b444a24d063cee0849d3705f338805b30b440d094289e4cd29325ca",
+  "netwerk/socket/nsSOCKSUDPIOLayer.h": "fd1a68e4940595dc8775805c6bd90b802db07407b6a82538b1960cb3a9b9f605",
+  "netwerk/test/gtest/TestStealthHttp3Socks.cpp": "cad0b04ffb696f6f369efefd09c58ab75ed663d7ab7aeb589dcd2a4117464f69",
+  "netwerk/test/gtest/TestStealthLookupLoadInfo.cpp": "8a88abb11e08b2c00e7db5632c9b1d1fa9165314e1a7085ffdd4221c49f21140",
+  "toolkit/xre/StealthIcePrefs.cpp": "33122bd89115328ea26f9fd01a16f6566d355a3e8f7ef9584e2122c09a4ecf0e",
+  "toolkit/xre/StealthIcePrefs.h": "e078c0c005a9a2ae94d18960149a284e5c3deee0d9ca16a4c1f788a71c4ec9d3"
  },
  "inventory": [
   {
-   "file": "dom/media/webrtc/transport/nr_socket_prsock.cpp",
-   "category": "spoof",
+   "file": "dom/media/webrtc/jsapi/PeerConnectionImpl.cpp",
+   "category": "other",
    "feature": "proxy-udp-egress",
-   "prefs": [
-    "zoom.stealth.webrtc.no_direct_udp"
-   ],
-   "added": 77,
-   "removed": 0,
-   "hunks": 4,
-   "inline_logic_lines": 43,
+   "prefs": [],
+   "added": 3,
+   "removed": 1,
+   "hunks": 2,
+   "inline_logic_lines": 0,
    "hookable": "movable",
-   "anchor": "new static StealthUscitaUdpDirettaVietata (before NrSocket::sendto); hooks in NrSocket::sendto and NrUdpSocketIpc::sendto",
-   "evidence": [
-    "+static bool StealthUscitaUdpDirettaVietata(const nr_transport_addr* to) {",
-    "+  if (StealthUscitaUdpDirettaVietata(to)) {",
-    "+    ABORT(R_REJECTED);"
-   ],
-   "notes": "About 36 lines of address-range decision logic sit inside the Mozilla file, plus two 3-4 line hooks. The function can move to nr_stealth_bridge.cpp behind one call. Pref zoom.stealth.webrtc.no_direct_udp defined at StaticPrefList.yaml:21539. IPv4 0.0.0.0 passes (if (a == 0) return false), but IPv6 unspecified '::' is refused: all-zero bytes leave loopback=true, b[15]!=1, so the function returns true (CONFIRMED from the diff logic); real-world impact unverified. NrUdpSocketIpc::sendto returns R_REJECTED with no log line, unlike the NrSocket path. Merge note: upstream's comment '// This should be called on the STS thread.' now sits above the new block comment/function instead of above NrSocket::sendto.",
+   "anchor": "PeerConnectionImpl::Initialize, where the proxy config of the PeerConnection is handed to its transport handler",
+   "notes": "GetProxyConfig returns no config for a window that was torn down (a detached iframe, a closed popup: no BrowserChild, and LoadInfo::Create refuses a document without ClientInfo), and a PeerConnection with no config has plain sockets and a resolver in the default context. StealthProxyConfigOf (StealthIceResolverContext.cpp) keeps upstream's config when there is one and otherwise builds it from the principal of the window, so the sockets stay behind the proxy of the page's context; with no principal the proxy is forced.",
    "verifier": {
-    "changed": [
-     "notes"
-    ],
-    "why": "Verified IPv6 :: logic from the diff; added the displaced upstream comment as a merge note."
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 4,
+   "removed": 0,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "movable",
+   "anchor": "WebrtcTCPSocket::DoProxyConfigLookup and OpenWithHttpProxy (the channel of the proxy lookup and of the HTTP tunnel)",
+   "notes": "The channel of the proxy lookup of a PeerConnection's TCP socket (TURN over TCP) is made by StealthNewChannelOfLoadInfo, with the load info of the document: the proxy filters answer for the context of the page, not for the system principal's. The HTTP tunnel's own channel is made by the same function (the code it had is gone from here). In OpenWithoutHttpProxy one call of StealthTcpNameContext (network/doh, body in StealthIceResolverContext.cpp) gives the socket transport the origin attributes of the PeerConnection right after CreateTransport, so a TURN name over TCP is resolved in the context of the page.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "dom/media/webrtc/transport/ipc/WebrtcTCPSocket.h",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "WebrtcTCPSocket, after the constructor line",
+   "notes": "The one friend of the class: the three functions of StealthWebrtcTcpSocket.h read mURI, mProxyConfig, mTransport, mLocalAddress and mLocalPort and call CloseWithReason (several fields, so a friend and not a passed field).",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "dom/media/webrtc/transport/nr_socket_proxy_config.cpp",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 6,
+   "removed": 1,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "movable",
+   "anchor": "NrSocketProxyConfig constructor and UdpProxy()",
+   "notes": "Starts the lookup of the document's proxy (PcUdpProxy::Lookup) where the sockets of the gather are made (socket process, parent).",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "dom/media/webrtc/transport/nr_socket_proxy_config.h",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 4,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "movable",
+   "anchor": "NrSocketProxyConfig: UdpProxy()",
+   "notes": "Declares the accessor of the proxy the UDP of this PeerConnection leaves by (PcUdpProxy), asked when the config is made.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "dom/media/webrtc/transport/nr_socket_prsock.cpp",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 7,
+   "removed": 3,
+   "hunks": 4,
+   "inline_logic_lines": 0,
+   "hookable": "movable",
+   "anchor": "include of nr_stealth_proxy_udp.h; NrSocket::create (UDP: the proxy layer); NrSocketBase::CreateSocket (the config to NrSocket; no UDP socket of a PeerConnection in a content process)",
+   "notes": "The rule of the UDP of a PeerConnection, made where its socket is born: no proxy = a plain socket, SOCKS5 = the SOCKS5 UDP layer, a proxy without UDP = a socket whose datagrams go nowhere. In a content process the UDP sockets of a PeerConnection are refused (they would go out direct). Also (feature webrtc-declared-network, fingerprint/webrtc/declared-network): a host UDP socket of a declared address binds the wildcard of its family on the port of its connection and reports the declared address with that port; a datagram between two sockets of this process goes on the kernel's loopback while each end sees the other's declared address (StealthOwnPorts).",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "dom/media/webrtc/transport/nr_socket_prsock.h",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "class NrSocket: constructor and mProxyConfig",
+   "notes": "A NrSocket takes the proxy config of its PeerConnection, so create() can put the proxy's layer on it. Also (feature webrtc-declared-network): the port the socket registered as one of ours.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/base/nsIProxyInfo.idl",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "movable",
+   "anchor": "nsIProxyInfo flags",
+   "notes": "Flag CARRIES_COHERENT_UDP: only a SOCKS5 proxy the session measured coherent carries UDP. The value is in a free slot, tested in juggler.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/base/nsIUDPSocket.idl",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 4,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "nsIUDPSocket: setSocksProxy",
+   "notes": "Declares the setter of the SOCKS5 proxy a socket goes by (an HTTP/3 connection through a proxy), called before initWithAddress.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/base/nsProxyInfo.h",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "nsProxyInfo: IsSOCKS5",
+   "notes": "Declares the SOCKS5 test the HTTP/3 gates use.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
    }
   },
   {
    "file": "netwerk/base/nsUDPSocket.cpp",
    "category": "other",
    "feature": "proxy-udp-egress",
-   "prefs": [
-    "network.proxy.socks_remote_udp",
-    "network.proxy.type",
-    "network.proxy.socks_version",
-    "network.proxy.socks",
-    "network.proxy.socks_port",
-    "network.proxy.socks_username",
-    "network.proxy.socks_password"
-   ],
-   "added": 39,
+   "prefs": [],
+   "added": 6,
+   "removed": 0,
+   "hunks": 4,
+   "inline_logic_lines": 0,
+   "hookable": "movable",
+   "anchor": "includes; nsUDPSocket::InitWithAddress after PR_OpenUDPSocket and after PR_Bind; nsUDPSocket::SetSocksProxy",
+   "notes": "Puts the SOCKS5 UDP layer of the connection's proxy on the socket when it opens it (StealthPutSocksUdpLayer), the same layer and associations as the ICE sockets; the socket takes its association only after its PR_Bind worked (nsSOCKSUDPIOLayerSocketBorn). Also GetFileDescriptor: a socket with the SOCKS UDP layer gives no OS handle (-1), so nothing writes on it direct.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/base/nsUDPSocket.h",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "class nsUDPSocket: mSocksProxy",
+   "notes": "Holds the proxy info set by SetSocksProxy.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/ipc/PSocketProcess.ipdl",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "parent: block, PProxyConfigLookup constructor",
+   "notes": "The constructor of PProxyConfigLookup takes an optional LoadInfoArgs. Also (feature doh-trr-context, network/doh): the lookup carries the origin attributes of the DoH context next to the load info, and the stand-in channel presents them to the proxy filters.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/ipc/ProxyConfigLookup.cpp",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 3,
    "removed": 0,
    "hunks": 3,
-   "inline_logic_lines": 26,
+   "inline_logic_lines": 0,
    "hookable": "movable",
-   "anchor": "nsUDPSocket::InitWithAddress (block before the FUZZING check)",
-   "evidence": [
-    "+  if (mozilla::Preferences::GetBool(\"network.proxy.socks_remote_udp\", false)) {",
-    "+        nsresult sr = mozilla::net::nsSOCKSUDPIOLayerAddToSocket(",
-    "+            mFD, host.get(), port, user.get(), pass.get());"
-   ],
-   "notes": "With SOCKS5 and network.proxy.socks_remote_udp set, pushes the SOCKS UDP layer (netwerk/socket/nsSOCKSUDPIOLayer.h:50, implemented at nsSOCKSUDPIOLayer.cpp:351) onto the new fd so QUIC/HTTP3 traffic goes through the proxy. network.proxy.socks_remote_udp is not defined in modules/libpref/init (read by string with default false). RISK CONFIRMED (from diff): if the layer attach fails the code logs 'falling back to direct UDP' and continues with direct UDP, and the block runs for every nsUDPSocket::InitWithAddress call with no check of the destination or purpose; whether callers avoid that path is unverified. The two Stealthfox comment blocks repeat each other. The block (about 26 logic lines) can move behind one call.",
+   "anchor": "ProxyConfigLookup::Create, constructor, DoProxyResolve",
+   "notes": "The lookup uses a channel built from the document's load info when it has one (StealthNewChannelOfLoadInfo), so the proxy filters see its context. Also (feature doh-trr-context, network/doh): the lookup carries the origin attributes of the DoH context next to the load info, and the stand-in channel presents them to the proxy filters.",
    "verifier": {
-    "changed": [
-     "notes"
-    ],
-    "why": "Added confirmed facts: pref not predefined, hook applies to every UDP socket; fallback behaviour confirmed from the diff."
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/ipc/ProxyConfigLookupChild.cpp",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "ProxyConfigLookupChild::Create",
+   "notes": "Sends the optional LoadInfoArgs with the PProxyConfigLookup constructor. Also (feature doh-trr-context, network/doh): the lookup carries the origin attributes of the DoH context next to the load info, and the stand-in channel presents them to the proxy filters.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/ipc/SocketProcessChild.h",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "SocketProcessChild (before RecvGetSocketData)",
+   "notes": "Declaration of the receiver of PSocketProcess::StealthWarmSocksUdp.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/ipc/SocketProcessParent.cpp",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "movable",
+   "anchor": "AllocPProxyConfigLookupParent, RecvPProxyConfigLookupConstructor",
+   "notes": "Gives the optional LoadInfoArgs to the lookup actor. Also (feature doh-trr-context, network/doh): the lookup carries the origin attributes of the DoH context next to the load info, and the stand-in channel presents them to the proxy filters.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/ipc/SocketProcessParent.h",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "AllocPProxyConfigLookupParent, RecvPProxyConfigLookupConstructor",
+   "notes": "Declarations follow the new constructor arguments. Also (feature doh-trr-context, network/doh): the lookup carries the origin attributes of the DoH context next to the load info, and the stand-in channel presents them to the proxy filters.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/ipc/moz.build",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "EXPORTS.mozilla.net and UNIFIED_SOURCES lists",
+   "notes": "Registers our StealthDocumentChannel header and source. Also registers StealthTRRContext (network/doh).",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/protocol/http/AlternateServices.cpp",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 3,
+   "removed": 1,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "AltSvcCache::UpdateAltServiceMapping",
+   "notes": "The h3 Alt-Svc is not ignored when the proxy is SOCKS5 (UDP goes by the layer).",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/protocol/http/DnsAndConnectSocket.cpp",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 4,
+   "removed": 2,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "movable",
+   "anchor": "DnsAndConnectSocket constructor; CheckProxyConfig",
+   "notes": "An HTTP/3 connection through a SOCKS5 proxy is an h3 attempt, and its host name is resolved (QUIC needs the address), not left to the proxy.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/protocol/http/Http3Session.cpp",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 3,
+   "removed": 1,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "Http3Session::Init (mUseNSPRForIO)",
+   "notes": "A connection through a SOCKS5 proxy does neqo's I/O through NSPR (mUseNSPRForIO), so its datagrams go through the SOCKS UDP layer on the socket and never on the OS handle. One const bool and one operand of an existing condition.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/protocol/http/HttpBaseChannel.cpp",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 3,
+   "removed": 1,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "HttpBaseChannel (the proxy test of the h3 decision)",
+   "notes": "A SOCKS5 proxy does not forbid h3. Also (feature doh-trr-context, network/doh): GetTRRMode of an OCSP channel follows the session resolver like any other channel (upstream asks for the system one when the mode is 3); the block is removed.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/protocol/http/HttpConnectionUDP.cpp",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 4,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "movable",
+   "anchor": "HttpConnectionUDP::InitCommon",
+   "notes": "Tells the socket of an HTTP/3 connection the SOCKS5 proxy of the connection.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/protocol/http/moz.build",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "UNIFIED_SOURCES list",
+   "notes": "Registers StealthInterception.cpp (another folder's hook).",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/socket/moz.build",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "EXPORTS and UNIFIED_SOURCES lists",
+   "notes": "Registers our SOCKS5 UDP layer and PcUdpProxy.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/socket/nsSOCKSIOLayer.cpp",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "nsSOCKSIOLayerAddToSocket after Init",
+   "notes": "Tells the pool of UDP associations the SOCKS5 proxy of a connection (warms it). Also (network/ipv6-literal): the connect to the proxy goes through StealthIPv6Connect (one line replaced).",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "toolkit/xre/moz.build",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "after the closing bracket of the UNIFIED_SOURCES list that ends with nsXREDirProvider.cpp",
+   "notes": "Registers toolkit/xre/StealthIcePrefs.cpp (the lock of the two ICE prefs).",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "toolkit/xre/nsAppRunner.cpp",
+   "category": "other",
+   "feature": "proxy-udp-egress",
+   "prefs": [
+    "network.process.enabled",
+    "media.peerconnection.mtransport_process"
+   ],
+   "added": 2,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "XREMain::XRE_mainRun after InitializeUserPrefs",
+   "notes": "Locks the two prefs that decide where the ICE of a PeerConnection runs to the retail value (socket process, ICE in it): the SOCKS5 UDP layer is attached only to the sockets of that process, and a locked pref reads its default whatever user.js, prefs.js or a caller wrote. platform/declaration-gate: the signal that the profile's preferences have been read (StealthMarkUserPrefsRead), right after InitializeUserPrefs; before it the Linux GL probe does not run. With the engine off, Mozilla's early host GL probe is fired again right after the preferences are read (StealthFireHostGLProbeIfStock).",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
    }
   }
  ]

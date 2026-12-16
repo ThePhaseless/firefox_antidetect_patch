@@ -1,6 +1,6 @@
 """The two legs, as data: Linux and Windows, x86_64, both on the build node.
 
-linux-arm64 is gone from firefox-56 on (Federico, 2026-11-04): no arm64 archive is
+linux-arm64 is gone from firefox-56 on: no arm64 archive is
 built or published. The seal still reads an arm64 name, for the old tags that have one.
 
 Every leg runs the same steps; what differs is here and nowhere else. The

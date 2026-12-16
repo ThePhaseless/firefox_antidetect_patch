@@ -1,0 +1,66 @@
+[
+ {
+  "file": "intl/locale/LocaleService.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"mozilla/intl/StealthSessionPrefs.h\"  // STEALTH-HOOK(fingerprint/locale-time/language)",
+  "test": "gtest:Intl_Locale_StealthSystemLocales.TheDeclaredLanguageIsTheRegionalLanguage"
+ },
+ {
+  "file": "intl/locale/LocaleService.cpp",
+  "function": "LocaleService::GetRegionalPrefsLocales(nsTArray<nsCString>& aRetVal) {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    if (StealthDeclaredRegionalPrefsLocales(aRetVal)) return NS_OK;  // STEALTH-HOOK(fingerprint/locale-time/language)",
+  "test": "gtest:Intl_Locale_StealthSystemLocales.WithTheOSLocalesPreferenceTheDeclaredLanguageIsTheOnlyOne",
+  "anchor": "`if (useOSLocales) {` of Mozilla, as its first statement",
+  "why": "the answer is given in the block that runs only when the OS regional preferences are used, before Mozilla's call of OSPreferences::GetRegionalPrefsLocales; OSPreferences has two other callers (Troubleshoot.sys.mjs, TelemetryEnvironment.sys.mjs) that keep the host's value today, so the declaration is not applied at the source, and a guard at the head of GetRegionalPrefsLocales would also answer when the pref is off"
+ },
+ {
+  "file": "intl/locale/LocaleService.cpp",
+  "function": "LocaleService::GetRegionalPrefsLocales(nsTArray<nsCString>& aRetVal) {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  if (!StealthDeclaredRegionalPrefsLocales(regionalPrefsLocales))  // STEALTH-HOOK(fingerprint/locale-time/language)",
+  "test": "gtest:Intl_Locale_StealthSystemLocales.TheDeclaredLanguageIsTheRegionalLanguage",
+  "anchor": "`LocaleService::GetInstance()->GetAppLocaleAsBCP47(appLocale);` of Mozilla",
+  "why": "regionalPrefsLocales is Mozilla's local, declared a few lines above and filled in place by the declaration; the line conditions Mozilla's untouched host query that follows it, so the host is not asked when a language is declared, and a guard at the head of the function would run before the local exists"
+ },
+ {
+  "file": "intl/locale/nsLanguageAtomService.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"mozilla/intl/StealthSessionPrefs.h\"  // STEALTH-HOOK(fingerprint/locale-time/language)",
+  "test": "gtest:Intl_Locale_StealthSystemLocales.AWorkerThreadKeepsItsOwnDeclaredLanguage"
+ },
+ {
+  "file": "intl/locale/nsLanguageAtomService.cpp",
+  "function": "nsAtom* nsLanguageAtomService::GetLocaleLanguage() {",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (nsAtom* worker = intl::WorkerLocaleLanguage()) return worker;  // STEALTH-HOOK(fingerprint/locale-time/language)",
+  "test": "gtest:Intl_Locale_StealthSystemLocales.TheLanguageAtomServiceAnswersAWorkersDeclaredLanguage"
+ },
+ {
+  "file": "intl/locale/nsLanguageAtomService.cpp",
+  "function": "nsAtom* nsLanguageAtomService::GetLocaleLanguage() {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    if ((mLocaleLanguage = intl::SessionLocaleLanguage())) return mLocaleLanguage;  // STEALTH-HOOK(fingerprint/locale-time/language)",
+  "test": "wrapper:tests/test_context_locale_e2e.py::test_text_without_lang_takes_the_language_group_of_the_session_language",
+  "anchor": "if (!mLocaleLanguage) {",
+  "why": "",
+  "exception": "mid-function branch inside Mozilla's lazy init under the write lock: no guard or wrap of the function expresses it without running Mozilla's init first (G31 analysed, G35 approved by the pm)",
+  "pm": "approvato"
+ },
+ {
+  "file": "intl/locale/tests/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"TestStealthRegionalLocales.cpp\"]  # STEALTH-HOOK(fingerprint/locale-time/language)",
+  "test": "gtest:Intl_Locale_StealthSystemLocales.TheDeclaredLanguageIsTheRegionalLanguage"
+ }
+]

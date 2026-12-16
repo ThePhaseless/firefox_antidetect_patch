@@ -13,9 +13,9 @@
 //   window (scrollRectIntoViewIfNeeded) that no binding of Element declares in
 //   this tree, so the scroll never ran (B184).
 // - `watcher.ensureEventsAndDispose(['dragover'])` after `dispatchDragEvent`:
-//   jugglerSendDragEvent dispatches synchronously in the content process, so
-//   its reply already says the dragover was dispatched; the reported event
-//   never came when the dragover reached no frame.
+//   the reported event never came when the dragover reached no frame. The drag
+//   door now sends the event from the parent with a Juggler event id, and the
+//   command waits for the renderer's ack of that id, bounded as the mouse's.
 //
 // Run: node --test juggler/tests/*.test.mjs
 
@@ -40,10 +40,10 @@ test('the parent does not scroll the <browser> before an input', () => {
   assert.doesNotMatch(code('protocol/PageHandler.js'), /scrollRectIntoViewIfNeeded/);
 });
 
-test('a drag event is acknowledged by its reply, not by a second channel', () => {
+test('a drag event is acknowledged by its id, not by a second channel', () => {
   const handler = code('protocol/PageHandler.js');
   assert.doesNotMatch(handler, /ensureEventsAndDispose\(\s*\[\s*'dragover'/);
-  assert.match(handler, /dispatchDragEvent', \{type: ?'dragover'/);
+  assert.match(handler, /_sendDragEvent\(win, 'dragover'/);
   // Nothing reads a reported dragover any more, so nothing reports it.
   assert.doesNotMatch(code('content/FrameTree.js'), /addEventListener\(chromeEventHandler, 'dragover'/);
 });

@@ -1,0 +1,204 @@
+[
+ {
+  "file": "dom/base/test/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"TestStealthCallerObject.cpp\"]  # STEALTH-HOOK(automation/hybrid-xrays)",
+  "test": "gtest:StealthCallerObject.ADecisionIsReadOnceAndAReadWithNoDecisionIsFalse"
+ },
+ {
+  "file": "js/xpconnect/src/Sandbox.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthSandbox.h\"  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_what_the_page_added_is_the_pages"
+ },
+ {
+  "file": "js/xpconnect/src/Sandbox.cpp",
+  "function": "bool SandboxProxyHandler::getPropertyDescriptorImpl(",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "    if (!mozilla::StealthGetPropertyDescriptor(cx, obj, id, desc_, &holder)) {  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "removed": "    if (!JS_GetPropertyDescriptorById(cx, obj, id, desc_, &holder)) {",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_what_the_page_added_is_the_pages"
+ },
+ {
+  "file": "js/xpconnect/src/Sandbox.cpp",
+  "function": "nsresult xpc::CreateSandboxObject(JSContext* cx, MutableHandleValue vp,",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  if (!mozilla::StealthCheckHybridXrays(cx, principal, options)) return NS_ERROR_INVALID_ARG;  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "test": "xpcshell:js/xpconnect/tests/unit/test_stealth_hybrid_xrays_options.js#run_test",
+  "anchor": "bool isSystemPrincipal = principal->IsSystemPrincipal();",
+  "why": "principal is derived inside CreateSandboxObject (QI of prinOrSop, GetPrincipal, NullPrincipal fallback) and is passed to the check as it is; recomputing it would copy Mozilla's logic, and a guard at the top would also move the check before the associatedWindow error"
+ },
+ {
+  "file": "js/xpconnect/src/Sandbox.cpp",
+  "function": "nsresult xpc::CreateSandboxObject(JSContext* cx, MutableHandleValue vp,",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    MOZ_RELEASE_ASSERT(priv->hybridXrays == options.hybridXrays);  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_the_token_field_is_found_without_the_page_counting",
+  "anchor": "the closing line of the branch of the if (ExistingCompartment) {...} else {...} block that sets the compartment flags",
+  "why": "the two lines are one per branch of Mozilla's if (the reused branch checks, the new one writes); they are not merged into one line after the if (G18)"
+ },
+ {
+  "file": "js/xpconnect/src/Sandbox.cpp",
+  "function": "nsresult xpc::CreateSandboxObject(JSContext* cx, MutableHandleValue vp,",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    mozilla::StealthSetHybridXrays(priv, options, sandbox, principal);  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_the_token_field_is_found_without_the_page_counting",
+  "anchor": "the closing line of the branch of the if (ExistingCompartment) {...} else {...} block that sets the compartment flags",
+  "why": "the two lines are one per branch of Mozilla's if (the reused branch checks, the new one writes); they are not merged into one line after the if (G18); it also passes the sandbox object and the principal of the call (parameters of xpc::CreateSandboxObject, not locals of a block), which StealthSetHybridXrays gives the realm's stack principal (js/src/vm StealthStackPrincipal.h)"
+ },
+ {
+  "file": "js/xpconnect/src/Sandbox.cpp",
+  "function": "bool SandboxOptions::Parse() {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "            StealthParseHybridXrays(ParseBoolean(\"wantXrays\", &wantXrays)) &&  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "removed": "            ParseBoolean(\"wantXrays\", &wantXrays) &&",
+  "test": "xpcshell:js/xpconnect/tests/unit/test_stealth_hybrid_xrays_options.js#run_test"
+ },
+ {
+  "file": "js/xpconnect/src/xpcprivate.h",
+  "function": "class MOZ_STACK_CLASS SandboxOptions : public OptionsBase {",
+  "kind": "add",
+  "form": "member",
+  "line": "  bool StealthParseHybridXrays(bool aParsed);  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "test": "xpcshell:js/xpconnect/tests/unit/test_stealth_hybrid_xrays_options.js#run_test"
+ },
+ {
+  "file": "js/xpconnect/src/xpcprivate.h",
+  "function": "class MOZ_STACK_CLASS SandboxOptions : public OptionsBase {",
+  "kind": "add",
+  "form": "member",
+  "line": "  bool hybridXrays = false;  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_the_token_field_is_found_without_the_page_counting"
+ },
+ {
+  "file": "js/xpconnect/src/xpcprivate.h",
+  "function": "class CompartmentPrivate {",
+  "kind": "add",
+  "form": "member",
+  "line": "  bool StealthIsHybrid() const { return hybridXrays; }  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_the_token_field_is_found_without_the_page_counting"
+ },
+ {
+  "file": "js/xpconnect/src/xpcprivate.h",
+  "function": "class CompartmentPrivate {",
+  "kind": "add",
+  "form": "guard",
+  "line": "    if (this->StealthIsHybrid()) return false;  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "test": "",
+  "untestable": "the only caller of CanShareCompartmentWith passes the compartment of a window, never that of a sandbox, so no page and no gtest can reach the guard; the result is false in both forms",
+  "pm": "approvato"
+ },
+ {
+  "file": "js/xpconnect/src/xpcprivate.h",
+  "function": "class CompartmentPrivate {",
+  "kind": "add",
+  "form": "member",
+  "line": "  bool hybridXrays = false;  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_the_token_field_is_found_without_the_page_counting"
+ },
+ {
+  "file": "js/xpconnect/tests/unit/xpcshell.toml",
+  "function": "head = \"head_ongc.js\"",
+  "kind": "add",
+  "form": "registration",
+  "line": "[\"test_stealth_hybrid_xrays_options.js\"]  # STEALTH-HOOK(automation/hybrid-xrays)",
+  "test": "xpcshell:js/xpconnect/tests/unit/test_stealth_hybrid_xrays_options.js#run_test"
+ },
+ {
+  "file": "js/xpconnect/wrappers/WrapperFactory.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthHybridXray.h\"  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_what_the_page_added_is_the_pages"
+ },
+ {
+  "file": "js/xpconnect/wrappers/WrapperFactory.cpp",
+  "function": "static void DEBUG_CheckUnwrapSafety(HandleObject obj,",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "          !mozilla::StealthRealmWantsXrays(target, targetCompartmentPrivate->wantXrays) &&  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "removed": "          !targetCompartmentPrivate->wantXrays &&",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_what_the_page_added_is_the_pages"
+ },
+ {
+  "file": "js/xpconnect/wrappers/WrapperFactory.cpp",
+  "function": "JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  mozilla::StealthNoteCallerObject(origin, target, targetIsChrome, targetSubsumesOrigin);  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_what_the_caller_hands_the_page_has_the_pages_own_prototypes",
+  "anchor": "bool sameOrigin = targetSubsumesOrigin && originSubsumesTarget;",
+  "why": "the decision is made from origin, target, targetIsChrome and targetSubsumesOrigin, locals that Rewrap computes in the lines above and that cannot be recomputed without copying Mozilla's subsumption logic; it must be written after them and before the branch that reads it, so a guard at the head of Rewrap has none of them"
+ },
+ {
+  "file": "js/xpconnect/wrappers/WrapperFactory.cpp",
+  "function": "JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "                                      !mozilla::StealthTargetWantsXrays(cx, targetCompartmentPrivate->wantXrays)))) {  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "removed": "                                      !targetCompartmentPrivate->wantXrays))) {",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_what_the_caller_hands_the_page_from_a_cross_origin_frame_stays_cross_origin"
+ },
+ {
+  "file": "js/xpconnect/wrappers/WrapperFactory.cpp",
+  "function": "JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  else if (mozilla::StealthNotCallerObject(originSubsumesTarget == targetSubsumesOrigin) &&  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "removed": "  else if (originSubsumesTarget == targetSubsumesOrigin &&",
+  "test": "gtest:StealthCallerObject.TheWebObjectCaseStepsAsideForAWaitingDecisionWithoutTakingIt"
+ },
+ {
+  "file": "js/xpconnect/wrappers/WrapperFactory.cpp",
+  "function": "JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "           !mozilla::StealthTargetWantsXrays(cx, targetCompartmentPrivate->wantXrays) &&  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "removed": "           !targetCompartmentPrivate->wantXrays &&",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_what_the_page_added_is_the_pages"
+ },
+ {
+  "file": "js/xpconnect/wrappers/WrapperFactory.cpp",
+  "function": "JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "                           mozilla::StealthTargetWantsXrays(cx, targetCompartmentPrivate->wantXrays);  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "removed": "                           targetCompartmentPrivate->wantXrays;",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_what_the_page_added_is_the_pages"
+ },
+ {
+  "file": "js/xpconnect/wrappers/WrapperFactory.cpp",
+  "function": "JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "    wrapper = mozilla::StealthSelectedWrapper(cx, SelectWrapper(securityWrapper, xrayType, waiveXrays, obj));  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "removed": "    wrapper = SelectWrapper(securityWrapper, xrayType, waiveXrays, obj);",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_what_the_page_added_is_the_pages"
+ },
+ {
+  "file": "js/xpconnect/wrappers/XrayWrapper.h",
+  "function": "class XrayWrapper : public Base {",
+  "kind": "add",
+  "form": "member",
+  "line": "  constexpr XrayWrapper(unsigned flags, bool aHasPrototype);  // STEALTH-HOOK(automation/hybrid-xrays)",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_what_the_page_added_is_the_pages"
+ },
+ {
+  "file": "js/xpconnect/wrappers/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"StealthHybridXray.cpp\"]  # STEALTH-HOOK(automation/hybrid-xrays)",
+  "test": "wrapper:tests/test_the_callers_code_is_not_counted_e2e.py::test_what_the_page_added_is_the_pages"
+ }
+]

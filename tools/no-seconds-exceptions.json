@@ -1,0 +1,158 @@
+[
+  {
+    "file": "platform/build-tools/src/scripts/ci/test_stealth_download_watchdog.py",
+    "function": "WatchdogTest.test_a_failed_download_does_not_hang_the_pool",
+    "kind": "timeout",
+    "why": "A hang guard on the result of a pool worker: the verdict is the error the worker reports, no time is judged."
+  },
+  {
+    "file": "platform/build-tools/src/scripts/ci/test_stealth_download_watchdog.py",
+    "function": "WatchdogTest.test_the_alarm_runs_during_the_call_passed_as_download",
+    "kind": "sleep",
+    "why": "The fake download sleeps so that the watchdog under test has something to interrupt: the time is the input of the behaviour, and the verdict is the TimeoutError it raises."
+  },
+  {
+    "file": "platform/build-tools/src/scripts/ci/test_stealth_download_watchdog.py",
+    "function": "WatchdogTest.test_the_alarm_runs_during_the_call_passed_as_download",
+    "kind": "timeout",
+    "why": "The timeout argument is the product's own input (stealth_urlretrieve(timeout=1)): the watchdog's behaviour on that bound is what the test proves; its verdict is the error raised."
+  },
+  {
+    "file": "platform/build-tools/src/scripts/ci/test_stealth_download_watchdog.py",
+    "function": "WatchdogTest.test_timeout_fires",
+    "kind": "sleep",
+    "why": "The fake download sleeps so that the watchdog under test has something to interrupt: the time is the input of the behaviour, and the verdict is the TimeoutError it raises."
+  },
+  {
+    "file": "platform/build-tools/src/scripts/ci/test_stealth_download_watchdog.py",
+    "function": "WatchdogTest.test_timeout_fires",
+    "kind": "timeout",
+    "why": "The timeout argument is the product's own input (stealth_urlretrieve(timeout=1)): the watchdog's behaviour on that bound is what the test proves; its verdict is the error raised."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_ci.py",
+    "function": "main",
+    "kind": "sleep",
+    "why": "A poll for the file the watcher thread writes at its start (0.01 s per look); the verdict is the log the watcher wrote, no time is judged."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_ci.py",
+    "function": "main",
+    "kind": "timeout",
+    "why": "A hang guard on the watcher thread's join; the verdict is whether it ended and what it logged, no time is judged."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_gate_legs.py",
+    "function": "ci03_cases",
+    "kind": "timeout",
+    "why": "A hang guard on a child process the test runs: its verdict is the exit code and the output, no time is judged; the seconds stay until the harness's own limit replaces them."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_latitude_node.py",
+    "function": "group_address",
+    "kind": "timeout",
+    "why": "A limit on the real ssh the test runs against a closed port: the verdict is its exit code and its words, no time is judged."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_latitude_node.py",
+    "function": "group_node_cpython.run",
+    "kind": "timeout",
+    "why": "A hang guard on a child process the test runs: its verdict is the exit code and the output, no time is judged; the seconds stay until the harness's own limit replaces them."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_latitude_node.py",
+    "function": "group_node_deps",
+    "kind": "timeout",
+    "why": "A hang guard on a child process the test runs: its verdict is the exit code and the output, no time is judged; the seconds stay until the harness's own limit replaces them."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_latitude_node.py",
+    "function": "group_node_deps_apt",
+    "kind": "timeout",
+    "why": "A hang guard on a child process the test runs: its verdict is the exit code and the output, no time is judged; the seconds stay until the harness's own limit replaces them."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_latitude_node.py",
+    "function": "group_node_deps_apt.simulate",
+    "kind": "timeout",
+    "why": "A hang guard on a child process the test runs: its verdict is the exit code and the output, no time is judged; the seconds stay until the harness's own limit replaces them."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_latitude_node.py",
+    "function": "group_node_deps_sources.run",
+    "kind": "timeout",
+    "why": "A hang guard on the resolver script the test runs with a fake apt-get: its verdict is the exit code and the fake's recorded argv, no time is judged; the seconds stay until the harness's own limit replaces them."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_latitude_node.py",
+    "function": "group_prefetch",
+    "kind": "timeout",
+    "why": "A hang guard on a child process the test runs: its verdict is the exit code and the output, no time is judged; the seconds stay until the harness's own limit replaces them."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_latitude_node.py",
+    "function": "group_probe",
+    "kind": "timeout",
+    "why": "A socket timeout handed to the probe under test (ssh_answers), against a local fake server: the verdict is whether the banner answered, no time is judged."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_latitude_node.py",
+    "function": "group_runner_isolated",
+    "kind": "timeout",
+    "why": "A hang guard on a child process the test runs: its verdict is the exit code and the output, no time is judged; the seconds stay until the harness's own limit replaces them."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_latitude_node.py",
+    "function": "host_key_section",
+    "kind": "timeout",
+    "why": "A hang guard on a child process the test runs: its verdict is the exit code and the output, no time is judged; the seconds stay until the harness's own limit replaces them."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_latitude_node.py",
+    "function": "runner_case.start",
+    "kind": "timeout",
+    "why": "A hang guard on a child process the test runs: its verdict is the exit code and the output, no time is judged; the seconds stay until the harness's own limit replaces them."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_release_path.py",
+    "function": "group_beside",
+    "kind": "sleep",
+    "why": "A poll (up to 100 looks of 0.05 s) for the pid file a background child writes; the verdict is what stop did to that child, no time is judged."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_release_path.py",
+    "function": "stage_case",
+    "kind": "timeout",
+    "why": "A hang guard on a child process the test runs: its verdict is the exit code and the output, no time is judged; the seconds stay until the harness's own limit replaces them."
+  },
+  {
+    "file": "platform/ci/src/scripts/ci/test_xpcshell_run.py",
+    "function": "cases",
+    "kind": "timeout",
+    "why": "The timeout is the product's own argument (run(timeout=...)): the behaviour under test is that a hung shell is killed and reported as timed out, and the verdict is the exit code and the report."
+  },
+  {
+    "file": "tools/tests/test_hand_edit_of_exported_path_is_refused.py",
+    "function": "check",
+    "kind": "timeout",
+    "why": "A hang guard on a child process the test runs: its verdict is the exit code and the output, no time is judged; the seconds stay until the harness's own limit replaces them."
+  },
+  {
+    "file": "tools/tests/test_prebuild_check_12_command.py",
+    "function": "prebuild",
+    "kind": "timeout",
+    "why": "A hang guard on a child process the test runs: its verdict is the exit code and the output, no time is judged; the seconds stay until the harness's own limit replaces them."
+  },
+  {
+    "file": "tools/tests/test_source_is_named.py",
+    "function": "run",
+    "kind": "timeout",
+    "why": "A hang guard on a child process the test runs: its verdict is the exit code and the output, no time is judged; the seconds stay until the harness's own limit replaces them."
+  },
+  {
+    "file": "tools/tests/test_source_is_named.py",
+    "function": "test_prebuild_without_a_source_names_how_to_give_it",
+    "kind": "timeout",
+    "why": "A hang guard on a child process the test runs: its verdict is the exit code and the output, no time is judged; the seconds stay until the harness's own limit replaces them."
+  }
+]

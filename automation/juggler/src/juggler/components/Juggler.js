@@ -10,6 +10,8 @@ const {Dispatcher} = ChromeUtils.importESModule("resource://gre/modules/juggler/
 const {BrowserHandler} = ChromeUtils.importESModule("resource://gre/modules/juggler/protocol/BrowserHandler.js");
 const {NetworkObserver} = ChromeUtils.importESModule("resource://gre/modules/juggler/NetworkObserver.js");
 const {TargetRegistry} = ChromeUtils.importESModule("resource://gre/modules/juggler/TargetRegistry.js");
+const {EarlyProxyHold} = ChromeUtils.importESModule("resource://gre/modules/juggler/EarlyProxyHold.js");
+const {say} = ChromeUtils.importESModule("resource://gre/modules/juggler/Say.js");
 const {Helper} = ChromeUtils.importESModule('resource://gre/modules/juggler/Helper.js');
 const {ActorManagerParent} = ChromeUtils.importESModule('resource://gre/modules/ActorManagerParent.sys.mjs');
 const helper = new Helper();
@@ -82,6 +84,17 @@ export class Juggler {
         const jugglerPipeFlag = cmdLine.handleFlag('juggler-pipe', false);
         if (!jugglerPipeFlag)
           return;
+        TargetRegistry.markDriven();
+        // The first point where the pipe flag is known: from here every proxied
+        // channel is held until a command decides the road of the session. The
+        // NetworkObserver (final-ui-startup) adopts this filter. If it cannot be
+        // registered now the NetworkObserver registers its own, as before.
+        try {
+          this._earlyHold = EarlyProxyHold.register();
+        } catch (e) {
+          this._earlyHold = null;
+          say('Juggler: early proxy hold not registered: ' + (e && e.message) + '\n');
+        }
 
         this._silent = cmdLine.findFlag('silent', false) >= 0;
         if (this._silent) {
@@ -98,7 +111,7 @@ export class Juggler {
         Services.obs.removeObserver(this, topic);
 
         const targetRegistry = new TargetRegistry({ survivesLastWindow: this._silent });
-        new NetworkObserver(targetRegistry);
+        new NetworkObserver(targetRegistry, this._earlyHold);
 
         const loadStyleSheet = () => {
           if (Cc["@mozilla.org/gfx/info;1"].getService(Ci.nsIGfxInfo).isHeadless) {
@@ -115,12 +128,37 @@ export class Juggler {
           Services.appShell.hiddenDOMWindow;
         }
 
+        // The first navigation of the client must see the CRLite deltas (and
+        // the full filter) the core put in <profile>/security_state/.
+        // cert_storage reads them on a thread of its own, in parallel to this
+        // start; a page verified before it has finished could miss them.
+        // StealthSecurityState.whenStorageReady()
+        // (security/manager/ssl/stealth/StealthSecurityState.sys.mjs) resolves
+        // when it has. So the client gets nothing of this browser until then:
+        // no command reaches the dispatcher (receiveMessage below keeps them in
+        // order), and the line that tells it the browser is ready is written
+        // after. The promise is never rejected and never left pending; if the
+        // module cannot be loaded there is nothing to wait for.
+        let storageReady = false;
+        const heldMessages = [];
+        let whenStorageReady;
+        try {
+          whenStorageReady = ChromeUtils.importESModule("resource://gre/modules/psm/StealthSecurityState.sys.mjs").StealthSecurityState.whenStorageReady();
+        } catch (e) {
+          say('Juggler: the security state is not awaited: ' + (e && e.message) + '\n');
+          whenStorageReady = Promise.resolve();
+        }
+
         let pipeStopped = false;
         let browserHandler;
         const pipe = Cc['@mozilla.org/juggler/remotedebuggingpipe;1'].getService(Ci.nsIRemoteDebuggingPipe);
         const connection = {
           QueryInterface: ChromeUtils.generateQI([Ci.nsIRemoteDebuggingPipeClient]),
           receiveMessage(message) {
+            if (!storageReady) {
+              heldMessages.push(message);
+              return;
+            }
             if (this.onmessage)
               this.onmessage({ data: message });
           },
@@ -149,35 +187,39 @@ export class Juggler {
         });
         dispatcher.rootSession().setHandler(browserHandler);
         loadStyleSheet();
-        // STEALTHFOX: Playwright dichiara il browser pronto SOLO quando legge
-        // questa riga sullo stdout del processo (waitForReadyState cerca la
-        // stringa esatta 'Juggler listening to the pipe' nei log del browser).
+        await whenStorageReady;
+        storageReady = true;
+        for (const message of heldMessages.splice(0))
+          connection.receiveMessage(message);
+        // STEALTHFOX: Playwright declares the browser ready ONLY when it reads
+        // this line on the process stdout (waitForReadyState looks for the exact
+        // string 'Juggler listening to the pipe' in the browser logs).
         //
-        // dump() nei moduli di sistema passa da nsJSUtils::DumpEnabled(), che
-        // senza DEBUG e senza MOZ_ENABLE_JS_DUMP - nessuno dei due definito in
-        // una nostra build di release - ricade su
-        // browser.dom.window.dump.enabled, il cui default nello StaticPrefList
-        // e' @IS_NOT_MOZILLA_OFFICIAL@. Con MOZILLA_OFFICIAL=1 vale FALSE, la
-        // riga non esce, e ogni lancio scade con il pipe perfettamente
-        // funzionante: nessun errore da nessuna parte.
+        // dump() in system modules goes through nsJSUtils::DumpEnabled(), which,
+        // without DEBUG and without MOZ_ENABLE_JS_DUMP - neither of them defined in
+        // a release build of ours - falls back to
+        // browser.dom.window.dump.enabled, whose default in StaticPrefList
+        // is @IS_NOT_MOZILLA_OFFICIAL@. With MOZILLA_OFFICIAL=1 it is FALSE, the
+        // line is not written, and every launch times out while the pipe works
+        // perfectly: no error anywhere.
         //
-        // Misurato il 2026-08-19 sullo stesso binario, tre bracci: controllo
-        // PILOTA; sola pref spenta una riga prima -> TimeoutError con
-        // PW_PIPE_READ/WRITE validi, pipe.init ok e 4 notifiche su 4; pref
-        // spenta piu' questo rimedio -> PILOTA di nuovo.
+        // Measured on 2026-08-19 on the same binary, three arms: control
+        // PASSES; only the pref turned off one line before -> TimeoutError with
+        // PW_PIPE_READ/WRITE valid, pipe.init ok and 4 notifications out of 4; pref
+        // off plus this remedy -> PASSES again.
         //
-        // Si accende SOLO intorno a questa riga e si rimette esattamente com'era
-        // (clearUserPref se non c'era un valore utente), perche' una pref lasciata
-        // accesa per tutta la sessione sarebbe una divergenza dal retail. Nessuna
-        // pagina esiste ancora a final-ui-startup, e window.dump non restituisce
-        // niente di diverso nei due stati, quindi la finestra non e' osservabile.
-        const _dumpUtente = Services.prefs.prefHasUserValue("browser.dom.window.dump.enabled");
+        // It is turned on ONLY around this line and put back exactly as it was
+        // (clearUserPref if there was no user value), because a pref left
+        // on for the whole session would be a divergence from retail. No
+        // page exists yet at final-ui-startup, and window.dump returns
+        // nothing different in the two states, so the window is not observable.
+        const _dumpHadUserValue = Services.prefs.prefHasUserValue("browser.dom.window.dump.enabled");
         const _dumpVal = Services.prefs.getBoolPref("browser.dom.window.dump.enabled", false);
         Services.prefs.setBoolPref("browser.dom.window.dump.enabled", true);
         try {
           dump(`\nJuggler listening to the pipe\n`);
         } finally {
-          if (_dumpUtente) Services.prefs.setBoolPref("browser.dom.window.dump.enabled", _dumpVal);
+          if (_dumpHadUserValue) Services.prefs.setBoolPref("browser.dom.window.dump.enabled", _dumpVal);
           else Services.prefs.clearUserPref("browser.dom.window.dump.enabled");
         }
         break;

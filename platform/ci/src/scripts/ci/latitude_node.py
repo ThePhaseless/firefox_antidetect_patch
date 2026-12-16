@@ -2,8 +2,8 @@
 """Turn the build nodes on and off for one run of release.yml.
 
 The two x86_64 legs compile at the same time on ONE node: a Latitude.sh server of the plan
-PLAN, in the cheapest location that has one when the node is created (Federico,
-2026-11-04: always the cheapest), and nowhere else: no other plan, no other kind of
+PLAN, in the cheapest location that has one when the node is created (always
+the cheapest), and nowhere else: no other plan, no other kind of
 runner. One runner per leg, one job per runner, each leg on its own user, home, mounts
 and cgroup (node_runner.sh). A leg's link spends most of its time on one core of 24, so
 the other leg fills what it leaves, and the plan is billed by the started hour: one
@@ -12,17 +12,24 @@ machine for both is half the price of two (measured 2026-11-04: alone, each leg 
 GitHub. The node is created for the run and deleted when both legs have ended: a server
 that is off is still billed, and nothing on its disk has to outlive the legs.
 
-    provision --run R --attempt A
-                                    create the run's node, prepare it, start one runner
-                                    per leg and see them online. Any failure: exit 1, the
-                                    node off, and the run has failed.
-    watch --run R --attempt A --ref REF
+    up --run R --attempt A --work DIR
+                                    create the run's node, wait for it, read its package
+                                    state into DIR and write the key of the closure of
+                                    packages to resolve against it (key= in $GITHUB_OUTPUT).
+                                    Any failure: exit 1, the node off, and the run has failed.
+    prepare --run R --attempt A --work DIR --debs DIR [--upstream FILE]
+                                    send that closure to the node, prepare it, start one
+                                    runner per leg and see them online. Any failure: the
+                                    same. Between the two, the workflow restores or resolves
+                                    the closure (release.yml, the node job).
+    watch --run R --attempt A
                                     follow both legs, turn the node off when both have ended;
-                                    prints verdict= done | lost | failed | continue. A
-                                    machine lost mid-build leaves the other leg to finish,
-                                    then re-launches the whole run once, on new
-                                    nodes, unless someone cancelled it, the
-                                    other leg ended red or the branch has moved.
+                                    prints verdict= done | failed | continue. A machine
+                                    lost mid-build leaves the other leg to finish and save
+                                    its cache, then the run FAILS, with the one line
+                                    `infrastructure: node lost (<legs>, <reason>)` in the log
+                                    and in the step summary (LOST_LINE), unless someone
+                                    cancelled it. Nothing re-launches a run.
     off --run R --attempt A [--if-legs-done]
                                     delete this run's node, confirm it is gone; with the
                                     option, only once GitHub says both legs have finished
@@ -39,8 +46,11 @@ Its cases: scripts/ci/test_latitude_node.py.
 from __future__ import annotations
 
 import argparse
+import base64
 import calendar
+import hashlib
 import http.client
+import io
 import json
 import os
 import re
@@ -49,6 +59,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import traceback
@@ -73,13 +84,58 @@ GITHUB_API = "https://api.github.com"
 # Its dearest location was $1.48 an hour when read, and the plan is billed by the started hour.
 MAX_PRICE_USD_HOUR = 1.50
 # What the API answers when a location no longer has what it listed a moment ago, or
-# refuses that location: the next cheapest is asked. Anything else is final.
+# refuses that location: the next cheapest is asked. Anything else is final. The one 422 that is
+# not about a location, the team's capacity (CAPACITY_REFUSAL), never takes this path: it is a wait.
 TRY_NEXT_SITE = ("HTTP 400", "HTTP 409", "HTTP 422")
+# The team holds as many bare metal servers as its account allows, and every location refuses the
+# same way (run 45536415264: "HTTP 422 DEPLOYMENT_ERROR: Your team can deploy only 2 bare metal servers",
+# from every location in turn). It says nothing of a location, so asking the next one is no answer: the
+# servers are other runs' nodes, which end by themselves. The number is read from the message, never written here.
+CAPACITY_REFUSAL = re.compile(r"HTTP 422\b.*?can deploy only (\d+) bare metal servers?", re.S)
 # Measured: 21 s, from a pool of ready machines. A real install takes longer.
 UP_LIMIT_S = 900
 # Measured from a hosted runner to a node: 1440 and below carry everything. Kept lower, for paths not measured.
 PATH_MTU = 1200
 BOOTSTRAP_LIMIT_S = 1200
+# measured: the node job, from its start to its end, took 45-69 s in 30 of the 32 that succeeded among the last 60 runs of release.yml, and 88 s and 149 s in
+# the other two (runs 45442807307 and 45462862941); three of the 32 resolved the closure on a cache miss, for 9-11 s. The longest is 149 s. 600 s is four times
+# that: the checkout, wait_up, the closure, the bootstrap and the runners, with room for one retry of the bootstrap (BOOTSTRAP_RETRY_PAUSE_S), after the wait ends.
+PROVISION_RESERVE_S = 600
+# measured: how long a run holds its node, from the end of `up` to the end of stop-node. A candidate that compiles and stops: 18.5-26.3 min in 8 runs
+# (45529968367 19.8, 45529164808 18.7, 45494298250 18.5, 45442807307 26.3, 45409794902 20.9, 45462862941 21.1, 45227681543 21.3, 45056789566 20.9). A full
+# run: 62.3-66.8 min in 7 (45470348805 63.2, 45499190667 66.8, 45381665911 64.8, 45348928499 62.3, 45234838742 63.5, 45077433049 63.3, 45060573559 62.3).
+# 4200 s (70 min) is the longest full hold measured (66.8 min, run 45499190667) plus 3.2 minutes of margin: a run behind a full run waits for its node to be
+# freed, and a run behind a compile-only hold (26.3 min at most) waits far less. A waiting run holds no node, only runner minutes. Behind two full runs
+# the wait may still end at the cap, red naming the holders: the cap is a bound, not a promise.
+CAPACITY_WAIT_CAP_S = 4200
+# ONE deadline for up() and prepare() together, from the start of up to the last runner online (up writes it into its state file, prepare reads it, the
+# steps between them spend from it): the node job has 85 minutes (release.yml) and GitHub kills a job past them
+# without letting its script delete anything. The wait for the team's capacity (CAPACITY_WAIT_CAP_S) and the phases after it (wait_up 900, the bootstrap with its
+# retries 900 + one attempt of up to 1200, the runners 2 x 300) spend from this one deadline, not from a second one on top of it: each phase gets what is left of
+# it and a phase with nothing left fails, so the node is deleted by this script and the job never reaches the kill. The deadline starts with up(), before the
+# create, so what the wait spends is already out of it when wait_up and the bootstrap ask what is left, and PROVISION_RESERVE_S is what the wait never takes
+# from them. The deadline is the cap plus the reserve, and release.yml's node job holds it with 5 minutes for its own steps (the checkout, the closure, the delete).
+# measured: the longest hold of a node by a full run is 66.8 min (run 45499190667), so a run that waits behind a full run needs 4200 s (70 min, with margin) and
+# its deadline is the cap plus the reserve: 4200 + 600 = 4800 s (80 min).
+PROVISION_DEADLINE_S = CAPACITY_WAIT_CAP_S + PROVISION_RESERVE_S
+# measured: the shortest hold above is 1110 s (18.5 min), so a poll every 30 s finds a freed slot within 3% of it and costs 140 reads of the server list
+# (one GET each) in the whole cap of 70 minutes; the watch reads the same API every 60 s for hours.
+CAPACITY_POLL_S = 30
+# When `off` is asked about a run whose node job did not succeed (a cancel or a kill, perhaps in the middle of the create), the first list of the API may be
+# empty a few seconds before a server it was asked to make appears in it: look again once, this long after.
+OFF_RECHECK_S = 45
+# A bootstrap that fails for the network (GitHub answering 502, 503, 504, a name not resolving, a download that stops) is asked
+# AGAIN on the same server, which is already paid for the hour: the other way is a new server for every run that is started again, and the
+# runs of 2026-11-04 and 2026-11-08 paid seven hours for 502 and 504 answers that ended minutes later. No new attempt starts once this many seconds
+# have gone since the first, and the node is deleted as before. A failure that is not the network (a missing package, a refused sha256 of a pinned
+# file, an HTTP 4xx such as a deleted asset) is final at once: node_bootstrap.sh has already asked three times, from two addresses, before it says
+# a file does not match its sha256, and a wrong pin would otherwise be asked again for fifteen minutes on a server paid by the hour.
+BOOTSTRAP_RETRY_CAP_S = 900
+BOOTSTRAP_RETRY_PAUSE_S = 60
+TRANSIENT = re.compile(r"Failed to fetch|Temporary failure|Could not resolve|Connection (?:reset|timed out|refused)|Operation timed out|Timeout was reached|"
+                       r"error: 5\d\d|returned error: 5\d\d|\b50[0-9] (?:Bad Gateway|Service Unavailable|Gateway Time-?out)|"
+                       r"Bad Gateway|Service Unavailable|Gateway Time-?out|curl: \((?:6|7|28|35|52|56)\)|"
+                       r"Network is unreachable|Undetermined Error", re.I)
 # How long a delete the API accepted may stay in its list before we stop looking.
 GONE_LIMIT_S = 180
 # How long the API may not answer while a node has to go off. A last call can start just
@@ -100,16 +156,16 @@ DOWN_LIMIT_S = 900
 # runner is known to exist: that runner is not coming.
 STUCK_S = 1200
 # The sweeper's own limit for the same thing, for a run whose watch has gone: well
-# after the watch's, which is the one that can still re-launch.
+# after the watch's.
 SWEEP_STUCK_S = 3600
 # Nothing usable for this many polls in a row, for any reason: the watch stops, and
 # leaves the node on.
 BLIND_POLLS = 30
 # Polls with no leg listed at all (a run cancelled before its matrix): nothing to wait for.
 NO_LEGS_POLLS = 15
-# A re-launch asked for again only if it is not listed after this long.
-DISPATCH_TRIES = 3
-DISPATCH_SEEN_S = 120
+# The line a lost node leaves, in the log and in the step summary: a fixed form, read by whoever classifies the run (RunOutcomes).
+LOST_LINE = "infrastructure: node lost (%s, %s)"
+LOST_REASON = "the machine stopped answering and its job ended"
 # One watch job. GitHub stops a job on its runners at 360 minutes, and a leg has 350 from
 # when its runner takes it, up to 20 later: the watch is two jobs in a row, which also
 # leaves one to go on if the other dies (test_release_builder.py adds them up).
@@ -148,6 +204,24 @@ def urllib_transport(method, url, headers, body):
             return r.status, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
+
+
+def capacity_of(text):
+    """The number of bare metal servers the team may deploy, read from the API's capacity refusal; None for any other answer."""
+    found = CAPACITY_REFUSAL.search(text or "")
+    return int(found.group(1)) if found else None
+
+
+def holders_text(listed, wall=time.time) -> str:
+    """Who holds the team's servers, from the project's list: each hostname, the run and attempt it carries (ci<run>a<attempt>x), its status and its age."""
+    out = []
+    for node in listed:
+        name = node.get("name") or "?"
+        mine = NAME.match(name)
+        created = parse_time(node.get("created_at"))
+        out.append("%s (%s, %s, %s)" % (name, "run %s attempt %s" % mine.group(1, 2) if mine else "not a run's node", node.get("status") or "no status",
+                                       "%d min old" % ((wall() - created) // 60) if created is not None else "age unknown"))
+    return ", ".join(out) or "nothing listed"
 
 
 class Client:
@@ -199,6 +273,8 @@ class Latitude:
         # died or crawled there, while San Jose, at the same price, ran at full speed.
         # A knob of the environment, so that it goes without a change of code.
         self.exclude = {s.strip().upper() for s in exclude if s.strip()}
+        # The number of servers the team may deploy, once a refusal has said so (capacity_of); None until then.
+        self.capacity = None
         self.http = Client(API, {"Authorization": "Bearer %s" % key, "Accept": "application/json",
                                  "Content-Type": "application/json", "User-Agent": "firefox-ci"},
                            [project, key], transport, sleep)
@@ -235,35 +311,94 @@ class Latitude:
                         found.append((float(price), region.get("name") != "United States", site))
         return [(price, site) for price, _, site in sorted(found)]
 
-    def create(self, name, public_key):
+    def wait_for_room(self, capacity, until, clock=time.monotonic, sleep=None, wall=time.time):
+        """Return when the project lists fewer servers than the team may deploy (every server listed counts: it holds its slot until the API stops
+        listing it, which is also how turn_off reads a delete). Each look says who holds them. A refusal that the list contradicts (the slots are
+        held by something this project does not list, or a delete is still going) is waited one poll, never asked again at once. NodeError naming
+        the holders when `until` (a time of `clock`) comes first. A look the API does not answer is a look that said nothing."""
+        sleep = sleep or self.http.sleep
+        self.capacity = capacity
+        start = clock()
+        first = True
+        held = "unknown: the API did not list them"
+        while True:
+            try:
+                listed = self.nodes()
+            except NoAnswer as exc:
+                listed = None
+                say("capacity wait: the API did not list the servers: %s" % exc)
+            room = listed is not None and len(listed) < capacity
+            if room and not first:
+                say("capacity wait: %d of %d servers listed after %.0f s: ordering again" % (len(listed), capacity, clock() - start))
+                return
+            if listed is not None:
+                held = holders_text(listed, wall)
+                if room:
+                    say("capacity wait: refused with %d of %d servers listed (another project's, or a delete still going): asking again in %d s"
+                        % (len(listed), capacity, CAPACITY_POLL_S))
+                else:
+                    say("capacity wait: the team may deploy %d bare metal servers and %d are held, by %s; %.0f s waited, polling every %d s"
+                        % (capacity, len(listed), held, clock() - start, CAPACITY_POLL_S))
+            if clock() + CAPACITY_POLL_S > until:
+                raise NodeError("the team may deploy only %d bare metal servers and they stayed held for the %.0f s this run could wait: held by %s"
+                                % (capacity, clock() - start, held))
+            sleep(CAPACITY_POLL_S)
+            first = False
+            if room:
+                return
+
+    def create(self, name, public_key, clock=time.monotonic, sleep=None, wall=time.time, until=None):
         """A server in the cheapest location that takes the order. A lost answer may mean
-        one exists: it goes up, and the delete goes by name."""
-        sites = self.sites()
+        one exists: it goes up, and the delete goes by name. When the team is at the number of
+        servers it may deploy (CAPACITY_REFUSAL: every location says so) this waits, polling the
+        list and saying who holds them, until `until` (a time of `clock`, CAPACITY_WAIT_CAP_S from
+        now when None), then orders again; past it, NodeError naming the holders."""
+        until = clock() + CAPACITY_WAIT_CAP_S if until is None else until
+        sleep = sleep or self.http.sleep
+        sites = answered(self.sites, "the locations of the plan", until, clock, sleep)
         if not sites:
             raise NodeError("no location has the plan %s now" % PLAN)
         body, _ = self.http.call("POST", "/projects/%s/ssh_keys" % self.project, {
             "data": {"type": "ssh_keys", "attributes": {"name": name, "public_key": public_key}}})
         key_id = body["data"]["id"]
-        refused = []
-        for price, site in sites:
-            if price > MAX_PRICE_USD_HOUR:
-                refused.append("%s costs $%.2f an hour, above the ceiling of $%.2f" % (site, price, MAX_PRICE_USD_HOUR))
-                break
-            try:
-                body, _ = self.http.call("POST", "/servers", {"data": {"type": "servers", "attributes": {
-                    "project": self.project, "plan": PLAN, "site": site, "operating_system": OPERATING_SYSTEM,
-                    "hostname": name, "ssh_keys": [key_id], "billing": "hourly"}}})
-            except NoAnswer:
-                raise
-            except NodeError as exc:
-                if not any(code in str(exc) for code in TRY_NEXT_SITE):
+        while True:
+            refused, full = [], None
+            for price, site in sites:
+                if price > MAX_PRICE_USD_HOUR:
+                    refused.append("%s costs $%.2f an hour, above the ceiling of $%.2f" % (site, price, MAX_PRICE_USD_HOUR))
+                    break
+                if self.capacity is not None:
+                    # the number is known from an earlier refusal: count before ordering
+                    try:
+                        crowded = len(self.nodes()) >= self.capacity
+                    except NoAnswer:
+                        crowded = False
+                    if crowded:
+                        full = self.capacity
+                        break
+                try:
+                    body, _ = self.http.call("POST", "/servers", {"data": {"type": "servers", "attributes": {
+                        "project": self.project, "plan": PLAN, "site": site, "operating_system": OPERATING_SYSTEM,
+                        "hostname": name, "ssh_keys": [key_id], "billing": "hourly"}}})
+                except NoAnswer:
                     raise
-                refused.append("%s: %s" % (site, exc))
-                continue
-            self.keep_quiet_about(body["data"]["id"])
-            say("%s: at %s, $%.2f an hour" % (name, site, price))
-            return body["data"]["id"]
-        raise NodeError("no location took the order for %s: %s" % (PLAN, "; ".join(refused)))
+                except NodeError as exc:
+                    if capacity_of(str(exc)) is not None:
+                        full = capacity_of(str(exc))
+                        break
+                    if not any(code in str(exc) for code in TRY_NEXT_SITE):
+                        raise
+                    refused.append("%s: %s" % (site, exc))
+                    continue
+                self.keep_quiet_about(body["data"]["id"])
+                say("%s: at %s, $%.2f an hour" % (name, site, price))
+                return body["data"]["id"]
+            if full is None:
+                raise NodeError("no location took the order for %s: %s" % (PLAN, "; ".join(refused)))
+            self.wait_for_room(full, until, clock, sleep, wall)
+            sites = answered(self.sites, "the locations of the plan", until, clock, sleep)
+            if not sites:
+                raise NodeError("no location has the plan %s now" % PLAN)
 
     def delete(self, node_id):
         self.keep_quiet_about(node_id)
@@ -277,18 +412,22 @@ class Latitude:
         return (str(host), 22) if host else None
 
     def ssh_keys(self):
+        """(id, name, created_at) of each registered public key; created_at is the API's text, or None."""
         body, _ = self.http.call("GET", "/projects/%s/ssh_keys" % self.project)
-        return [(k.get("id"), (k.get("attributes") or {}).get("name")) for k in body.get("data") or []]
+        return [(k.get("id"), (k.get("attributes") or {}).get("name"), (k.get("attributes") or {}).get("created_at"))
+                for k in body.get("data") or []]
 
     def drop_keys(self, wanted) -> list:
-        """The registered public keys of a node's name for which wanted(name) says yes. Only a
-        new server reads them, so none has to stay. A key left behind costs nothing and
-        opens nothing: its private half died with its job."""
+        """The registered public keys of a node's name for which wanted(name, created_at) gives
+        a reason (text, empty for no), as (name, reason). Only a new server reads them, so none
+        has to stay. A key left behind costs nothing and opens nothing: its private half died
+        with its job."""
         dropped = []
-        for key_id, name in self.ssh_keys():
-            if name and wanted(name):
+        for key_id, name, created_at in self.ssh_keys():
+            why = wanted(name, created_at) if name else ""
+            if why:
                 self.http.call("DELETE", "/projects/%s/ssh_keys/%s" % (self.project, key_id), ok=(200, 202, 204, 404), tries=3)
-                dropped.append(name)
+                dropped.append((name, why))
         return dropped
 
 
@@ -354,34 +493,23 @@ class GitHub:
     def cancel(self, run):
         self.http.call("POST", "/repos/%s/actions/runs/%s/cancel" % (self.repo, run), ok=(200, 202, 409), tries=3)
 
-    def dispatch_release(self, ref, inputs):
-        self.http.call("POST", "/repos/%s/actions/workflows/release.yml/dispatches" % self.repo,
-                       {"ref": ref, "inputs": inputs})
-
-    def relaunched(self, run):
-        """The re-launch of this run if one exists (its row): release.yml's run-name says so."""
-        body, _ = self.http.call("GET", "/repos/%s/actions/workflows/release.yml/runs?event=workflow_dispatch&per_page=100" % self.repo)
-        return next((r for r in body.get("workflow_runs", []) if r.get("display_title") == relaunch_title(run)), None)
-
     def cancelled(self, run, attempt) -> bool:
         """Whether someone cancelled this run, from its jobs: the run's own status says
         nothing while one of them goes (it read `queued` with a job running, measured)."""
         return cancel_marks(self.jobs(run, attempt))
 
-    def branch_head(self, ref):
-        """The commit a dispatch on this branch would build, None if there is no such branch."""
-        body, status = self.http.call("GET", "/repos/%s/git/ref/heads/%s" % (self.repo, urllib.parse.quote(ref, safe="/")), ok=(200, 404))
-        return (body.get("object") or {}).get("sha") if status == 200 else None
-
 
 class Ssh:
-    """Root's shell on the node, through the image's own user and sudo. The connection that
-    runs node_bootstrap.sh, which carries no secret, takes the host key it finds; pin() holds
-    every later one to the key that script made. What comes back ends up in public logs, so
-    the address stops here."""
+    """Root's shell on the node, through the image's own user and sudo. The first connections, the closure of packages and node_bootstrap.sh, take
+    the host key they find (StrictHostKeyChecking=no, no known_hosts): they carry public package files and the public script, nothing from this
+    run's secrets, and an impostor there costs a failed run. pin() holds every later connection to the key that script made; only a pinned one
+    carries what a wrong host must not see (the closed directories: send_closed refuses an unpinned one). What comes back ends up in public logs,
+    so the address stops here."""
 
     def __init__(self, host, port, key, known_hosts=None):
         self.host, self.port, self.key = str(host), str(port), key
+        #: True only for a connection held to the host key the bootstrap made (a known_hosts, StrictHostKeyChecking=yes); what pin() returns.
+        self.pinned = known_hosts is not None
         verify = (["-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=%s" % known_hosts,
                    "-o", "GlobalKnownHostsFile=%s" % os.devnull, "-o", "HostKeyAlias=%s" % HOST_ALIAS,
                    "-o", "HostKeyAlgorithms=ssh-ed25519"] if known_hosts else
@@ -457,11 +585,6 @@ def leg_label(run, attempt, leg) -> str:
     return "latitude-%s-%s-%s" % (run, attempt, leg)
 
 
-def relaunch_title(run) -> str:
-    """The name of the run that re-launches this one (release.yml's run-name)."""
-    return "release, relaunch of %s" % run
-
-
 def node_legs() -> list:
     return [leg.leg for leg in legs.LEGS if leg.node]
 
@@ -473,6 +596,32 @@ def say(text):
 def script_bytes(name) -> bytes:
     # A Windows checkout may hold CRLF, which bash does not read.
     return (HERE / name).read_bytes().replace(b"\r\n", b"\n")
+
+
+def remaining(deadline, clock):
+    """Seconds left until `deadline` (a time of `clock`, or None for no deadline); NodeError when there are none."""
+    if deadline is None:
+        return None
+    left = deadline - clock()
+    if left <= 0:
+        raise NodeError("the node was not ready within %d s of its creation: it is deleted, not waited for until the job is killed" % PROVISION_DEADLINE_S)
+    return left
+
+
+def answered(look, what, until, clock=time.monotonic, sleep=time.sleep):
+    """What `look()` returns once the API answers it. A look the API does not answer (NoAnswer: a 5xx, a 429, a lost connection, after the
+    Client's own tries) said nothing, as in wait_for_room: it is asked again every CAPACITY_POLL_S until `until` (a time of `clock`), then
+    NodeError with how long it waited and the last silence. Candidate 47849026635 failed at its first look, `GET /servers` answering
+    503 "no available server" for the Client's 30 s, while the same run would have waited 70 minutes for a slot."""
+    start = clock()
+    while True:
+        try:
+            return look()
+        except NoAnswer as exc:
+            if clock() + CAPACITY_POLL_S > until:
+                raise NodeError("the API did not answer %s for the %.0f s this run could wait before its order: %s" % (what, clock() - start, exc))
+            say("the API did not answer %s: %s; asking again in %d s" % (what, exc, CAPACITY_POLL_S))
+            sleep(CAPACITY_POLL_S)
 
 
 def wait_up(latitude, node_id, make_ssh, clock=time.monotonic, sleep=time.sleep, limit=UP_LIMIT_S):
@@ -499,7 +648,7 @@ def wait_up(latitude, node_id, make_ssh, clock=time.monotonic, sleep=time.sleep,
 
 
 def turn_off(latitude, names, clock=time.monotonic, sleep=time.sleep, limit=GONE_LIMIT_S,
-             answer_limit=OFF_ANSWER_LIMIT_S) -> list:
+             answer_limit=OFF_ANSWER_LIMIT_S, recheck=0) -> list:
     """Delete the nodes of these names and see them gone, each whatever happens to the
     other. By name, so a node whose id nobody kept (a cancel during the create) goes too.
     The API's failures are asked again up to answer_limit, then NodeError naming what may
@@ -508,12 +657,19 @@ def turn_off(latitude, names, clock=time.monotonic, sleep=time.sleep, limit=GONE
     deleted, accepted, left = [], set(), set(names)
     start = clock()
     settled_at = None
+    rechecked = not recheck
     while True:
         problem = None
         try:
             mine = [n for n in latitude.nodes() if n.get("name") in names]
             left = {n.get("name") for n in mine}
             if not mine:
+                if not deleted and not rechecked:
+                    # `recheck` seconds, once: nothing listed yet is not nothing made (a create cut by a cancel can still be answered)
+                    rechecked = True
+                    say("nothing is listed under %s yet: looking again in %d s" % (", ".join(sorted(names)), recheck))
+                    sleep(recheck)
+                    continue
                 return deleted
         except NodeError as exc:
             problem, mine = exc, []
@@ -555,19 +711,20 @@ def off_now(latitude, name) -> bool:
         return False
 
 
-def clear_leftovers(latitude, github, run, attempt):
+def clear_leftovers(latitude, github, run, attempt, listed=None):
     """What no run needs any more goes. That covers an earlier attempt of this run, a node
-    of this one a failed provision left, and a run already re-launched, whose watch has
+    of this one a failed up or prepare left, and a run that has finished, whose watch has
     deleted the node, whatever the list still says. Another run's live node is that run's:
     there is no fixed machine to share, so two runs do not get in each other's way. A node
-    made by hand has another name and is never touched."""
-    for node in latitude.nodes():
+    made by hand has another name and is never touched. `listed`: the list already read, or
+    None to read it."""
+    for node in (latitude.nodes() if listed is None else listed):
         name = node.get("name") or ""
         ours = NAME.match(name)
         if ours and ours.group(1) == str(run):
             say("an earlier attempt of this run left %s: deleting it" % name)
             latitude.delete(node["id"])
-        elif ours and (github.run_finished(ours.group(1)) or github.relaunched(ours.group(1))):
+        elif ours and github.run_finished(ours.group(1)):
             say("run %s needs nothing any more and left %s: deleting it" % (ours.group(1), name))
             latitude.delete(node["id"])
 
@@ -609,26 +766,247 @@ def prefetch_script(repository, tag, shared=SHARED) -> str:
             % {"shared": shlex.quote(shared), "m": shlex.quote(mirror), "r": shlex.quote(repository), "t": shlex.quote(tag)})
 
 
-def provision(latitude, github, run, attempt, make_ssh, make_key, clock=time.monotonic, sleep=time.sleep, upstream=None):
-    """The run's node ready with one runner per leg online, or NodeError with the node off."""
-    clear_leftovers(latitude, github, run, attempt)
+def bootstrap(ssh, clock=time.monotonic, sleep=time.sleep, deadline=None):
+    """node_bootstrap.sh on the node, asked again for as long as the failure is the network's and BOOTSTRAP_RETRY_CAP_S has not gone by since the
+    first attempt (the script is made to be run again: it removes what it made and `id runner ||` its user). Returns its output; NodeError with
+    the last failure otherwise, and the caller deletes the node."""
+    start = clock()
+    attempts = 0
+    # no new attempt starts past this time: the cap since the first, or the deadline of prepare() when that comes first
+    stop_at = start + BOOTSTRAP_RETRY_CAP_S if deadline is None else min(start + BOOTSTRAP_RETRY_CAP_S, deadline)
+    while True:
+        attempts += 1
+        left = remaining(deadline, clock)
+        code, out, err = ssh("bash -s", stdin=script_bytes("node_bootstrap.sh"), timeout=BOOTSTRAP_LIMIT_S if left is None else max(30, min(BOOTSTRAP_LIMIT_S, left)))
+        if code == 0:
+            if attempts > 1:
+                say("node_bootstrap.sh succeeded at attempt %d, %.0f s in" % (attempts, clock() - start))
+            return out
+        # What the script said, whole, in the log: the error below keeps 600 characters, and apt's account of a failure (which package,
+        # which version installed against the closure's) is longer than that (runs 44137637832 and 44139666991 kept only its last line).
+        # Not on 255: that is ssh's own failure, the script did not speak, and the error carries all of it.
+        if code != 255:
+            say("::group::node_bootstrap.sh exited %d at attempt %d: its whole stderr" % (code, attempts))
+            say((err or out).rstrip())
+            say("::endgroup::")
+        text = (err or out)[-600:]
+        transient = code == 255 or TRANSIENT.search(text) is not None
+        if not transient or clock() + BOOTSTRAP_RETRY_PAUSE_S >= stop_at:
+            raise NodeError("node_bootstrap.sh exited %d: %s%s" % (code, text, (" (after %d attempts in %.0f s)" % (attempts, clock() - start)) if attempts > 1 else ""))
+        say("::warning::node_bootstrap.sh exited %d at attempt %d, %.0f s in, the network's: asked again in %d s on the same node"
+            % (code, attempts, clock() - start, BOOTSTRAP_RETRY_PAUSE_S))
+        sleep(BOOTSTRAP_RETRY_PAUSE_S)
+
+
+#: What `up` leaves in its work directory for the steps after it: the node's package state, and the state of the run's node.
+STATUS_FILE = "dpkg-status"
+STATE_FILE = "node.json"
+#: dpkg's database on the node, and where the closure of packages goes on it: node_bootstrap.sh installs from there, and removes nothing.
+NODE_DPKG_STATUS = "/var/lib/dpkg/status"
+NODE_DEBS = "/opt/node-deps/debs"
+#: Where the closed directories of the series go on the node, one directory per dest: `build` hands `<NODE_CLOSED>/<dest>` to engine.py materialize
+#: (`closed-args`), which checks it against the tree_sha256 of CLOSED.json. The node never holds the deploy key: the files are fetched on a GitHub runner.
+NODE_CLOSED = "/var/lib/ci-node/closed"
+#: The script that resolves the closure on the GitHub runner (release.yml's node job); its bytes are part of the closure's key.
+RESOLVER = "node_deps_resolve.sh"
+CLOSURE_SEND_LIMIT_S = 900
+
+
+def bootstrap_packages() -> list:
+    """The apt packages node_bootstrap.sh installs: its PACKAGES=( ... ) array, comments dropped. The one list: the resolver reads the same."""
+    text = script_bytes("node_bootstrap.sh").decode("utf-8")
+    block = text.split("\nPACKAGES=(\n", 1)[1].split("\n)", 1)[0]
+    return [word for line in block.splitlines() for word in line.split("#", 1)[0].split()]
+
+
+def installed_state(status: bytes) -> list:
+    """Package, architecture, version and status of every stanza of a dpkg database, one line each, sorted: what the closure is resolved against.
+    Nothing else of the file (descriptions, sizes, the order of the stanzas) changes the closure."""
+    lines = []
+    for stanza in status.decode("utf-8", "replace").split("\n\n"):
+        fields = {}
+        for line in stanza.splitlines():
+            name, colon, value = line.partition(":")
+            if colon and name in ("Package", "Architecture", "Version", "Status"):
+                fields[name] = value.strip()
+        if "Package" in fields:
+            lines.append("|".join(fields.get(name, "") for name in ("Package", "Architecture", "Version", "Status")))
+    return sorted(lines)
+
+
+#: Packages of the image whose versions decide the closure (an exact-version edge of the list ends on each), named in the log of `up`.
+IMAGE_ANCHORS = ("systemd", "libc6", "python3.12", "perl-base", "gcc-14-base", "dbus-daemon")
+
+
+def image_versions(status: bytes) -> str:
+    """`name version` of IMAGE_ANCHORS as the node has them installed, `name absent` otherwise."""
+    have = {}
+    for line in installed_state(status):
+        name, arch, version, state = line.split("|")
+        if state.endswith(" installed") and arch in ("amd64", "all"):
+            have[name] = version
+    return ", ".join("%s %s" % (name, have.get(name, "absent")) for name in IMAGE_ANCHORS)
+
+
+def closure_key(status: bytes) -> str:
+    """The name of a closure: what the node has installed, the list to install and the resolver. The same image and the same list resolve
+    to the same files whenever they are asked, and any of the three changing is another closure."""
+    digest = hashlib.sha256()
+    for label, lines in (("installed", installed_state(status)), ("packages", sorted(set(bootstrap_packages()))),
+                         ("resolver", [hashlib.sha256(script_bytes(RESOLVER)).hexdigest()])):
+        digest.update(("%s\n%s\n" % (label, "\n".join(lines))).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def node_status(ssh) -> bytes:
+    """The node's own dpkg database, whole. Through base64: ssh's answer is text, and the address is scrubbed from it."""
+    code, out, err = ssh("base64 -w0 %s" % NODE_DPKG_STATUS, timeout=120)
+    if code != 0:
+        raise NodeError("could not read the node's package state: %s" % (err or out)[-300:])
+    try:
+        status = base64.b64decode(out.strip(), validate=True)
+    except ValueError as exc:
+        raise NodeError("the node's package state did not arrive whole: %s" % exc) from None
+    if not installed_state(status):
+        raise NodeError("the node's package state holds no package")
+    return status
+
+
+def closure_tar(closure) -> bytes:
+    """The closure's files, flat and owned by root, as a plain tar (the .debs are compressed already)."""
+    tar_bytes = io.BytesIO()
+    with tarfile.open(fileobj=tar_bytes, mode="w") as tar:
+        for path in sorted(p for p in Path(closure).iterdir() if p.is_file()):
+            info = tar.gettarinfo(str(path), arcname=path.name)
+            info.uid = info.gid = 0
+            info.uname = info.gname = "root"
+            info.mode = 0o644
+            with open(path, "rb") as handle:
+                tar.addfile(info, handle)
+    return tar_bytes.getvalue()
+
+
+def send_closure(ssh, closure, clock, deadline):
+    """The closure into NODE_DEBS, down ssh's stdin as the scripts go, with its MB and seconds in the log."""
+    if not (Path(closure) / "Packages").is_file():
+        raise NodeError("no closure of packages in %s: the step that resolves or restores it did not leave its index" % closure)
+    payload = closure_tar(closure)
+    start = clock()
+    left = remaining(deadline, clock)
+    code, out, err = ssh("rm -rf %s && mkdir -p %s && tar -xf - -C %s" % (os.path.dirname(NODE_DEBS), NODE_DEBS, NODE_DEBS), stdin=payload,
+                         timeout=CLOSURE_SEND_LIMIT_S if left is None else max(30, min(CLOSURE_SEND_LIMIT_S, left)))
+    if code != 0:
+        raise NodeError("could not put the closure of packages on the node (exit %d): %s" % (code, (err or out)[-300:]))
+    say("the closure on the node: %.0f MB in %.0f s" % (len(payload) / 1e6, clock() - start))
+
+
+def closed_tar(tree) -> bytes:
+    """The files of a closed directory, with their relative paths, owned by root, files 0644 and directories 0755, as a plain tar. A link or another
+    kind of file stops: the directory the series pins holds regular files only."""
+    tree = Path(tree)
+    tar_bytes = io.BytesIO()
+    with tarfile.open(fileobj=tar_bytes, mode="w") as tar:
+        for path in sorted(tree.rglob("*")):
+            info = tar.gettarinfo(str(path), arcname=path.relative_to(tree).as_posix())
+            if not (info.isdir() or info.isreg()):
+                raise NodeError("a closed directory holds something other than files and directories, so it is not sent")
+            info.uid = info.gid = 0
+            info.uname = info.gname = "root"
+            info.mode = 0o755 if info.isdir() else 0o644
+            if info.isreg():
+                with open(path, "rb") as handle:
+                    tar.addfile(info, handle)
+            else:
+                tar.addfile(info)
+    return tar_bytes.getvalue()
+
+
+def send_closed(ssh, dest, tree, clock, deadline):
+    """The closed directory `dest`, from `tree` on this runner, into NODE_CLOSED/<dest> on the node, down ssh's stdin as a tar. The log has its MB and
+    seconds, never a file name or a file's content: a failure says the exit code only (tar's own message would name a file). Only down a pinned
+    connection: the first one takes any host key, and these files must not go to a host that was never verified."""
+    if not ssh.pinned:
+        raise NodeError("refusing to send the closed directory %s down a connection whose host key is not pinned" % dest)
+    if not Path(tree).is_dir():
+        raise NodeError("no closed directory for %s: the step that fetches it did not leave one" % dest)
+    payload = closed_tar(tree)
+    target = shlex.quote("%s/%s" % (NODE_CLOSED, dest))
+    start = clock()
+    left = remaining(deadline, clock)
+    code, _out, _err = ssh("rm -rf %s && mkdir -p %s && tar -xf - -C %s" % (target, target, target), stdin=payload,
+                           timeout=CLOSURE_SEND_LIMIT_S if left is None else max(30, min(CLOSURE_SEND_LIMIT_S, left)))
+    if code != 0:
+        raise NodeError("could not put the closed directory %s on the node (exit %d)" % (dest, code))
+    say("the closed directory %s on the node: %.0f MB in %.0f s" % (dest, len(payload) / 1e6, clock() - start))
+
+
+def closed_args(series) -> str:
+    """The `--closed <dest>=<NODE_CLOSED>/<dest>` arguments of every CLOSED.json of the series checkout `series`, for engine.py materialize on the node;
+    empty when the series has none."""
+    tools = str(Path(series).resolve() / "tools")
+    sys.path.insert(0, tools)
+    try:
+        import closed
+        return " ".join("--closed %s=%s/%s" % (e["dest"], NODE_CLOSED, e["dest"]) for e in closed.entries(Path(series)))
+    finally:
+        sys.path.remove(tools)
+
+
+def bring_up(latitude, github, run, attempt, make_ssh, make_key, work, clock=time.monotonic, sleep=time.sleep, wall=time.time) -> str:
+    """The run's node made and answering, its package state read into `work`, and the key of the closure to resolve against it (closure_key).
+    The state file carries what prepare() needs from here, with the deadline as a time of the wall clock: the steps between the two take their
+    share of it. Any failure: the node off, and the error. The reads before the order (the list, the locations) wait for an API that does not
+    answer within the same time as the wait for a slot (answered): one budget, from the start of up."""
+    start = clock()
+    deadline = start + PROVISION_DEADLINE_S
+    until = min(start + CAPACITY_WAIT_CAP_S, deadline - PROVISION_RESERVE_S)
+    clear_leftovers(latitude, github, run, attempt, listed=answered(latitude.nodes, "the list of the servers", until, clock, sleep))
     name = node_name(run, attempt)
     key = make_key()
     public_key = Path(str(key) + ".pub").read_text(encoding="utf-8").strip()
     # The create inside the try: a lost answer can mean a node exists, and the
     # delete goes by name.
     try:
-        node_id = latitude.create(name, public_key)
-        ssh = wait_up(latitude, node_id, make_ssh, clock, sleep)
+        node_id = latitude.create(name, public_key, clock, sleep, wall, until=until)
+        ssh = wait_up(latitude, node_id, make_ssh, clock, sleep, limit=min(UP_LIMIT_S, remaining(deadline, clock)))
         drop_key_of(latitude, name)
-        code, out, err = ssh("bash -s", stdin=script_bytes("node_bootstrap.sh"), timeout=BOOTSTRAP_LIMIT_S)
-        if code != 0:
-            raise NodeError("node_bootstrap.sh exited %d: %s" % (code, (err or out)[-600:]))
+        status = node_status(ssh)
+        found = closure_key(status)
+        work = Path(work)
+        work.mkdir(parents=True, exist_ok=True)
+        (work / STATUS_FILE).write_bytes(status)
+        (work / STATE_FILE).write_text(json.dumps({"node_id": node_id, "deadline_at": wall() + remaining(deadline, clock)}), encoding="utf-8")
+        say("the node's package state: %d packages; the closure to resolve against it is %s" % (len(installed_state(status)), found))
+        say("the node's image, the families with exact-version edges in the list: %s" % image_versions(status))
+        return found
+    except BaseException:
+        off_after_failure(latitude, github, run, attempt, clock, sleep)
+        raise
+
+
+def prepare(latitude, github, run, attempt, make_ssh, work, closure, clock=time.monotonic, sleep=time.sleep, upstream=None, wall=time.time, closed=None):
+    """The node of bring_up() ready with one runner per leg online, or NodeError with the node off: the closure on it, the bootstrap, the host key pinned, the closed directories (`closed`:
+    dest -> directory on this runner, sent only after the pin), the tag's fetch, the runners."""
+    work = Path(work)
+    try:
+        try:
+            state = json.loads((work / STATE_FILE).read_text(encoding="utf-8"))
+            node_id, deadline = state["node_id"], clock() + (state["deadline_at"] - wall())
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise NodeError("no node of this run was brought up before this step (%s)" % exc) from None
+        address = latitude.address(node_id)
+        if not address:
+            raise NodeError("the API gives no address for the node any more")
+        ssh = make_ssh(*address)
+        send_closure(ssh, closure, clock, deadline)
+        out = bootstrap(ssh, clock, sleep, deadline=deadline)
         say(out.strip().splitlines()[-1] if out.strip() else "prepared")
         host_key = HOST_KEY_LINE.search(out)
         if not host_key:
             raise NodeError("node_bootstrap.sh named no host key: the runner's configuration would go to an unverified host")
         ssh = ssh.pin(host_key.group(1))
+        for dest, tree in sorted((closed or {}).items()):
+            send_closed(ssh, dest, tree, clock, deadline)
         if upstream:
             # Only a head start: a failure here costs the legs their own fetch, nothing more.
             code, out, err = ssh("bash -s", stdin=prefetch_script(upstream["mozilla_repository"], upstream["mozilla_tag"]).encode(),
@@ -640,8 +1018,8 @@ def provision(latitude, github, run, attempt, make_ssh, make_key, clock=time.mon
         for leg in node_legs():
             start_runner(github, ssh, run, attempt, leg)
         for leg in node_legs():
-            wait_online(github, runner_name(run, attempt, leg), clock, sleep)
-    except Exception:
+            wait_online(github, runner_name(run, attempt, leg), clock, sleep, limit=min(RUNNER_ONLINE_LIMIT_S, remaining(deadline, clock)))
+    except BaseException:
         off_after_failure(latitude, github, run, attempt, clock, sleep)
         raise
 
@@ -649,7 +1027,7 @@ def provision(latitude, github, run, attempt, make_ssh, make_key, clock=time.mon
 def drop_key_of(latitude, name):
     """Housekeeping, like the runners: the sweeper finds what this leaves."""
     try:
-        latitude.drop_keys(lambda key: key == name)
+        latitude.drop_keys(lambda key, created_at: "its job is over" if key == name else "")
     except (NodeError, OSError, ValueError, KeyError) as exc:
         say("::warning::the node's public key stays registered: %s" % exc)
 
@@ -760,7 +1138,7 @@ class Machine:
 
     def expect_runner(self, expected, now):
         """The clock of a runner that is not coming runs while its leg waits, on a machine
-        that answers. The runner exists from before the leg can be queued: provision saw it
+        that answers. The runner exists from before the leg can be queued: prepare saw it
         online. So each watch job starts this clock at its first look, never before that."""
         if expected and self.down_since is None:
             self.runner_since = now if self.runner_since is None else self.runner_since
@@ -820,106 +1198,28 @@ def leg_state(job, machine, now, cancelled=False):
     return None
 
 
-def relaunch_inputs(run, kind, tag, compile_cache, core_ref, wrapper_ref, gtests="", gtest_filter="") -> dict:
-    """The same run, once more: every input it ran with, by value, and its mark. Never
-    a default left to chance: the refs are what its gate would have run against."""
-    if not core_ref or not wrapper_ref:
-        raise NodeError("a re-launch must name core_ref and wrapper_ref (got %r and %r)" % (core_ref, wrapper_ref))
-    inputs = {"kind": kind, "compile_cache": compile_cache, "core_ref": core_ref, "wrapper_ref": wrapper_ref,
-              "relaunch_of": str(run)}
-    for key, value in (("release_tag", tag), ("gtests", gtests), ("gtest_filter", gtest_filter)):
-        if value:
-            inputs[key] = value
-    return inputs
+def summary_line(line: str) -> None:
+    """A line in the job's step summary, when there is one (GITHUB_STEP_SUMMARY): the log has it already."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as out:
+            out.write(line + "\n")
 
 
-def seen_relaunch(github, run, clock, sleep, limit=DISPATCH_SEEN_S):
-    """The re-launch's row once GitHub lists it, None if not by the limit. A list that
-    does not answer is raised: not known is not "not there"."""
-    start = clock()
-    while True:
-        problem = None
-        try:
-            row = github.relaunched(run)
-            if row:
-                return row
-        except NoAnswer as exc:
-            problem = exc
-        if clock() - start >= limit:
-            if problem:
-                raise problem
-            return None
-        sleep(15)
-
-
-def dispatch_once(github, run, ref, inputs, clock, sleep):
-    """The re-launch, and its row if GitHub lists it by then. A dispatch whose answer was
-    lost may have happened, so it is asked again only once the list says it did not."""
-    lost = None
-    for _ in range(DISPATCH_TRIES):
-        lost = None
-        try:
-            github.dispatch_release(ref, inputs)
-        except NoAnswer as exc:
-            lost = exc
-            say("the answer to the re-launch was lost, looking for it before asking again: %s" % exc)
-        try:
-            row = seen_relaunch(github, run, clock, sleep)
-        except NoAnswer:
-            if lost:
-                raise
-            return None
-        if row or not lost:
-            return row
-    raise lost
-
-
-def named(row) -> str:
-    return "run %s (%s)" % (row.get("id"), row.get("html_url"))
-
-
-def after_loss(latitude, github, run, attempt, lost, ref, sha, inputs, relaunch_of, clock, sleep) -> str:
-    """Both legs have ended or are lost. The nodes go first, seen gone: This run's cancel comes last. A failure on the way comes back
-    at the next poll, then at the next watch job: each step here looks at what the last one
-    did. A cancel by a person is looked for after the nodes have gone and again right
-    before the dispatch, and a re-launch happens only if GitHub says there was none."""
+def after_loss(latitude, github, run, attempt, lost, clock, sleep) -> str:
+    """Both legs have ended or are lost. The nodes go first, seen gone; then, unless a person cancelled the run, the run FAILS with the one fixed line
+    (LOST_LINE) in the log and in the step summary. Nothing re-launches it: a loss that recurs is a cause to fix, and it is counted from this line."""
     turn_off(latitude, node_names(run, attempt), clock, sleep)
-    which = "the machine of %s" % " and ".join(lost)
-    cancelled = "%s is silent and someone cancelled this run: the nodes are off, and no re-launch" % which
+    legs = " and ".join(lost)
     if github.cancelled(run, attempt):
-        say("::notice::%s" % cancelled)
+        say("::notice::the machine of %s is silent and someone cancelled this run: the nodes are off" % legs)
         return "done"
-    if relaunch_of:
-        say("::error::%s was lost, a second loss (this run re-launched run %s), no third try. %s" % (which, relaunch_of, NOT_A_CANCEL))
-        github.cancel(run)
-        return "failed"
-    earlier = github.relaunched(run)
-    if earlier:
-        say("::warning::%s was lost, and this run has been re-launched already as %s: not again" % (which, named(earlier)))
-    else:
-        # A dispatch names a branch, not a commit: it would build whatever is there now.
-        head = github.branch_head(ref)
-        if not sha or head != sha:
-            say("::error::%s was lost, and no re-launch: %s is at %s and this run built %s, so it would not be the "
-                "same code. Start it by hand if that is what you want. %s" % (which, ref, head or "(no such branch)", sha or "(unknown)", NOT_A_CANCEL))
-            github.cancel(run)
-            return "failed"
-        if github.cancelled(run, attempt):
-            say("::notice::%s" % cancelled)
-            return "done"
-        say("%s was lost: the whole run goes again once, on new nodes, with the cache already saved" % which)
-        try:
-            row = dispatch_once(github, run, ref, inputs, clock, sleep)
-        except NoAnswer:
-            raise
-        except NodeError as exc:
-            say("::error::%s was lost, and GitHub refuses the re-launch: %s. %s" % (which, exc, NOT_A_CANCEL))
-            github.cancel(run)
-            return "failed"
-        say("::warning::%s was lost: this run is replaced by %s, which goes again once, on new nodes, "
-            "with the cache already saved" % (which, named(row) if row else 'the run named "%s", not listed yet' % relaunch_title(run)))
+    line = LOST_LINE % (legs, LOST_REASON)
+    say("::error::%s" % line)
+    summary_line(line)
+    say(NOT_A_CANCEL)
     github.cancel(run)
-    return "lost"
+    return "failed"
 
 
 def give_up(latitude, github, run, attempt, why, clock, sleep) -> str:
@@ -942,7 +1242,7 @@ def why_not_coming(github, run, attempt, stuck_legs) -> str:
     return why
 
 
-def conclude(latitude, github, run, attempt, settled, by_leg, cancelled, ref, sha, inputs, relaunch_of, clock, sleep) -> str:
+def conclude(latitude, github, run, attempt, settled, by_leg, cancelled, clock, sleep) -> str:
     """Every leg has ended or is lost or stuck: what becomes of the run. A healthy leg has
     had its time, and its cache: nothing here runs before it has ended."""
     lost = [leg for leg in node_legs() if settled[leg] == "lost"]
@@ -950,25 +1250,25 @@ def conclude(latitude, github, run, attempt, settled, by_leg, cancelled, ref, sh
     ended = [leg for leg in node_legs() if settled[leg] == "ended"]
     for leg in ended:
         if died_silently(by_leg[leg]):
-            say("::warning::%s ended with no failed step on a machine that still answers: not a lost machine, so no re-launch" % leg)
+            say("::warning::%s ended with no failed step on a machine that still answers: not a lost machine" % leg)
     if not lost and not stuck_legs:
         return "done"
     if cancelled:
-        say("::notice::someone cancelled this run: no re-launch")
+        say("::notice::someone cancelled this run")
         return "done"
     if stuck_legs:
         return give_up(latitude, github, run, attempt, why_not_coming(github, run, attempt, stuck_legs), clock, sleep)
     red = [leg for leg in ended if by_leg[leg].get("conclusion") not in ("success", "skipped")]
     if red:
         return give_up(latitude, github, run, attempt, "the machine of %s was lost, and %s ended red, which a new run would not "
-                       "change: no re-launch" % (" and ".join(lost), " and ".join(red)), clock, sleep)
-    return after_loss(latitude, github, run, attempt, lost, ref, sha, inputs, relaunch_of, clock, sleep)
+                       "change" % (" and ".join(lost), " and ".join(red)), clock, sleep)
+    return after_loss(latitude, github, run, attempt, lost, clock, sleep)
 
 
-def watch(latitude, github, run, attempt, ref, inputs, relaunch_of="", probe=ssh_answers,
-          clock=time.time, sleep=time.sleep, poll=60, limit=STAGE_LIMIT_S, sha="") -> str:
+def watch(latitude, github, run, attempt, probe=ssh_answers,
+          clock=time.time, sleep=time.sleep, poll=60, limit=STAGE_LIMIT_S) -> str:
     """Until both legs are settled, or this job's share of the time has run out. Returns
-    done, lost (re-launched), failed, or continue for the next watch job, which reads the
+    done, failed (a lost node fails the run: LOST_LINE), or continue for the next watch job, which reads the
     same from GitHub and the API and needs nothing from this one. The node is deleted as
     soon as every leg has settled and none of them needs it kept. A poll that fails, in whatever way, is
     only a poll: a healthy build goes on without us, and after BLIND_POLLS in a row the
@@ -1005,7 +1305,7 @@ def watch(latitude, github, run, attempt, ref, inputs, relaunch_of="", probe=ssh
                 to_turn_off.clear()
         if len(settled) < len(machines):
             return None
-        return conclude(latitude, github, run, attempt, settled, by_leg, cancelled, ref, sha, inputs, relaunch_of, clock, sleep)
+        return conclude(latitude, github, run, attempt, settled, by_leg, cancelled, clock, sleep)
 
     while clock() - begun < limit:
         try:
@@ -1033,10 +1333,31 @@ def finished_legs(github, run, attempt) -> list:
     return [leg for leg in node_legs() if leg in by_leg and by_leg[leg].get("status") == "completed"]
 
 
+def why_it_may_go(github, m, created, now, max_age_hours, what) -> str:
+    """Why a thing named ci<run>a<attempt><leg> (a node, or the public key of one) may go, or
+    "" when it stays: older than the limit, or its run has finished, or its legs have
+    (what a watch that died leaves behind). A run still alive keeps it; GitHub saying
+    nothing keeps it too, with a line. Without GitHub, the age alone. m is NAME.match(name)."""
+    parsed = parse_time(created)
+    if parsed is not None and now - parsed >= max_age_hours * 3600:
+        return "older than %d h" % max_age_hours
+    if github:
+        try:
+            if github.run_finished(m.group(1)):
+                return "its run has finished"
+            if set(node_legs()) <= set(finished_legs(github, m.group(1), m.group(2))):
+                return "its legs have finished"
+        except (NodeError, OSError, ValueError, KeyError) as exc:
+            say("run %s unknown for now, its %s stays: %s" % (m.group(1), what, exc))
+    return ""
+
+
 def sweep(latitude, github, now, max_age_hours=GUARD_HOURS, dry_run=False) -> list:
-    """Delete the nodes we started that no run needs: our name, and older than the
-    limit, or owned by a run that has finished, or whose legs have all finished (what a
-    watch that died leaves behind). A node with any other name was made by hand and is
+    """Delete the nodes we started that no run needs, and the public keys of ours that no
+    node holds: our name, and older than the limit, or owned by a run that has finished,
+    or whose legs have all finished (what a watch that died leaves behind), the same rule
+    for both. A key of a live run stays: a candidate waiting for capacity has its key
+    registered and no node yet. A node or key with any other name was made by hand and is
     never touched. Without GitHub, the age alone."""
     deleted = []
     listed = latitude.nodes()
@@ -1044,27 +1365,25 @@ def sweep(latitude, github, now, max_age_hours=GUARD_HOURS, dry_run=False) -> li
         m = NAME.match(node.get("name") or "")
         if not m:
             continue
-        created = parse_time(node.get("created_at"))
-        old = created is not None and now - created >= max_age_hours * 3600
-        why = "older than %d h" % max_age_hours if old else ""
-        if github and not old:
-            try:
-                if github.run_finished(m.group(1)):
-                    why = "its run has finished"
-                elif set(node_legs()) <= set(finished_legs(github, m.group(1), m.group(2))):
-                    why = "its legs have finished"
-            except (NodeError, OSError, ValueError, KeyError) as exc:
-                say("run %s unknown for now, its node stays: %s" % (m.group(1), exc))
+        why = why_it_may_go(github, m, node.get("created_at"), now, max_age_hours, "node")
         if why:
             say("%s %s: %s" % ("would delete" if dry_run else "deleting", node["name"], why))
             if not dry_run:
                 latitude.delete(node["id"])
             deleted.append(node["name"])
     if not dry_run:
-        # A key whose node never came up, or was lost before provision got to it.
+        # A key whose node never came up, or was lost before prepare got to it, or is still to come.
         on = {node.get("name") for node in listed} - set(deleted)
-        for name in latitude.drop_keys(lambda key: bool(NAME.match(key)) and key not in on):
-            say("the public key of %s: dropped" % name)
+
+        def key_may_go(key, created_at):
+            m = NAME.match(key)
+            if not m or key in on:
+                return ""
+            if key in deleted:
+                return "its node was deleted"
+            return why_it_may_go(github, m, created_at, now, max_age_hours, "key")
+        for name, why in latitude.drop_keys(key_may_go):
+            say("the public key of %s: dropped: %s" % (name, why))
     return deleted
 
 
@@ -1085,6 +1404,57 @@ def cancel_stuck(github, now, dry_run=False, limit=SWEEP_STUCK_S) -> list:
                 github.cancel(run["id"])
             cancelled.append(run["id"])
     return cancelled
+
+
+# --- the local node (TEMPORARY: to remove with the variable NODE_PROVIDER when the rented provider is back) -----------------------------------------
+#
+# NODE_PROVIDER=local, a variable of the repository that release.yml hands to the node, watch and stop-node jobs: the run's node is a container on
+# the owner's machine, made, prepared (the same node_bootstrap.sh and node_runner.sh) and removed THERE, by a program that is not in this
+# repository. Nothing of it can be reached from a GitHub runner, so here: `up` orders nothing, `prepare` waits for the run's two runners to be
+# online, `watch` judges the legs with a machine that is always there, `off` removes the runners. Without the variable nothing below is reached.
+LOCAL = "local"
+
+
+def local_provider() -> bool:
+    return os.environ.get("NODE_PROVIDER", "").strip().lower() == LOCAL
+
+
+class LocalNode:
+    """The run's node as a GitHub runner sees it when it is a container on the owner's machine: listed as on until `delete`, with an address
+    nobody connects to (the watch's probe is told it answers), never ordered and never billed."""
+    capacity = None
+
+    def __init__(self, run, attempt):
+        self.name, self.gone = node_name(run, attempt), False
+
+    def nodes(self):
+        return [] if self.gone else [{"id": LOCAL, "name": self.name, "status": RUNNING, "created_at": None}]
+
+    def address(self, node_id):
+        return None if self.gone else (LOCAL, 0)
+
+    def delete(self, node_id):
+        self.gone = True
+
+    def drop_keys(self, wanted) -> list:
+        return []
+
+    def keep_quiet_about(self, node_id):
+        pass
+
+
+def provider_for(a):
+    """The provider of the run's node: the local one when NODE_PROVIDER says so, else the rented one of the environment."""
+    return LocalNode(a.run, a.attempt) if local_provider() else from_env()
+
+
+def await_local_runners(github, run, attempt, clock=time.monotonic, sleep=time.sleep, limit=None) -> None:
+    """Returns when the runner of every leg is online (the owner's machine registers them for this run and attempt), NodeError when the
+    time `prepare` has for a rented node (PROVISION_DEADLINE_S) ends first, naming the runner that did not come."""
+    end = clock() + (PROVISION_DEADLINE_S if limit is None else limit)
+    for leg in node_legs():
+        wait_online(github, runner_name(run, attempt, leg), clock, sleep, limit=max(0, end - clock()))
+        say("the local node's runner of %s is online" % leg)
 
 
 def from_env():
@@ -1111,8 +1481,50 @@ def node_ssh(work: Path, clamp=clamp_path):
     return make
 
 
-def run_provision(a) -> int:
-    work = Path(tempfile.mkdtemp(prefix="build-node-"))
+def run_up(a) -> int:
+    work = Path(a.work)
+    if local_provider():
+        # nothing to order: the closure's key says so, and the steps that resolve a closure are skipped by the same variable
+        say("NODE_PROVIDER=local: no node is ordered; the owner's machine prepares the run's node")
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+            handle.write("key=%s\n" % LOCAL)
+        return 0
+    try:
+        latitude, github = from_env(), github_from_env()
+        if github is None:
+            raise NodeError("GITHUB_REPOSITORY is not set")
+        output = os.environ.get("GITHUB_OUTPUT")
+        if not output:
+            raise NodeError("GITHUB_OUTPUT is not set: the closure's key has nowhere to go")
+        work.mkdir(parents=True, exist_ok=True)
+        key = bring_up(latitude, github, a.run, a.attempt, node_ssh(work), lambda: new_key(work), work)
+        try:
+            with open(output, "a", encoding="utf-8") as handle:
+                handle.write("key=%s\n" % key)
+        except OSError:
+            off_after_failure(latitude, github, a.run, a.attempt, time.monotonic, time.sleep)
+            raise
+    except (NodeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        # Without its node the leg has nowhere to run: the run has failed.
+        print("::error::no node for %s, the run fails: %s" % (" and ".join(node_legs()), exc), file=sys.stderr)
+        shutil.rmtree(work, ignore_errors=True)
+        return 1
+    return 0
+
+
+def run_prepare(a) -> int:
+    work = Path(a.work)
+    if local_provider():
+        try:
+            github = github_from_env()
+            if github is None:
+                raise NodeError("GITHUB_REPOSITORY is not set")
+            await_local_runners(github, a.run, a.attempt)
+        except NodeError as exc:
+            print("::error::no node for %s, the run fails: the local node's runners did not come online: %s" % (" and ".join(node_legs()), exc),
+                  file=sys.stderr)
+            return 1
+        return 0
     try:
         latitude, github = from_env(), github_from_env()
         if github is None:
@@ -1124,25 +1536,26 @@ def run_provision(a) -> int:
                 upstream = json.loads(Path(a.upstream).read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
                 say("::warning::no tag fetched ahead on the node, %s unreadable: %s" % (a.upstream, exc))
-        provision(latitude, github, a.run, a.attempt, node_ssh(work), lambda: new_key(work), upstream=upstream)
+        closed = dict(value.split("=", 1) for value in a.closed)
+        prepare(latitude, github, a.run, a.attempt, node_ssh(work), work, a.debs, upstream=upstream, closed=closed)
     except (NodeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         # Without its node the leg has nowhere to run: the run has failed.
         print("::error::no node for %s, the run fails: %s" % (" and ".join(node_legs()), exc), file=sys.stderr)
         return 1
     finally:
+        # The node's private key is in it.
         shutil.rmtree(work, ignore_errors=True)
     return 0
 
 
 def run_watch(a) -> int:
-    latitude, github = from_env(), github_from_env()
+    latitude, github = provider_for(a), github_from_env()
     if github is None:
         raise NodeError("GITHUB_REPOSITORY is not set")
-    env = os.environ.get
-    inputs = relaunch_inputs(a.run, env("KIND", ""), env("TAG", ""), env("COMPILE_CACHE", ""), env("CORE_REF", ""),
-                             env("WRAPPER_REF", ""), env("GTESTS", ""), env("GTEST_FILTER_INPUT", ""))
     try:
-        verdict = watch(latitude, github, a.run, a.attempt, a.ref, inputs, env("RELAUNCH_OF", ""), sha=env("GITHUB_SHA", ""))
+        # a local node cannot be probed from here: the machine is taken as answering, and the legs' jobs alone say stuck or ended
+        verdict = (watch(latitude, github, a.run, a.attempt, probe=lambda host, port: True) if local_provider()
+                   else watch(latitude, github, a.run, a.attempt))
     except WatchBlind as exc:
         # No verdict: the legs may be running, so nothing here deletes a node. The
         # next watch job takes over, and the sweeper is behind it.
@@ -1153,7 +1566,7 @@ def run_watch(a) -> int:
 
 
 def run_off(a) -> int:
-    latitude, github = from_env(), github_from_env()
+    latitude, github = provider_for(a), github_from_env()
     going = node_legs()
     if a.if_legs_done:
         # The watch has ended, in whatever way; only this says a leg has too. An
@@ -1174,7 +1587,8 @@ def run_off(a) -> int:
         if not names:
             print("deleted: nothing, the node stays for the legs still on it")
         else:
-            print("deleted: %s" % (", ".join(names) if turn_off(latitude, names) else "nothing was on"))
+            # a node job that did not succeed (--if-legs-done absent) may have been cut in the middle of the create: look twice before "nothing was on"
+            print("deleted: %s" % (", ".join(names) if turn_off(latitude, names, recheck=0 if a.if_legs_done else OFF_RECHECK_S) else "nothing was on"))
     except NodeError as exc:
         # Red, because it may be billing and only a person reading this can know. Nothing
         # needs this job: the legs, the gate and the publish keep their own results.
@@ -1189,24 +1603,35 @@ def run_off(a) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="the build nodes of a release run")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("provision", "off", "watch"):
+    for name in ("up", "prepare", "off", "watch"):
         p = sub.add_parser(name)
         p.add_argument("--run", required=True)
         p.add_argument("--attempt", required=True)
-        if name == "watch":
-            p.add_argument("--ref", required=True)
         if name == "off":
             p.add_argument("--if-legs-done", action="store_true")
-        if name == "provision":
+        if name in ("up", "prepare"):
+            p.add_argument("--work", required=True, help="a directory that holds the node's key and state between up and prepare")
+        if name == "prepare":
+            p.add_argument("--debs", required=True, help="the closure of packages: the .debs and their Packages index")
             p.add_argument("--upstream", default="", help="the series' UPSTREAM.json: the node fetches its tag at once")
+            p.add_argument("--closed", action="append", default=[], metavar="DEST=DIR",
+                           help="a closed directory fetched on this runner (fetch_closed.py's closed_args): sent to the node under %s/<dest>" % NODE_CLOSED)
     s = sub.add_parser("sweep")
     s.add_argument("--max-age-hours", type=float, default=GUARD_HOURS)
     s.add_argument("--dry-run", action="store_true")
     sub.add_parser("status")
+    c = sub.add_parser("closed-args", help="print the --closed arguments for engine.py materialize on the node")
+    c.add_argument("--series", required=True, help="the checkout of the series")
     a = ap.parse_args(argv)
 
-    if a.cmd == "provision":
-        return run_provision(a)
+    if a.cmd == "closed-args":
+        print(closed_args(a.series))
+        return 0
+
+    if a.cmd == "up":
+        return run_up(a)
+    if a.cmd == "prepare":
+        return run_prepare(a)
     try:
         if a.cmd == "off":
             return run_off(a)

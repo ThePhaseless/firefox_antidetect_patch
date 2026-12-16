@@ -1,4 +1,4 @@
-"""The rules job of series.yml installs every module the repository's tools and tests
+"""The rules job of checks.yml (the one workflow both rounds call) installs every module the repository's tools and tests
 import that Python does not ship.
 
 On 2026-11-05 test_node_jobs_find_their_scripts.py started reading the workflows with
@@ -6,6 +6,10 @@ yaml, and the job still installed pytest alone: `rules` went red on every push t
 with "No module named 'yaml'", which reads as a broken rule, not a missing package.
 
     python -m pytest tools/tests
+
+A module nothing imports can still be required: a pytest plugin that a command line asks for. The gate runs `pytest -n auto tools/tests` (pytest-xdist) and the
+candidate 45735957970 went red on `rules` because the lock, which had pytest alone, had no xdist (it was installed on the PC that exported): the second test reads
+the pytest command lines of tools/ for the flags that need a plugin.
 """
 import ast
 import re
@@ -13,9 +17,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SERIES_YML = ROOT / ".github" / "workflows" / "series.yml"
+SERIES_YML = ROOT / ".github" / "workflows" / "checks.yml"
 # The import name and the name pip installs it by, where they differ.
 PIP_NAME = {"yaml": "pyyaml"}
+# The flag of a pytest command line and the plugin that reads it (the flag alone is an error without it: "unrecognized arguments").
+PYTEST_FLAG_PLUGIN = {"-n": "pytest-xdist", "--numprocesses": "pytest-xdist", "--dist": "pytest-xdist"}
 
 
 def ours():
@@ -37,18 +43,52 @@ def imported_from_outside():
 
 
 def rules_job_installs():
-    """The words after `pip install` in the rules job, read as text: this test must say
-    what is missing even where yaml itself is the thing missing."""
+    """What the rules job installs, read as text (this test must say what is missing even where yaml itself is the thing missing): it installs
+    offline from a py-deps wheelhouse (ci-03), so the names are those of the lock its py-deps call resolves: the `lock:` of the call the job
+    needs, read from the series' copy (platform/ci/src/<lock>), one `name==version` per entry."""
     text = SERIES_YML.read_text(encoding="utf-8")
     job = re.search(r"^  rules:\n(.*?)(?=^  \S|\Z)", text, re.M | re.S)
-    assert job, "series.yml has no rules job"
+    assert job, "checks.yml has no rules job"
+    needs = re.search(r"needs:\s*\[?([\w, -]+)\]?", job.group(1))
+    assert needs, "the rules job of checks.yml needs no py-deps call: it would install from the index (ci-03)"
     installed = set()
-    for line in re.findall(r"pip install ([^\n]+)", job.group(1)):
-        installed |= {w.lower() for w in line.split() if not w.startswith("-")}
+    for need in [n.strip() for n in needs.group(1).split(",") if n.strip()]:
+        call = re.search(r"^  %s:\n(.*?)(?=^  \S|\Z)" % re.escape(need), text, re.M | re.S)
+        lock = call and re.search(r"lock:\s*([\w./-]+)", call.group(1))
+        if lock:
+            for line in (ROOT / "platform/ci/src" / lock.group(1)).read_text(encoding="utf-8").splitlines():
+                entry = re.match(r"^([A-Za-z0-9_.-]+)==", line)
+                if entry:
+                    installed.add(entry.group(1).lower().replace("_", "-"))
+    assert "--no-index" in job.group(1), "the rules job of checks.yml installs from the index, not from its wheelhouse (ci-03)"
     return installed
 
 
 def test_the_rules_job_installs_every_module_the_tools_import():
     missing = sorted(n for n in imported_from_outside() if PIP_NAME.get(n, n).lower() not in rules_job_installs())
-    assert not missing, ("the rules job of series.yml does not install %s, which tools/ imports: "
-                         "add it to its pip install line" % ", ".join(PIP_NAME.get(n, n) for n in missing))
+    assert not missing, ("the rules job of checks.yml does not install %s, which tools/ imports: "
+                         "add it to the lock the rules job installs (scripts/ci/locks/<name>.in, then py_deps.py lock)" % ", ".join(PIP_NAME.get(n, n) for n in missing))
+
+
+def pytest_plugins_required():
+    """{plugin: where} for every pytest command line a file of tools/ builds: a list literal with "pytest" among its strings and a flag that a plugin reads."""
+    found = {}
+    for source in (ROOT / "tools").rglob("*.py"):
+        if "tests" in source.relative_to(ROOT / "tools").parts:
+            continue
+        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+            if isinstance(node, (ast.List, ast.Tuple)):
+                words = [e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+                if "pytest" in words:
+                    for flag, plugin in PYTEST_FLAG_PLUGIN.items():
+                        if flag in words:
+                            found.setdefault(plugin, "%s (%s)" % (source.relative_to(ROOT).as_posix(), flag))
+    return found
+
+
+def test_the_pytest_plugins_the_tools_command_lines_need_are_in_the_lock():
+    required = pytest_plugins_required()
+    assert "pytest-xdist" in required, "the gate no longer runs pytest with -n: this test reads that line (tools/export_gate.py); update PYTEST_FLAG_PLUGIN if it changed"
+    missing = sorted((p, w) for p, w in required.items() if p not in rules_job_installs())
+    assert not missing, ("the rules job of checks.yml does not install %s, which a pytest command line of tools/ needs: add it to scripts/ci/locks/tools.in, then "
+                         "py_deps.py lock tools" % ", ".join("%s (%s)" % m for m in missing))

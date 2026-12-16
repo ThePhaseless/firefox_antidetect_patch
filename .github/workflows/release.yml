@@ -17,29 +17,33 @@
 # a screenshot fine but is undrivable — only an actual drive catches that. The
 # proxy realness gate (fppro/webrtc) stays LOCAL — it needs secrets.
 #
-# Trigger: by hand from main for a release; by itself, as a CANDIDATE with the gtests,
+# Trigger: by hand from main for a release; by itself, as a CANDIDATE (every candidate and every release runs the engine's gtests; no input turns them off),
 # on every push to main and once a week (scripts/release_plan.py says why: the compile
 # cache lives per branch and dies after seven days unused, so main's cache stays warm
 # and a release is 43 min, never the 75 of a cold one; measured 2026-11-07). A run by
 # hand is a CANDIDATE (build + gate, nothing published, a green run) unless it says
 # kind=release; the `plan` job decides, once, before any build, and every job reads
-# its outputs: the gtests and the refs come from the plan, never from the inputs,
+# its outputs: the gtests (a run that links, a candidate or a release, always has them) and the refs come from the plan, never from the inputs,
 # which an automatic run does not have.
+#
+# kind=red-on-old (by hand, only on a never-merged latitude/*-red-on-old branch): builds that branch and runs ONLY the gtests of `gtest_filter` (required, no
+# default) on both legs, to prove them red on the old code. It publishes nothing: no checks, no gate, no judge, no publish, no seal (the plan refuses a tag).
+# Its verdict is `red-on-old-verdict`: green when the build ended and each leg produced its gtest reports, whatever they say. Its plan is the artifact
+# `release-plan` (release-plan.json: the plan's outputs, series_commit and run_id), read with the `gtest-reports-*` artifacts by a registry tool.
 #
 # WHO COMPILES: the two x86_64 legs ONLY on Latitude.sh servers, at the same time, each on its
 # own, on a single-job runner with a label of its own. No linux-arm64 from firefox-56 on
-# (Federico, 2026-11-04): always both legs, no choice. Gates and tests stay on GitHub's runners, with the
+# (owner's decision, 2026-11-04): always both legs, no choice. Gates and tests stay on GitHub's runners, with the
 # binaries from the artifacts. `node` turns the nodes on: if either cannot, the run fails.
-# `watch-*` turn each node off as its leg ends, and re-launch the run once if a machine is
-# lost; `stop-node` makes sure both are off. All on GitHub's runners with the API key, which
+# `watch-*` turn each node off as its leg ends, and fail the run (`infrastructure: node lost (<legs>, <reason>)`) if a machine is
+# lost, which nothing re-launches; `stop-node` makes sure both are off. All on GitHub's runners with the API key, which
 # never reaches a node (scripts/ci/latitude_node.py, scripts/ci/test_release_builder.py).
 # ─────────────────────────────────────────────────────────────────────────────
 name: release
-# A re-launch says so where the watch of the run it replaces can find it (latitude_node.py).
-run-name: ${{ inputs.relaunch_of && inputs.relaunch_of != '' && format('release, relaunch of {0}', inputs.relaunch_of) || (github.event_name == 'workflow_dispatch' && 'release') || format('candidate on {0} ({1})', github.ref_name, github.event_name) }}
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('{0} (by hand)', inputs.kind) || format('candidate on {0} ({1})', github.ref_name, github.event_name) }}
 
 on:
-  # A candidate with the gtests, with the compile cache: keeps main's cache warm.
+  # A candidate (with its gtests, as every run that links), with the compile cache: keeps main's cache warm.
   push:
     branches: [main]
     # Documentation builds nothing: a commit that touches only Markdown runs no candidate.
@@ -53,9 +57,12 @@ on:
           candidate: build and gate, publish nothing (no seal, no draft); its
           archives stay the run's artifacts, and republish.yml publishes them
           from its run id. release: also the seal and the DRAFT under
-          release_tag.
+          release_tag. red-on-old: only on a never-merged latitude/*-red-on-old
+          branch; builds it and runs only the gtests of gtest_filter (required: the
+          default list is refused) on both legs, to prove them red on the old code;
+          publishes nothing, and its verdict needs the gtest reports, not their success.
         type: choice
-        options: [candidate, release]
+        options: [candidate, release, red-on-old]
         default: candidate
       release_tag:
         description: 'firefox-N to publish the draft under; kind=release only, a candidate refuses one'
@@ -63,12 +70,12 @@ on:
         default: ''
       compile_cache:
         description: >
-          gha: compile through sccache on the GitHub Actions cache, so a run after
-          a fix recompiles only what changed (the plan's default). off: a cold
-          build.
+          disk: compile through sccache over a disk folder that actions/cache saves
+          and restores (one entry per leg), so a run after a fix recompiles only what
+          changed (the plan's default). off: a cold build.
         type: choice
-        options: ['gha', 'off']
-        default: 'gha'
+        options: ['disk', 'off']
+        default: 'disk'
       wrapper_ref:
         description: >
           invisible_playwright ref the gate runs against. Defaults to main,
@@ -86,26 +93,29 @@ on:
           installed before the wrapper, so wrapper_ref must pin the version this
           ref builds.
         default: ''
-      gtests:
+      stop_after:
         description: >
-          Also run the engine's gtests on every leg, after its package and
-          symbols. They link a second libxul with the same LTO and PGO, about an
-          hour more a leg: off by default, for the CANDIDATE before a release. A
-          cold release leg already fills most of the job's 350 minutes on Windows.
-        type: boolean
-        default: false
+          objects: the compile-only candidate. Each leg compiles the objects of every
+          directory the series touches (all the errors of all of them, in the summary)
+          and stops: no link, no package, no gtests, no gate. Only a candidate on a
+          latitude/* branch; the plan refuses it anywhere else. Empty: the whole run.
+        type: string
+        default: ''
       gtest_filter:
-        # What the last green gtests ran (run 41402916724). * has never gone green here.
-        description: "gtests=true only: which, as mach gtest takes them; * is all, and unproven"
-        default: 'StealthGfxFeatureStatus.*:StealthWebGPUAdapter.*:StealthWebGPUDeclaration.*:StealthWebGPUBundledVulkan.*:StealthWebGPUInstanceEnv.*:StealthFullscreen.*:StealthScaleDeclaration.*:StealthWindowGeometry.*:StealthGLMultisample.*'
-      relaunch_of:
-        description: >
-          Set by the watch of a run whose machine was lost, to that run's id: this run
-          is its one re-launch, and losing the machine again fails it. Not for a run by hand.
+        # Empty: every suite of the series' tools/gtest-suites.json (the plan builds the filter from it, scripts/release_plan.py; `python tools/engine.py gtest-list --write`
+        # writes that file from the hooks and the moz.build files). A suite that exists on one platform only is named all the same: scripts/ci/gtest_run.py reads from the
+        # same file which platform has it. * has never gone green here.
+        description: "which gtests a run runs (a candidate and a release always run them), as mach gtest takes them; empty is every suite of the series' tools/gtest-suites.json; * is all, and unproven. kind=red-on-old: required, the tests of the regression row"
         default: ''
 
 # Each job asks for what it needs.
 permissions: { contents: read }
+
+# "A new push cancels the old proof", WITHOUT a `concurrency` group: a group cancels the whole older run, and a run whose compile legs are building loses what
+# only the end of a compile puts into the cache (a cancelled run saves none). The newer candidate's job `supersede` (scripts/ci/supersede.py) cancels the older
+# candidates of its branch that hold no unsaved compile, at once, and leaves the ones that do: their legs go on until they fail or reach the link, save their
+# cache, and stop there when the head of the branch is not their commit (`Build - the link`). The run of a superseded leg gives no verdict: the gate, the
+# gtests and the judges need the build to succeed. A RELEASE is never touched (the title of its run says `release`). republish.yml is another workflow.
 
 # What gets built: this repository holds the patch series only. Every job that
 # needs the engine's source rebuilds it with tools/engine.py materialize: the
@@ -118,6 +128,8 @@ jobs:
   # candidate never reaches the seal at all.
   plan:
     runs-on: ubuntu-24.04
+    # `actions: read` to look at the runs and the artifacts of the repository (scripts/ci/reuse_run.py).
+    permissions: { actions: read, contents: read }
     outputs:
       kind: ${{ steps.plan.outputs.kind }}
       tag: ${{ steps.plan.outputs.tag }}
@@ -128,9 +140,15 @@ jobs:
       # The gtests and the refs, from the plan: an automatic run has no inputs.
       gtests: ${{ steps.plan.outputs.gtests }}
       gtest_filter: ${{ steps.plan.outputs.gtest_filter }}
+      # objects: the legs stop after the objects of the directories the series touches (scripts/release_plan.py).
+      stop_after: ${{ steps.plan.outputs.stop_after }}
       core_ref: ${{ steps.plan.outputs.core_ref }}
       wrapper_ref: ${{ steps.plan.outputs.wrapper_ref }}
+      # The commit wrapper_ref names, resolved once by the plan: the gate and the publish check the wrapper out at it (what runs is what release-plan records).
+      wrapper_commit: ${{ steps.plan.outputs.wrapper_commit }}
       build_date: ${{ steps.build_date.outputs.build_date }}
+      # The green run whose build is this tree, when there is one (scripts/ci/reuse_run.py): empty, the run builds.
+      reuse_run_id: ${{ steps.reuse.outputs.reuse_run_id }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       # What a leg's runs-on needs, known here so that it reads no matrix job's output, which
       # overwrite each other. A rerun of failed jobs reuses it: it no longer matches.
@@ -140,33 +158,85 @@ jobs:
       - name: The series (this repository, this commit)
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { path: .series, fetch-depth: 1 }
+      # The closed directories of the series (CLOSED.json), fetched read-only with the deploy key, which is in THIS step's env and nowhere else, and checked against
+      # their pinned tree_sha256 (scripts/ci/fetch_closed.py). Every run of this workflow is checked with them: the next step requires them.
+      - name: The closed directories of the series
+        id: closed
+        env:
+          CLOSED_SOURCE_DEPLOY_KEY: ${{ secrets.CLOSED_SOURCE_DEPLOY_KEY }}
+        run: python3 .series/platform/ci/src/scripts/ci/fetch_closed.py --series .series
       - name: The source tree, the Mozilla tag with our series applied (tools/engine.py)
         shell: bash
-        run: python3 .series/tools/engine.py materialize --into .
-      - name: The plan refuses what it must
-        run: python3 scripts/test_release_plan.py
+        env:
+          CLOSED_ARGS: ${{ steps.closed.outputs.closed_args }}
+        run: python3 .series/tools/engine.py materialize --into . $CLOSED_ARGS --require-closed
+      # The engine a candidate would become: the last published firefox-N plus one. The gate seals a candidate
+      # firefox-N-candidate, and the wrapper's tests read N from the seal (scripts/release_plan.py says why).
+      - name: The last published release
+        id: last_release
+        run: |
+          set -e
+          LAST=$(git ls-remote --tags --refs "https://github.com/${GITHUB_REPOSITORY}" 'refs/tags/firefox-*' \
+            | sed 's#.*refs/tags/firefox-##' | grep -E '^[0-9]+$' | sort -n | tail -1)
+          [ -n "$LAST" ] || { echo "ERROR: no firefox-N tag in ${GITHUB_REPOSITORY}: the number of the next engine is unknown"; exit 1; }
+          echo "last_release=$LAST" | tee -a "$GITHUB_OUTPUT"
       - name: Plan
         id: plan
         env:
+          # A push candidate with no core_ref tests the core its wrapper_ref pins: the plan reads the wrapper's pyproject.toml through the API (scripts/release_plan.py).
+          GH_TOKEN: ${{ github.token }}
+          LAST_RELEASE: ${{ steps.last_release.outputs.last_release }}
           EVENT: ${{ github.event_name }}
           KIND: ${{ inputs.kind }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
           COMPILE_CACHE: ${{ inputs.compile_cache }}
-          GTESTS: ${{ inputs.gtests }}
           GTEST_FILTER: ${{ inputs.gtest_filter }}
           CORE_REF: ${{ inputs.core_ref }}
           WRAPPER_REF: ${{ inputs.wrapper_ref }}
+          STOP_AFTER: ${{ inputs.stop_after }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           set -e
           python3 scripts/release_plan.py --event "$EVENT" --kind "$KIND" \
             --release-tag "$RELEASE_TAG" --ref-name "$REF_NAME" \
             --compile-cache "$COMPILE_CACHE" --ref-type "$REF_TYPE" \
-            --gtests "$GTESTS" --gtest-filter "$GTEST_FILTER" \
-            --core-ref "$CORE_REF" --wrapper-ref "$WRAPPER_REF" > plan.txt
+            --gtest-filter "$GTEST_FILTER" \
+            --core-ref "$CORE_REF" --wrapper-ref "$WRAPPER_REF" \
+            --stop-after "$STOP_AFTER" --last-release "$LAST_RELEASE" \
+            --gtest-suites .series/tools/gtest-suites.json \
+            --series-commit "$(git -C .series rev-parse HEAD)" --run-id "$RUN_ID" --plan-json release-plan.json > plan.txt
           cat plan.txt
           cat plan.txt >> "$GITHUB_OUTPUT"
+      # A push to main whose tree a green run has already compiled does not compile it again: the gate runs again, on those bytes, with today's refs
+      # (the `gate-reuse` job below, as republish.yml does by hand). Only that case: scripts/ci/reuse_run.py says what else it needs (artifacts alive,
+      # gtests done, never the weekly run, never a release). It reads the tree object of what plan has just materialized.
+      - name: A green run built this tree already (a push to main only)
+        id: reuse
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          KIND: ${{ steps.plan.outputs.kind }}
+          GTESTS: ${{ steps.plan.outputs.gtests }}
+          GTEST_FILTER: ${{ steps.plan.outputs.gtest_filter }}
+        run: |
+          python3 scripts/ci/reuse_run.py --event "$EVENT" --ref "$REF" --kind "$KIND" --gtests "$GTESTS" --gtest-filter "$GTEST_FILTER" \
+            --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
+            --tree "$(git rev-parse 'HEAD^{tree}')" --commit "$(git rev-parse HEAD)" | tee -a "$GITHUB_OUTPUT"
+      # THE RECORD OF WHAT THIS RUN IS, for whoever reads the run afterwards (a registry tool beside the gtest reports of a red-on-old run, the core's reading
+      # of any run): release-plan.json, written by the plan step (release_plan.py --plan-json) with every output of the plan (kind, core_ref, the wrapper_commit
+      # it resolved and the gate checks out, the filter), the series commit it builds and the run id. One small file, the artifact `release-plan`, whatever the kind.
+      - name: Keep the record of the plan (release-plan.json)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-plan
+          path: release-plan.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
       # ONE BuildID for the whole run, as a retail release has one on every
       # platform: the build graph generates buildid.h more than once per build
       # from 157, and without MOZ_BUILD_DATE each generation takes the clock
@@ -178,12 +248,176 @@ jobs:
       # names derived from the version the tree builds (never written here).
       - name: The legs and their asset names
         id: matrix
+        run: echo "matrix=$(python3 scripts/ci matrix)" | tee -a "$GITHUB_OUTPUT"
+
+  # THE WRAPPER TESTS THE HOOKS NAME EXIST, in the first minutes. Each hook of HOOKS.json names its test (`wrapper:<path>::<test>` for a test of the wrapper) and the
+  # end-of-run `hook-tests-judge` found a name that is not in the wrapper only after the gate, 40 minutes in. This job resolves every such name against the wrapper at
+  # the commit the plan resolved (`wrapper_commit`, the one the gate runs): the file is there and defines the test. It needs the plan only, so it runs beside the build,
+  # and the publish needs it. THE CHECKER IS MAIN'S, as the judge is (`hook-tests-judge.yml`): a candidate that edits tools/hooks_list.py does not check itself; a main
+  # without the command says so and FAILS (closed), and the candidate's own copy never runs in its place. Only the list (the HOOKS.json of the series, this commit) is the
+  # candidate's. The wrapper is read with this job's token, never anonymously, and only its tests and scripts.
+  wrapper-refs:
+    name: wrapper-refs
+    needs: plan
+    # A check for what a release or a candidate publishes: kind=red-on-old merges and publishes nothing, so it has no wrapper tests to resolve.
+    if: needs.plan.outputs.kind != 'red-on-old'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: { contents: read }
+    steps:
+      - name: The series (this repository, this commit), with the list of named tests
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { path: .series, fetch-depth: 1 }
+      - name: The series on main (the checker, and the decisions its messages cite)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          path: .series-main
+          fetch-depth: 1
+          sparse-checkout: |
+            tools
+            docs/decisions
+      - name: The wrapper at the commit of this run (its tests and scripts)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: oss-invisible/playwright
+          ref: ${{ needs.plan.outputs.wrapper_commit }}
+          path: .wrapper
+          fetch-depth: 1
+          sparse-checkout: |
+            tests
+            scripts
+          token: ${{ github.token }}
+          persist-credentials: false
+      - name: Every wrapper test a hook names is in the wrapper
+        shell: bash
         run: |
-          python3 scripts/ci/test_ci.py
-          # The SDK downloader's hook: run 41205185526 idled 5 hours on a
-          # download error the pool could not carry back.
-          python3 scripts/ci/test_stealth_download_watchdog.py
-          echo "matrix=$(python3 scripts/ci matrix)" | tee -a "$GITHUB_OUTPUT"
+          TOOL=.series-main/tools/hooks_list.py
+          if [ ! -f "$TOOL" ] || ! grep -q -e 'wrapper-refs' "$TOOL"; then
+            SAID="main of ${GITHUB_REPOSITORY} has no tools/hooks_list.py with the command wrapper-refs yet: the wrapper tests the hooks name cannot be checked, and the candidate's own copy does not check itself (the first merge to main ends this)"
+            echo "::error::$SAID"
+            echo "**$SAID**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          python3 "$TOOL" wrapper-refs --wrapper .wrapper --root .series
+
+  # Every check that guards main, BEFORE a node is turned on (a server is an hour paid whatever it does): checks.yml, the same file series.yml
+  # calls on every pull request and every push to main. Nothing is first run on main (docs/decisions/ci-07 of the series). It holds the series'
+  # rules, the proof that the series gives the declared tree, the births, the core's checks, the noreply identity, the plan's own tests and what does not
+  # read the binary (asset names, upstream source, build files, Juggler's tests, the release scripts). A candidate on a latitude/* branch, a push to
+  # main, the weekly run and a release all run it: no `if` skips it. It starts after the `plan` (it takes the core the plan resolved); the node waits for both.
+  checks:
+    needs: plan
+    # A red-on-old run proves tests red on old code and merges nothing: the checks guard main, and a never-merged branch fails some of them by design.
+    if: needs.plan.outputs.kind != 'red-on-old'
+    uses: ./.github/workflows/checks.yml
+    # `actions: read` for the job `regressions-prove` of checks.yml (a gtest: row is proved through the GitHub API); a called workflow holds no more than its caller gives.
+    permissions: { actions: read, contents: read }
+    secrets:
+      CLOSED_SOURCE_DEPLOY_KEY: ${{ secrets.CLOSED_SOURCE_DEPLOY_KEY }}
+    with:
+      wrapper_ref: ${{ inputs.wrapper_ref || 'main' }}
+      # The core the run tests, as the plan resolved it: checks.yml's `core-ref` must not look for the core of the wrapper's pin when the run gives another.
+      core_ref: ${{ needs.plan.outputs.core_ref }}
+
+  # A NEWER CANDIDATE REPLACES THE OLDER ONES OF ITS BRANCH (see the top of this file, where the `concurrency` used to be): the older candidate runs that hold no
+  # unsaved compile are cancelled now, the ones whose legs are compiling go on to the link and stop there with their cache saved. A run by hand of a release replaces
+  # nothing. It does not wait for anything and nothing waits for it; it fails nothing (a list it cannot read leaves the older run going).
+  supersede:
+    name: supersede
+    # Replaces the older candidates of a branch: a release replaces nothing, and kind=red-on-old (a run on a never-merged branch, whose title is not a candidate's) neither.
+    if: inputs.kind != 'release' && inputs.kind != 'red-on-old'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # `actions: write` to cancel the older runs, and nothing else; no secret.
+    permissions: { actions: write, contents: read }
+    steps:
+      - name: The script, from the series (this repository, this commit)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          path: .series
+          fetch-depth: 1
+          sparse-checkout: platform/ci/src/scripts/ci/supersede.py
+          sparse-checkout-cone-mode: false
+      - name: The older candidates of this branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+        run: python3 .series/platform/ci/src/scripts/ci/supersede.py --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --ref "$REF"
+
+  # The guard that a newer push has not replaced this run (scripts/ci/still_head.py): after the checks, before the node, as the last step of
+  # `checks` used to be. It is here and not in checks.yml: it needs `actions: write` to cancel this very run (a called workflow cannot hold more
+  # permissions than its caller gives it, and this job is the only one that has them), the node must wait for it, and it means nothing for a pull request.
+  still-head:
+    name: still-head
+    needs: [checks]
+    # It judges a candidate on main only (still_head.py), and a red-on-old run is on another branch. The input and not the plan: only `checks` is needed here, and the plan accepts no other value than the input's.
+    if: inputs.kind != 'red-on-old'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # `actions: write` to cancel this very run, and nothing else; no secret.
+    permissions: { actions: write, contents: read }
+    steps:
+      - name: The guard's script, from the series (this repository, this commit)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          path: .series
+          fetch-depth: 1
+          sparse-checkout: platform/ci/src/scripts/ci/still_head.py
+          sparse-checkout-cone-mode: false
+      # A newer push to the branch has replaced this candidate (the rule is "a new push cancels the old proof"; the job `supersede` of
+      # the newer run cancels the older ones that hold no compile, this catches the one that started in the seconds between). Cancelled HERE, before `node` starts:
+      # the sleep keeps this job running until the cancel has landed, because a job that ended would let the node start. Exit 2 (the head could
+      # not be read) goes on.
+      - name: Still the head of the branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          KIND: ${{ inputs.kind }}
+        run: |
+          set +e
+          python3 .series/platform/ci/src/scripts/ci/still_head.py --event "$EVENT" --ref "$REF" --sha "$SHA" --kind "$KIND" --repository "$GITHUB_REPOSITORY"
+          CODE=$?
+          if [ "$CODE" = 1 ]; then
+            gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+            sleep 240
+            exit 1
+          fi
+          exit 0
+
+  # THE ARTIFACT `junit-py`, one for the run (an artifact name is one per run, and two jobs write python junit): the parts of every job that runs python tests
+  # of ours, `junitpart-py-<job>` (`checks`: the tests of the tree; `package-ab`: the series' tools/tests), put together as junit-py/<job>/<file>.xml. The
+  # judge reads `junit-*` folders by their name, so a part is `junitpart-*`, which it does not read. After the checks and the gate (whichever of the two
+  # gates this run has), whatever they said; its steps do not fail it. Whoever lists the jobs the judge waits for (`hook-tests-judge`) lists this one.
+  junit-py:
+    name: junit-py
+    needs: [checks, gate, gate-reuse]
+    # No checks and no gate in a red-on-old run: no python junit to put together.
+    if: always() && inputs.kind != 'red-on-old'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job's python junit
+        # continue-on-error: an optional download (a job that never got to upload its part leaves none); the judge is red for a named test with no junit
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: junitpart-py-*
+          path: junit-py
+          merge-multiple: true
+      - name: Keep junit-py
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junit-py
+          path: junit-py
+          if-no-files-found: ignore
+          retention-days: 14
 
   # Turns each leg's node on, on its own machine (scripts/ci/latitude_node.py). If either
   # cannot, the run fails: nothing else compiles a leg, the build is skipped, and
@@ -192,32 +426,146 @@ jobs:
   # to hold to scripts/ci/legs.py.
   node:
     name: node
-    needs: plan
-    # A rerun of failed jobs has no watch and no label to run on: nothing to turn on for it.
-    if: needs.plan.outputs.attempt == github.run_attempt
+    needs: [plan, checks, still-head]
+    # A rerun of failed jobs has no watch and no label to run on: nothing to turn on for it. Whatever its ancestors did, named here: a red-on-old run skips the checks and
+    # the guard (a skipped ancestor skips a job with no status function), every other run needs both green, as success() asked.
+    if: >-
+      !cancelled() && needs.plan.result == 'success'
+      && (needs.checks.result == 'success' && needs.still-head.result == 'success'
+      || needs.plan.outputs.kind == 'red-on-old' && needs.checks.result == 'skipped' && needs.still-head.result == 'skipped')
+      && needs.plan.outputs.attempt == github.run_attempt && needs.plan.outputs.reuse_run_id == ''
     runs-on: ubuntu-24.04
-    environment: theta-builder
-    timeout-minutes: 45
+    environment: latitude-builder
+    # 85 minutes = latitude_node.PROVISION_DEADLINE_S (4800 s: the capacity wait of 4200 s, which is the longest hold of a node by a full run measured, 66.8 min in run
+    # 45499190667, with margin, plus the 600 s reserve) + 5 minutes for the steps of this job around it. A run waiting for a node holds none: only these runner minutes.
+    # test_latitude_node.py holds the relation between this number and the constants.
+    timeout-minutes: 85
     permissions: { actions: read, contents: read }
     steps:
       - name: The series (this repository, this commit)
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { path: .series, fetch-depth: 1 }
-      - name: Turn the run's node on, prepare it, start one runner per leg
+      # The closed directories of the series (CLOSED.json: files that live in a private repository), fetched on this GitHub runner with a read-only deploy key and
+      # checked against the pinned tree_sha256, BEFORE a node is ordered: a missing key or a tree that is not the pinned one costs no paid hour. `prepare` sends
+      # them to the node (latitude_node.py send_closed), which never holds the key: the build reads them from NODE_CLOSED. The key is in this step's env only.
+      - name: The closed directories of the series, fetched here for the node
+        id: closed
+        if: vars.NODE_PROVIDER != 'local'
+        env:
+          CLOSED_SOURCE_DEPLOY_KEY: ${{ secrets.CLOSED_SOURCE_DEPLOY_KEY }}
+        run: python3 .series/platform/ci/src/scripts/ci/fetch_closed.py --series .series --into "$RUNNER_TEMP/closed-source" --require-key
+      # The node's apt packages are resolved against the node's OWN image, at its start, and kept per image state and list: a closure fixed once
+      # (as if nothing were installed) failed on a provider image newer than it, where libpam-systemd asked for systemd (= 8.18) and 8.19 was
+      # installed. `up` reads the node's dpkg database and names the closure; a miss is resolved here, on this runner, and kept; `prepare` sends it.
+      # A failure in any step fails the job, and stop-node turns the node off.
+      - name: Turn the run's node on and read its package state
+        id: up
         env:
           LATITUDE_API_KEY: ${{ secrets.LATITUDE_API_KEY }}
           LATITUDE_PROJECT: ${{ secrets.LATITUDE_PROJECT }}
+          # local: the run's node is a container on the owner's machine (latitude_node.py, "the local node"); empty: the rented one
+          NODE_PROVIDER: ${{ vars.NODE_PROVIDER }}
           # Sites not to take for now (latitude_node.py): a variable of the environment, empty normally.
           LATITUDE_EXCLUDE_SITES: ${{ vars.LATITUDE_EXCLUDE_SITES }}
           RUNNER_ADMIN_TOKEN: ${{ secrets.RUNNER_ADMIN_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 .series/platform/ci/src/scripts/ci/latitude_node.py provision \
-            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --upstream .series/UPSTREAM.json
+          python3 .series/platform/ci/src/scripts/ci/latitude_node.py up \
+            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --work "$RUNNER_TEMP/build-node"
+      - name: The node's closure of packages, from the cache
+        id: closure
+        if: vars.NODE_PROVIDER != 'local'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/node-debs
+          key: node-debs-${{ steps.up.outputs.key }}
+      - name: Resolve the closure against the node's own image
+        if: vars.NODE_PROVIDER != 'local' && steps.closure.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        run: bash .series/platform/ci/src/scripts/ci/node_deps_resolve.sh "$RUNNER_TEMP/build-node/dpkg-status" "$RUNNER_TEMP/node-debs"
+      - name: Keep the closure
+        if: vars.NODE_PROVIDER != 'local' && steps.closure.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/node-debs
+          key: node-debs-${{ steps.up.outputs.key }}
+      - name: Prepare the node, start one runner per leg
+        env:
+          LATITUDE_API_KEY: ${{ secrets.LATITUDE_API_KEY }}
+          LATITUDE_PROJECT: ${{ secrets.LATITUDE_PROJECT }}
+          # local: the run's node is a container on the owner's machine (latitude_node.py, "the local node"); empty: the rented one
+          NODE_PROVIDER: ${{ vars.NODE_PROVIDER }}
+          RUNNER_ADMIN_TOKEN: ${{ secrets.RUNNER_ADMIN_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          # `--closed <dest>=<directory>` of each directory the fetch step left (never a file name), sent to the node beside the closure of packages.
+          CLOSED_ARGS: ${{ steps.closed.outputs.closed_args }}
+        run: |
+          python3 .series/platform/ci/src/scripts/ci/latitude_node.py prepare \
+            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --work "$RUNNER_TEMP/build-node" \
+            --debs "$RUNNER_TEMP/node-debs" --upstream .series/UPSTREAM.json $CLOSED_ARGS
+
+  # The Python packages of the build job, from the index ONCE per runner image, Python and lock (py-deps.yml, ci-03), never by the leg: the node reads no index.
+  # Ubuntu 24.04, Python 3.11 (the node's CPython 3.11, scripts/ci/node_bootstrap.sh): the node IS Ubuntu 24.04 like the hosted image, and a wheel is chosen
+  # by the Python's minor, the CPU and the glibc floor, not by the image's build, so what the resolver's pip downloads there installs on the node, and the
+  # leg proves it before the build (`pip install --dry-run`, below). They start with the node and are skipped as it is (a rerun, a reused build).
+  #   core:     the core at core_ref (the page-surface gate's branding) with the dependencies and the dev set of the lock core-checks
+  #   mach:     what ./mach build installs from the index, for every site it creates (python/sites/mach.txt and build.txt through the lock mach, and the
+  #             site `taskgraph`, which configure's `mach taskgraph` creates from taskcluster/requirements.txt, through the lock taskgraph, taken as it is
+  #             from the tree), and the vendored fallback pyyaml: one wheelhouse, the second lock an `extra_locks` of the call. scripts/ci/test_py_deps.py
+  #             reads this call and the tree's sites and is red for a pinned row of a site that no lock of it holds (ci-03).
+  #   lavapipe: Mesa's build tools (scripts/ci/lavapipe/VERSIONS.json "pip")
+  py-deps-build-core:
+    needs: [plan, checks, still-head]
+    # As `node`: the checks and the guard green, or skipped in a red-on-old run.
+    if: >-
+      !cancelled() && needs.plan.result == 'success'
+      && (needs.checks.result == 'success' && needs.still-head.result == 'success'
+      || needs.plan.outputs.kind == 'red-on-old' && needs.checks.result == 'skipped' && needs.still-head.result == 'skipped')
+      && needs.plan.outputs.attempt == github.run_attempt && needs.plan.outputs.reuse_run_id == ''
+    uses: ./.github/workflows/py-deps.yml
+    permissions: { contents: read }
+    with:
+      name: build-core
+      python: "3.11"
+      lock: scripts/ci/locks/core-checks.txt
+      core_ref: ${{ needs.plan.outputs.core_ref }}
+  py-deps-build-mach:
+    needs: [plan, checks, still-head]
+    # As `node`: the checks and the guard green, or skipped in a red-on-old run.
+    if: >-
+      !cancelled() && needs.plan.result == 'success'
+      && (needs.checks.result == 'success' && needs.still-head.result == 'success'
+      || needs.plan.outputs.kind == 'red-on-old' && needs.checks.result == 'skipped' && needs.still-head.result == 'skipped')
+      && needs.plan.outputs.attempt == github.run_attempt && needs.plan.outputs.reuse_run_id == ''
+    uses: ./.github/workflows/py-deps.yml
+    permissions: { contents: read }
+    with:
+      name: build-mach
+      python: "3.11"
+      lock: scripts/ci/locks/mach.txt
+      extra_locks: scripts/ci/locks/taskgraph.txt
+  py-deps-build-lavapipe:
+    needs: [plan, checks, still-head]
+    # As `node`: the checks and the guard green, or skipped in a red-on-old run.
+    if: >-
+      !cancelled() && needs.plan.result == 'success'
+      && (needs.checks.result == 'success' && needs.still-head.result == 'success'
+      || needs.plan.outputs.kind == 'red-on-old' && needs.checks.result == 'skipped' && needs.still-head.result == 'skipped')
+      && needs.plan.outputs.attempt == github.run_attempt && needs.plan.outputs.reuse_run_id == ''
+    uses: ./.github/workflows/py-deps.yml
+    permissions: { contents: read }
+    with:
+      name: build-lavapipe
+      python: "3.11"
+      lock: scripts/ci/locks/lavapipe.txt
 
   build:
     name: build-${{ matrix.leg }}
-    needs: [plan, node]
+    needs: [plan, node, py-deps-build-core, py-deps-build-mach, py-deps-build-lavapipe]
+    # Every need green, as success() asked of every ancestor, named here because the checks and the guard (skipped ancestors in a red-on-old run) would skip it.
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.node.result == 'success' && needs.py-deps-build-core.result == 'success'
+      && needs.py-deps-build-mach.result == 'success' && needs.py-deps-build-lavapipe.result == 'success'
     # The label of this run and attempt, one per leg. A leg names no runner
     # (scripts/ci/legs.py), so there is nothing else for it to run on. A rerun of failed
     # jobs reuses the plan's outputs, with the nodes deleted: empty, and GitHub drops the
@@ -241,94 +589,21 @@ jobs:
       # written here by hand, one per entry, with the version in each.
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
-      # apt has no network timeout of its own: in run 41248997155 `apt-get
-      # update` waited on archive.ubuntu.com for 5h40, until the job's limit,
-      # and the leg was lost. Every apt-get of this job reads this file, so a
-      # stalled mirror fails in minutes and a busy one is asked again.
-      # The node's bootstrap writes the same file, and a job there has no sudo.
-      - name: apt - network timeouts and retries
-        if: runner.environment == 'github-hosted'
+      # The node's CPython is installed by scripts/ci/node_bootstrap.sh (CPYTHON there: version, release and sha256 of the tarball actions/python-versions
+      # publishes) into the tool cache, and setup-python finds it there and downloads nothing. setup-python has no switch that says "never download":
+      # a version missing from the cache it would fetch from the net, and run `pip install pip` after it (both unpinned). So the exact version is asked for, and a node
+      # without it stops HERE, by name, before setup-python could reach for it (scripts/ci/test_release_builder.py holds these versions to the bootstrap's).
+      - name: The node's CPython 3.12.16 is in the tool cache, never downloaded
+        shell: bash
         run: |
-          printf '%s\n' 'Acquire::http::Timeout "60";' 'Acquire::https::Timeout "60";' 'Acquire::Retries "5";' \
-            | sudo tee /etc/apt/apt.conf.d/80-ci-network >/dev/null
-      - name: Free disk + 32G swap (Linux runners)
-        # The node has 800 GB free and 96 GB of memory, and its link fits with no swap.
-        if: runner.environment == 'github-hosted'
-        run: |
-          # The GH-hosted 14GB-free disk is tight for a full Firefox build: objdir
-          # (.o + libxul) + `mach package` (a second dist copy) + the archive, plus
-          # 16G of swap and, on the win-cross leg, the fetched MSVC toolchain. The
-          # first firefox-18 win leg packaged fine and the second died on
-          # `No space left on device` at packaging time - i.e. marginal, not broken.
-          # Reclaim the big preinstalled caches up front so it stops being marginal.
-          # Everything here is best-effort (|| true) - a missing path must never fail
-          # the build.
-          echo "disk before cleanup:"; df -h / | tail -1
-          sudo rm -rf \
-            /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android \
-            /usr/local/share/boost /usr/share/swift /usr/local/share/powershell \
-            /usr/local/lib/node_modules /opt/microsoft \
-            "${AGENT_TOOLSDIRECTORY:-/opt/hostedtoolcache}" 2>/dev/null || true
-          sudo docker image prune --all --force 2>/dev/null || true
-          echo "disk after cleanup:"; df -h / | tail -1
-          # ⛔ The runner image ships its own /swapfile (3 GB, already on), and
-          # `fallocate` on it fails with "Text file busy". The `|| true` that was
-          # here hid it, every build ran with 3 GB of swap, and the first build
-          # with debug symbols was shut down out of memory (run 40441908109:
-          # 11.4 of 16 GB used and climbing, then "The runner has received a
-          # shutdown signal"). The image's swap goes off first, and fewer than
-          # 16 GB fails the step instead of letting the build find out.
-          # 24 GB since full LTO (2026-10-27): ld.lld linking libxul.so alone
-          # passed 14 GB resident (run 40500378511), on a 16 GB runner. 32 GB
-          # since the Windows leg's link used 24.4 of those 24 (run
-          # 40520853142), with 56 GB of disk still free at its lowest.
-          # Compressed swap in RAM first (2026-10-30). The full-LTO link lives in
-          # swap: in run 40965451707 the Windows link held 14.5 GB resident and
-          # 24 GB in swap and took 78 min, 55 min on 2026-10-28 for the same link,
-          # so the disk under the swap decides. zram (zstd, priority 100) keeps the
-          # pages compressed in memory, and reading one back costs CPU, not disk.
-          # When it is full the kernel goes on to the swap file (priority 10), on
-          # the runner's temporary disk /mnt when it has room, which also leaves /
-          # to the objdir. The binary does not change: only where pages wait.
-          sudo swapoff -a
-          sudo rm -f /swapfile
-          # 28G: the Windows link needs ~26 GB of swap and its pages compress ~4:1
-          # (run 41013087933: link 45 min, against 57 at 16G and 78 on the disk).
-          # A runner whose free device is taken (run 41325666566: "zramctl:
-          # /dev/zram0: failed to reset: Device or resource busy") gets a new one
-          # from hot_add; one where neither works degrades like a runner without
-          # the module, a warning and the disk file alone, never a lost leg.
-          zram_swap() {
-            ZRAM="$(sudo zramctl --find --size 28G --algorithm zstd)" || {
-              N="$(sudo cat /sys/class/zram-control/hot_add)" &&
-                sudo zramctl --size 28G --algorithm zstd "/dev/zram$N" && ZRAM="/dev/zram$N"
-            } || return 1
-            echo 10G | sudo tee "/sys/block/${ZRAM#/dev/}/mem_limit" >/dev/null &&
-              sudo mkswap "$ZRAM" >/dev/null && sudo swapon -p 100 "$ZRAM"
-          }
-          if { sudo modprobe zram 2>/dev/null || { sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null 2>&1 && sudo modprobe zram; }; } && zram_swap; then
-            sudo sysctl -q vm.page-cluster=0
-            echo "swap: zram $ZRAM, 28G of pages in at most 10 GB of memory, first" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::warning::no usable zram on this runner: the swap is the disk file alone"
-            echo "swap: NO usable zram on this runner, the disk file alone" >> "$GITHUB_STEP_SUMMARY"
+          PY="${RUNNER_TOOL_CACHE:?}/Python/3.12.16"
+          if [ ! -f "$PY/x64.complete" ] || [ "$("$PY/x64/bin/python" --version 2>&1)" != "Python 3.12.16" ]; then
+            echo "ERROR: no CPython 3.12.16 in the node's tool cache ($PY): scripts/ci/node_bootstrap.sh installs it, and the job never downloads one"
+            exit 1
           fi
-          SWAPFILE=/swapfile
-          if [ -d /mnt ] && [ "$(df -BG --output=avail /mnt | tail -1 | tr -dc 0-9)" -ge 40 ]; then
-            SWAPFILE=/mnt/swapfile
-          fi
-          sudo fallocate -l 32G "$SWAPFILE"
-          sudo chmod 600 "$SWAPFILE"
-          sudo mkswap "$SWAPFILE" >/dev/null
-          sudo swapon -p 10 "$SWAPFILE"
-          echo "swap file: $SWAPFILE" | tee -a "$GITHUB_STEP_SUMMARY"
-          cat /proc/swaps
-          FILE_MB="$(awk -v f="$SWAPFILE" '$1==f{print int($3/1024)}' /proc/swaps)"
-          [ "${FILE_MB:-0}" -ge 32000 ] || { echo "ERROR: only ${FILE_MB:-0} MB of swap file"; exit 1; }
-
       - name: Python for the series tool
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with: { python-version: '3.12' }
+        with: { python-version: '3.12.16', check-latest: false }
       - name: The series (this repository, this commit)
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { path: .series, fetch-depth: 1 }
@@ -345,7 +620,9 @@ jobs:
           GIT_CONFIG_KEY_1: checkout.workers
           GIT_CONFIG_VALUE_1: '0'
         run: |
-          MATERIALIZE="python .series/tools/engine.py materialize --into ."
+          # The closed directories the node was sent (NODE_CLOSED/<dest>): every one is required and checked against its pinned tree_sha256 again, here.
+          CLOSED="$(python3 .series/platform/ci/src/scripts/ci/latitude_node.py closed-args --series .series)"
+          MATERIALIZE="python .series/tools/engine.py materialize --into . $CLOSED --require-closed"
           # On a node the two legs fetch and apply once, in NODE_SHARED (node_runner.sh).
           [ -z "${NODE_SHARED:-}" ] || MATERIALIZE="$MATERIALIZE --shared $NODE_SHARED"
           if [ "${{ matrix.node }}" = "true" ]; then
@@ -357,7 +634,7 @@ jobs:
       # their key hashes files of the tree.
       - name: Compile cache - restore this leg's last one
         id: cache-restore
-        if: needs.plan.outputs.compile_cache == 'gha'
+        if: needs.plan.outputs.compile_cache == 'disk'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sccache-ci
@@ -371,7 +648,7 @@ jobs:
       # yet misses twice, which costs seconds.
       - name: Compile cache - restore again if the first brought nothing
         id: cache-restore-again
-        if: needs.plan.outputs.compile_cache == 'gha' && steps.cache-restore.outputs.cache-matched-key == ''
+        if: needs.plan.outputs.compile_cache == 'disk' && steps.cache-restore.outputs.cache-matched-key == ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sccache-ci
@@ -380,56 +657,6 @@ jobs:
       - name: The source tree - materialized
         if: matrix.node
         run: python3 .series/platform/ci/src/scripts/ci/background.py wait materialize
-
-      # Cheapest gate in the pipeline, guarding the most expensive failure: the asset
-      # basename is hand-written in every matrix entry below and derived independently
-      # on the client side. When the two disagree CI publishes one name while the
-      # wrapper fetches another, so every download 404s while the build is green, the
-      # archives are valid and the release page looks correct (issue #14). Fail here in
-      # seconds instead of after five multi-hour builds.
-      - name: Check asset names match the version this tree builds
-        if: matrix.leg == 'linux-x86_64'
-        shell: bash
-        run: python3 scripts/check_release_naming.py
-
-      # The source the official build states (browser/config/upstream_source.txt,
-      # read by the .mozconfig) must be the retail's of the version this tree
-      # builds; a port that moves the base and leaves the file behind would
-      # write the previous release's changeset into application.ini. Seconds,
-      # here, before the build; --online also asks Mozilla's build record.
-      - name: Check the declared upstream source matches the version this tree builds
-        if: matrix.leg == 'linux-x86_64'
-        shell: bash
-        run: python3 scripts/check_upstream_source.py --online
-
-      # Juggler tested without a browser, seconds here before hours of build.
-      # The channel between its two halves: a request answered from another
-      # channel end's kept answers is never dispatched and nothing says so (a
-      # page's "main world created" was lost that way, B286). And where it loads
-      # from: never a chrome package, which a page probes by name, and every
-      # resource URL a file the build installs (invisible_playwright #336).
-      - name: Juggler's tests without a browser
-        if: matrix.leg == 'linux-x86_64'
-        shell: bash
-        # The files, expanded by the shell: from Node 21 the arguments of
-        # --test are file patterns, and a directory is loaded as a module.
-        run: node --test juggler/tests/*.test.mjs
-
-      # The release scripts' own known-bad inputs: validate_release.py's
-      # retail-updater and no-juggler-name checks, and make_seal.py's refusals. A
-      # check that has only ever printed its OK line is not a gate.
-      - name: The release scripts refuse what they must
-        if: matrix.leg == 'linux-x86_64'
-        shell: bash
-        run: |
-          python3 scripts/validate_release.py --selftest
-          python3 scripts/test_make_seal.py
-          python3 scripts/test_check_upstream_source.py
-          python3 scripts/test_toolchain_parity.py
-          python3 scripts/test_upstream_toolchain.py
-          python3 scripts/test_memory_watch.py
-          python3 scripts/test_cpu_watch.py
-          python3 scripts/test_workflow_cache_rules.py
 
       # Record what this build came from: source-commit.txt is the engine commit (the
       # tag plus the series applied, reproducible with tools/engine.py apply) that the
@@ -441,8 +668,16 @@ jobs:
       - name: Record source commit (for auto release notes)
         if: matrix.leg == 'linux-x86_64'
         shell: bash
+        env:
+          GTESTS: ${{ needs.plan.outputs.gtests }}
+          GTEST_FILTER: ${{ needs.plan.outputs.gtest_filter }}
         run: |
           git rev-parse HEAD > source-commit.txt && cat source-commit.txt
+          # Which gtests this run runs, as `mach gtest` takes them (empty: none): a later run reuses these bytes only for gtests this filter contains.
+          if [ "$GTESTS" = "true" ]; then printf '%s\n' "$GTEST_FILTER" > gtest-filter.txt; else : > gtest-filter.txt; fi
+          cat gtest-filter.txt
+          # The tree object is what the build is of: a later run on the same tree reuses these bytes (scripts/ci/reuse_run.py).
+          git rev-parse 'HEAD^{tree}' > source-tree.txt && cat source-tree.txt
           git -C .series rev-parse HEAD > series-commit.txt && cat series-commit.txt
       - name: Upload source-commit artifact
         if: matrix.leg == 'linux-x86_64'
@@ -451,15 +686,63 @@ jobs:
           name: source-commit
           path: |
             source-commit.txt
+            source-tree.txt
+            gtest-filter.txt
             series-commit.txt
           if-no-files-found: error
           retention-days: 7
 
+      - name: The node's CPython 3.11.18 is in the tool cache, never downloaded
+        shell: bash
+        run: |
+          PY="${RUNNER_TOOL_CACHE:?}/Python/3.11.18"
+          if [ ! -f "$PY/x64.complete" ] || [ "$("$PY/x64/bin/python" --version 2>&1)" != "Python 3.11.18" ]; then
+            echo "ERROR: no CPython 3.11.18 in the node's tool cache ($PY): scripts/ci/node_bootstrap.sh installs it, and the job never downloads one"
+            exit 1
+          fi
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with: { python-version: '3.11' }
+        with: { python-version: '3.11.18', check-latest: false }
 
-      # The page-surface gate at the packaging step asks invisible_core which
+      # The packages of this job, by name, from the three wheelhouses of the py-deps jobs above (py-deps.yml): the node never reads the index. The wheelhouse
+      # is proved installable on THIS Python first (`--dry-run`: a wheel its tags do not fit is named here, in the first minutes, not by mach in the build), then
+      # pip is told, for every command of the job that follows (mach's own `pip install` into its venvs, which inherits the environment: python/mach/mach/site.py
+      # pip_install passes os.environ and no --isolated), to read no index and the mach wheelhouse: an `orjson>=3.10` or a `pyyaml==6.0.3` that mach asks for is
+      # the file the lock names and its resolver hashed. uv (mach prefers it when it is on the PATH; the node has none) reads the same two variables under its names.
+      - name: The wheelhouse of the run's py-deps-build-core job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: py-deps-build-core-linux
+          path: ${{ runner.temp }}/py-deps-core
+      - name: The wheelhouse of the run's py-deps-build-mach job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: py-deps-build-mach-linux
+          path: ${{ runner.temp }}/py-deps-mach
+      - name: The wheelhouse of the run's py-deps-build-lavapipe job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: py-deps-build-lavapipe-linux
+          path: ${{ runner.temp }}/py-deps-lavapipe
+      - name: Python packages - the wheelhouses install on this Python, and pip reads no index from here on
+        shell: bash
+        run: |
+          for house in core mach lavapipe; do
+            python3 -m pip install --quiet --dry-run --no-index --find-links "$RUNNER_TEMP/py-deps-$house" --require-hashes -r "$RUNNER_TEMP/py-deps-$house/lock.txt"
+          done
+          # the extra locks of a wheelhouse (the mach house also holds the taskgraph site's lock), each proved on its own
+          for extra in "$RUNNER_TEMP"/py-deps-mach/lock-*.txt; do
+            [ -e "$extra" ] || { echo "ERROR: no extra lock in the mach wheelhouse"; exit 1; }
+            python3 -m pip install --quiet --dry-run --no-index --find-links "$RUNNER_TEMP/py-deps-mach" --require-hashes -r "$extra"
+          done
+          {
+            echo "PIP_NO_INDEX=1"
+            echo "PIP_FIND_LINKS=$RUNNER_TEMP/py-deps-mach"
+            echo "UV_NO_INDEX=1"
+            echo "UV_FIND_LINKS=$RUNNER_TEMP/py-deps-mach"
+          } >> "$GITHUB_ENV"
+
+      # The page-surface gate at the packaging step asks the core which
       # branding archive it declares (validate_release.declared_branding): an
       # engine with the branding redirect (P60) serves that archive, not the
       # brand in its omni.ja, so that archive is what a page reads and what is
@@ -478,21 +761,11 @@ jobs:
       # there, because core 49.46.0 refuses a profile translated without a
       # session zone and the gate did not pass one.
       - name: Install the invisible_core the page-surface gate asks for its branding
-        env:
-          CORE_REF: ${{ needs.plan.outputs.core_ref }}
         run: |
-          python3 -m pip install --quiet \
-            "git+https://github.com/feder-cr/invisible_core@$CORE_REF"
+          python3 -m pip install --quiet --no-index --find-links "$RUNNER_TEMP/py-deps-core" --require-hashes -r "$RUNNER_TEMP/py-deps-core/lock.txt"
+          python3 -m pip install --quiet --no-index --no-deps --find-links "$RUNNER_TEMP/py-deps-core" invisible_core
           python3 -c "from importlib.metadata import version; print('core asked for the branding:', version('invisible-core'))"
           ( cd scripts && python3 -c "import validate_release; print('branding it declares:', validate_release.declared_branding())" )
-
-      # On the node they came with its bootstrap (test_release_builder.py compares the lists).
-      - name: Install Linux build tools
-        if: runner.environment == 'github-hosted'
-        timeout-minutes: 20
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y util-linux binutils ${{ matrix.extra_pkgs }}
 
       # The toolchains in an entry of their own, by their versions, on the x86_64
       # legs wherever they run: ~/.mozbuild (clang, the MSVC of the win leg, what
@@ -531,47 +804,47 @@ jobs:
           rustup default "$RUST"
           rustc --version
 
-      # LA CACHE DI COMPILAZIONE (compile_cache=gha, deciso da
-      # scripts/release_plan.py). La corsa dopo una correzione deve ricompilare
-      # solo cio' che la correzione tocca: un port a una nuova versione di
-      # Firefox richiede molte corse, e ognuna a freddo costa 1-2 ore a gamba.
+      # THE COMPILE CACHE (compile_cache=disk, decided by
+      # scripts/release_plan.py). The run after a fix must recompile
+      # only what the fix touches: a port to a new version of
+      # Firefox takes many runs, and each one cold costs 1-2 hours per leg.
       #
-      # COME: sccache con la cache su DISCO del runner (SCCACHE_DIR), e quella
-      # cartella salvata e ripristinata da actions/cache come UNA voce per gamba.
+      # HOW: sccache with the cache on the runner's DISK (SCCACHE_DIR), and that
+      # folder saved and restored by actions/cache as ONE entry per leg.
       #
-      # ⛔ NON il backend `gha` di sccache (SCCACHE_GHA_ENABLED), che e' come
-      # questa cache e' nata il 2026-10-26 ed e' stato misurato sbagliato: crea
-      # una voce di cache PER OGNI OGGETTO compilato, circa 5.500 a gamba, e
-      # GitHub accetta 200 nuove voci al minuto per repository (1.500 letture);
-      # oltre, l'upload fallisce e sccache prosegue in silenzio. Risultato: il
-      # 33-48% delle scritture perso nella corsa fredda e il 100% in una corsa
-      # calda su Windows (corse 40302089863, 40318828530), e quello che non si
-      # scrive torna miss alla corsa dopo. Una voce per gamba per corsa sta
-      # lontanissima da quel tetto.
+      # NOT sccache's GitHub-Actions-cache backend (the one a test refuses by its variable names), which is how
+      # this cache was born on 2026-10-26 and was measured wrong: it creates
+      # a cache entry FOR EVERY compiled object, about 5,500 per leg, and
+      # GitHub accepts 200 new entries per minute per repository (1,500 reads);
+      # beyond that, the upload fails and sccache goes on silently. Result:
+      # 33-48% of the writes lost in the cold run and 100% in a warm run
+      # on Windows (runs 40302089863, 40318828530), and what is not
+      # written is a miss again in the next run. One entry per leg per run is
+      # very far from that ceiling.
       #
-      # ⛔ E UN SOLO sccache, quello fissato qui, passato a configure col
-      # percorso ASSOLUTO. Con `--with-ccache=sccache` (il nome nudo del
-      # .mozconfig) e --enable-bootstrap, mach scarica un sccache SUO in
-      # ~/.mozbuild/sccache e configure prende quello: nelle stesse corse le
-      # gambe x86_64 e Windows compilavano con lo 0.17.0 di Mozilla, la arm64
-      # (dove il bootstrap non ne fornisce uno) con lo 0.18.0 fissato qui. Il
-      # passo dopo la build fallisce se il compilatore non e' passato da questo.
+      # AND A SINGLE sccache, the one pinned here, passed to configure with the
+      # ABSOLUTE path. With `--with-ccache=sccache` (the bare name in the
+      # .mozconfig) and --enable-bootstrap, mach downloads an sccache of ITS OWN in
+      # ~/.mozbuild/sccache and configure takes that one: in the same runs the
+      # x86_64 and Windows legs compiled with Mozilla's 0.17.0, the arm64 one
+      # (where bootstrap provides none) with the 0.18.0 pinned here. The
+      # step after the build fails if the compiler did not go through this one.
       #
-      # La chiave e' per gamba e unica per corsa (le voci della cache sono
-      # immutabili); si riparte dall'ultima della stessa gamba. Le chiavi di
-      # sccache dentro la cartella sono l'hash di sorgente preprocessato,
-      # argomenti e compilatore, quindi un oggetto riusato e' identico a quello
-      # che la compilazione produrrebbe. Il tetto del repository e' 150 GB dal
-      # 2026-10-28 (10 fino al 27, poi 60). Con PGO + LTO + simboli una build
-      # scrive PIU' di 15 GB di oggetti: sccache sfratta i piu' vecchi per
-      # restare nel tetto, la build dopo compila nello stesso ordine, trova
-      # sfrattati i primi e scrivendoli sfratta quelli che le servirebbero
-      # dopo - la corsa 40557157874 riuso' lo 0.2% (prima di PGO il 98.5%).
-      # 30 GB a gamba, 90 in tutto: ci stanno, con la generazione precedente
-      # di ogni gamba, che e' la meno usata di recente e va via per prima.
+      # The key is per leg and unique per run (cache entries are
+      # immutable); it restarts from the last one of the same leg. The sccache keys
+      # inside the folder are the hash of the preprocessed source,
+      # arguments and compiler, so a reused object is identical to the one
+      # that compiling would produce. The repository's ceiling is 150 GB since
+      # 2026-10-28 (10 until the 27th, then 60). With PGO + LTO + symbols a build
+      # writes MORE than 15 GB of objects: sccache evicts the oldest to
+      # stay within the ceiling, the next build compiles in the same order, finds
+      # the first ones evicted and by writing them evicts the ones it would need
+      # later - run 40557157874 reused 0.2% (before PGO 98.5%).
+      # 30 GB per leg, 90 in all: they fit, with the previous generation
+      # of each leg, which is the least recently used and goes first.
       #
-      # Versioni fissate, non "latest": una build che cambia strumento da sola
-      # tra una corsa e l'altra non e' riproducibile.
+      # Pinned versions, not "latest": a build that changes tool by itself
+      # between one run and the next is not reproducible.
       #
       # Built from its tag and our patches (scripts/ci/sccache_build.py), never
       # downloaded: 0.18.0 counts the file of a Rust -C profile-use among the
@@ -579,22 +852,22 @@ jobs:
       # the new mtime made the symbols step rebuild gkrust and relink xul (run
       # 40630019710). The binary is cached by tag and patches.
       - name: Compile cache - the sccache binary, if built before
-        if: needs.plan.outputs.compile_cache == 'gha'
+        if: needs.plan.outputs.compile_cache == 'disk'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sccache-bin
           # The node's binary has an entry of its own, even on the same Ubuntu as GitHub's runners. Compile hits do not depend on it: neither sccache's version nor
           # its path enters their key.
-          key: sccache-bin-${{ runner.os }}-${{ runner.arch }}${{ runner.environment != 'github-hosted' && '-node' || '' }}-v0.18.0-${{ hashFiles('scripts/ci/sccache/*.patch') }}
+          key: sccache-bin-${{ runner.os }}-${{ runner.arch }}${{ runner.environment != 'github-hosted' && '-node' || '' }}-v0.18.0-${{ hashFiles('scripts/ci/sccache/*.patch', 'scripts/ci/sccache_build.py') }}
       - name: Compile cache - build the one sccache this build uses
-        if: needs.plan.outputs.compile_cache == 'gha'
+        if: needs.plan.outputs.compile_cache == 'disk'
         shell: bash
         run: |
           SCCACHE_PATH="$(python3 scripts/ci sccache-build --tag v0.18.0 --patches scripts/ci/sccache --out "$HOME/.cache/sccache-bin")"
           "$SCCACHE_PATH" --version
           echo "SCCACHE_PATH=$SCCACHE_PATH" >> "$GITHUB_ENV"
       - name: Compile cache - sccache keeps it on the runner's disk
-        if: needs.plan.outputs.compile_cache == 'gha'
+        if: needs.plan.outputs.compile_cache == 'disk'
         run: |
           {
             echo "SCCACHE_DIR=$HOME/.cache/sccache-ci"
@@ -608,7 +881,7 @@ jobs:
       # What this build starts from, said where it is read: a cold candidate is
       # a fact of the run, not something to infer from its length.
       - name: Compile cache - what this build starts from
-        if: needs.plan.outputs.compile_cache == 'gha'
+        if: needs.plan.outputs.compile_cache == 'disk'
         shell: bash
         env:
           FIRST: ${{ steps.cache-restore.outputs.cache-matched-key }}
@@ -628,7 +901,7 @@ jobs:
       # would go into the build's log and into what configure's compiler checks read. Only
       # the server has SCCACHE_ERROR_LOG, out of the tree; only the names leave the node.
       - name: Compile cache - the node's server, which alone logs
-        if: needs.plan.outputs.compile_cache == 'gha' && matrix.node
+        if: needs.plan.outputs.compile_cache == 'disk' && matrix.node
         run: SCCACHE_LOG=debug SCCACHE_ERROR_LOG="$RUNNER_TEMP/sccache-debug.log" "$SCCACHE_PATH" --start-server
 
       # The .mozconfig in layers (scripts/ci/mozconfig.py): compile cache,
@@ -652,13 +925,37 @@ jobs:
           COMPILE_CACHE: ${{ needs.plan.outputs.compile_cache }}
         run: |
           rm -f mozconfig
-          if [ "$COMPILE_CACHE" = "gha" ]; then
+          if [ "$COMPILE_CACHE" = "disk" ]; then
             test -x "$SCCACHE_PATH" || { echo "ERROR: no sccache at SCCACHE_PATH=$SCCACHE_PATH"; exit 1; }
           fi
           python3 scripts/ci mozconfig --leg "$CI_LEG" --compile-cache "$COMPILE_CACHE"
 
+      # The objects of every directory the series touches, BEFORE the build of the browser: compile only (`target-objects`, no archive, no link), in the
+      # same objdir with the same flags, so the build that follows finds them made and the compile cache sees nothing different. The directories are the
+      # ones of the files that differ from the Mozilla tag (ours and Mozilla's that the series changes, the gtests of ours included): scripts/ci/objects_first.py
+      # makes the list from the tree, runs the export tier first (the generated headers a directory needs to compile alone), then every directory, and when one
+      # fails each on its own, so ALL the errors of ALL the directories come out of one run, listed by file in the summary. A file that does not compile
+      # stops the run here, minutes in, and not after the link of the browser (twenty minutes in on the faster leg, an hour on the slower).
+      # It first runs the pre-export and export tiers (dist/include and the generated headers: `export` alone left dist/include empty, run 44942834683).
+      # The step this replaces passed `mach build --keep-going <dir>` for each directory, and mach IGNORES a subdirectory without --allow-subdirectory-build
+      # ("was ignored", candidate 43203723323): it compiled nothing.
+      - name: Our objects first - every directory the series touches, compile only
+        id: objects
+        if: runner.environment != 'github-hosted'
+        timeout-minutes: 60
+        # A whole candidate never loses a leg to this step: it reports in the summary and the real build runs next (its errors would be the same).
+        # Only the compile-only run (stop_after=objects) fails on an error, which is all it is for. continue-on-error covers a crash of the step itself.
+        # continue-on-error: a compile step, not a test (it lists compile errors in the summary; the build after it reports the same errors)
+        continue-on-error: ${{ needs.plan.outputs.stop_after != 'objects' }}
+        shell: bash
+        env:
+          STRICT: ${{ needs.plan.outputs.stop_after == 'objects' && '--strict' || '' }}
+        run: python3 scripts/ci objects --upstream .series/UPSTREAM.json $STRICT
+
       - name: Build
         id: build
+        # Not on a compile-only run (stop_after=objects): it stops after the step above.
+        if: needs.plan.outputs.stop_after != 'objects'
         env:
           # Windows's link cannot be reached alone, so its whole build asks for huge pages.
           # No configure option reads this (scripts/ci/test_release_path.py).
@@ -668,24 +965,24 @@ jobs:
           # compile and sccache-misses.txt came out empty on every run. The one module that
           # says hit or miss, into this step's log; nothing else of sccache's debug.
           SCCACHE_LOG: ${{ matrix.node && 'sccache::compiler::compiler=debug' || '' }}
-        # ⛔ Un tetto sul PASSO, non solo sul job. Il 2026-08-26 la gamba
-        # win-x86_64 si e' piantata sul download del toolchain Microsoft che
-        # `--enable-bootstrap` fa a inizio build: nessuna riga emessa per oltre
-        # tre ore, con il contatore di mach fermo a 0:29. Senza questo tetto la
-        # corsa avrebbe consumato le 6 ore del job prima di arrendersi, e il
-        # guasto si riconosce solo aprendo il log e notando che il contatore non
-        # si muove - cioe' a mano.
-        # 180 minuti sono il 48% sopra la piu' lenta build riuscita mai
-        # osservata su questa gamba (121 min il 2026-08-26; 105 e 106 il
-        # 2026-08-17), quindi non uccide una build lenta ma vera. Quando scatta,
-        # il job risulta FALLITO invece che appeso. Si rilancia la corsa intera, che
-        # accende un nodo nuovo: `rerun-failed-jobs` non puo' (vedi `rerun-refused`).
+        # A ceiling on the STEP, not only on the job. On 2026-08-26 the
+        # win-x86_64 leg hung on the download of the Microsoft toolchain that
+        # `--enable-bootstrap` does at the start of the build: no line emitted for over
+        # three hours, with mach's counter stuck at 0:29. Without this ceiling the
+        # run would have used up the job's 6 hours before giving up, and the
+        # fault is recognised only by opening the log and noticing that the counter
+        # does not move - that is, by hand.
+        # 180 minutes are 48% above the slowest successful build ever
+        # observed on this leg (121 min on 2026-08-26; 105 and 106 on
+        # 2026-08-17), so it does not kill a slow but real build. When it fires,
+        # the job is FAILED instead of hung. A new run turns on a new node:
+        # `rerun-failed-jobs` cannot (see `rerun-refused`).
         #
-        # --keep-going: una corsa che fallisce riporta TUTTI gli errori di
-        # compilazione della gamba, non solo i primi. Senza, make si ferma al
-        # primo e ogni corsa da 1-2 ore ne mostra uno o due, che e' il modo piu'
-        # lento di portare la pila su una versione nuova. Su una build che
-        # riesce non cambia niente.
+        # --keep-going: a run that fails reports ALL the compilation errors of
+        # the leg, not only the first ones. Without it, make stops at the
+        # first and every 1-2 hour run shows one or two, which is the slowest
+        # way to bring the stack to a new version. On a build that
+        # succeeds nothing changes.
         # The disk too: the Windows leg of run 40466778026 stopped logging after
         # 86 of its 175 minutes with memory at 3 of 16 GB, and the runner never
         # answered again - the pattern of a full disk, which the next run will
@@ -719,17 +1016,27 @@ jobs:
           fi
           # The PGO profile is an input and nothing may move it (scripts/ci/input_watch.py):
           # run 40619608072 found its mtime 18 minutes into this step, and cargo
-          # rebuilt gkrust for it in the symbols step.
+          # rebuilt gkrust for it in the symbols step. EVERY leg of this job compiles with Mozilla's PGO profile, a candidate and a release alike
+          # (scripts/ci/mozconfig.py, the toolchain layer; there is no leg and no kind that builds without one), so a missing profile is red here,
+          # and the verifies below are never skipped for want of the file.
           PROFILE="$HOME/pgo/merged.profdata"
-          if [ -f "$PROFILE" ]; then python3 scripts/ci input-watch --file "$PROFILE" --log inputwatch.log & fi
+          [ -f "$PROFILE" ] || { echo "::error::the PGO profile $PROFILE is not there: every leg compiles with it (the toolchain layer of the mozconfig), so a leg without it is red, not unwatched"; exit 1; }
+          python3 scripts/ci input-watch --file "$PROFILE" --log inputwatch.log &
           # On the node the link goes on while the steps below use the machine: this step
           # ends with the compiles, the next ones save, `Build - the link` takes the result.
           if [ "${{ matrix.node }}" = "true" ]; then
             python3 scripts/ci/background.py start build -- python3 scripts/ci phase build -- ./mach build --keep-going
             python3 scripts/ci/background.py until-compiled build
+            # The link of the gtests' libxul (one thread, full LTO, 20 min on Windows) is independent of the browser's
+            # (one thread, 12 min): beside it, not after the package. Measured on 43176569993: 12.3 + 19.7 min in a row on a
+            # node of 24 cores that was 88% idle. The two meet in `Build - the link`; the package waits for both.
+            if [ "${{ needs.plan.outputs.gtests }}" = "true" ]; then
+              python3 scripts/ci/background.py start gtest -- python3 scripts/ci phase gtest -- ./mach build --keep-going recurse_gtest
+            fi
           else
             python3 scripts/ci phase build -- ./mach build --keep-going
-            if [ -f "$PROFILE" ]; then python3 scripts/ci input-watch --file "$PROFILE" --log inputwatch.log --verify --strict; fi
+            [ -f "$PROFILE" ] || { echo "::error::the PGO profile $PROFILE is not there: every leg compiles with it (the toolchain layer of the mozconfig), so a leg without it is red, not unwatched"; exit 1; }
+            python3 scripts/ci input-watch --file "$PROFILE" --log inputwatch.log --verify --strict
           fi
       # WebGPU's Vulkan driver on Linux is ours (scripts/ci/lavapipe_build.py):
       # without one requestAdapter() answered null, and with the host's Mesa its
@@ -747,7 +1054,7 @@ jobs:
         run: echo "key=lavapipe-${{ matrix.leg }}-$(python3 scripts/ci/lavapipe_build.py --key)" >> "$GITHUB_OUTPUT"
       - name: WebGPU's Vulkan driver (linux-x86_64) - built before
         id: lavapipe-cache
-        if: matrix.leg == 'linux-x86_64' && steps.build.outputs.compiled == 'true' && needs.plan.outputs.compile_cache == 'gha'
+        if: matrix.leg == 'linux-x86_64' && steps.build.outputs.compiled == 'true' && needs.plan.outputs.compile_cache == 'disk'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/lavapipe
@@ -756,13 +1063,14 @@ jobs:
         if: matrix.leg == 'linux-x86_64' && steps.build.outputs.compiled == 'true'
         run: |
           python3 scripts/ci/background.py start lavapipe --nice 19 -- \
-            python3 scripts/ci phase lavapipe -- python3 scripts/ci/lavapipe_build.py --out "$HOME/.cache/lavapipe" --jobs "${CI_PARALLEL:-4}"
+            python3 scripts/ci phase lavapipe -- python3 scripts/ci/lavapipe_build.py --out "$HOME/.cache/lavapipe" --pip-house "$RUNNER_TEMP/py-deps-lavapipe" --jobs "${CI_PARALLEL:-4}"
       # On every leg: the newest entry is the one the next run restores, and the node
       # uploads at about 5 MB/s. A build that added little leaves the last entry as it is
       # (scripts/ci/cache_rules.py).
       - name: Compile cache - is this leg's upload worth it
         id: cache-worth
-        if: "!cancelled() && needs.plan.outputs.compile_cache == 'gha'"
+        if: "!cancelled() && needs.plan.outputs.compile_cache == 'disk'"
+        # continue-on-error: a cache decision, not a test (without its answer the cache is saved, as before it existed)
         continue-on-error: true
         timeout-minutes: 5
         run: |
@@ -773,6 +1081,7 @@ jobs:
       # a temporary file and renames it), the upload has 47 idle cores beside it, and a link
       # that fails or a machine lost later no longer costs them.
       - name: Compile cache - save this leg's
+        # continue-on-error: a cache upload, not a test (a failed save costs a cold compile next time, never a verdict)
         continue-on-error: true
         # 5 GB at half the measured 5 MB/s. A stalled upload must not hold a finished link.
         timeout-minutes: 35
@@ -784,7 +1093,9 @@ jobs:
         # Never on a cancel: GitHub cuts this job 5:00 after it, always() steps included,
         # and the node's upload takes 15. Not starting frees the node at once; an upload
         # that is cut is never committed, and its key holds this run and attempt.
-        if: "!cancelled() && needs.plan.outputs.compile_cache == 'gha' && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') && steps.cache-worth.outputs.save != 'false'"
+        # The objects step compiled with the build's flags: what it made is worth keeping when the build after it never ran (it failed, or
+        # stop_after=objects). Skipped, it did not start, and nothing is saved, as before.
+        if: "!cancelled() && needs.plan.outputs.compile_cache == 'disk' && (steps.build.outcome == 'success' || steps.build.outcome == 'failure' || steps.objects.outcome == 'success' || steps.objects.outcome == 'failure') && steps.cache-worth.outputs.save != 'false'"
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sccache-ci
@@ -792,6 +1103,7 @@ jobs:
       # Only after they have compiled the whole build: a download cut off half way must not
       # become the entry every later run starts from.
       - name: Toolchains - save
+        # continue-on-error: a cache upload, not a test (a failed save costs a download next time, never a verdict)
         continue-on-error: true
         timeout-minutes: 30
         if: "!cancelled() && matrix.node && steps.build.outputs.compiled == 'true' && steps.toolchains.outputs.cache-hit != 'true'"
@@ -807,29 +1119,41 @@ jobs:
         id: build-end
         if: "!cancelled() && matrix.node && steps.build.outcome == 'success'"
         timeout-minutes: 300
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          KIND: ${{ inputs.kind }}
         run: |
+          # THE LINK BOUNDARY. This leg's compiles are done and its compile cache is saved (the steps above); the link (about half an hour, one thread) only matters to a
+          # run that can still be the proof. If a newer commit is the head of the branch, this leg stops HERE, with its cache kept, and the run gives no verdict (the
+          # gate, the gtests and the judges need the build to succeed): the failure of this step ends the link (`The node - a cancel or a failure ends what runs
+          # beside the steps`). Exit 2 (the head could not be read) goes on. A release is never judged.
+          CODE=0
+          python3 scripts/ci/still_head.py --event "$EVENT" --ref "$REF" --sha "$SHA" --kind "$KIND" --repository "$GITHUB_REPOSITORY" || CODE=$?
+          if [ "$CODE" = 1 ]; then
+            echo "::error::superseded: a newer commit is the head of $REF, this leg's compile is done and its cache is saved: it stops before the link, and this run gives no verdict"
+            echo "superseded: this leg stopped before the link, its compile cache saved; this run gives no verdict" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           python3 scripts/ci/background.py wait build
           PROFILE="$HOME/pgo/merged.profdata"
-          if [ -f "$PROFILE" ]; then python3 scripts/ci input-watch --file "$PROFILE" --log inputwatch.log --verify --strict; fi
+          [ -f "$PROFILE" ] || { echo "::error::the PGO profile $PROFILE is not there: every leg compiles with it (the toolchain layer of the mozconfig), so a leg without it is red, not unwatched"; exit 1; }
+          python3 scripts/ci input-watch --file "$PROFILE" --log inputwatch.log --verify --strict
+          # The gtests' build was started beside the link (the Build step): its errors (--keep-going shows every one) fail the leg here.
+          if [ "${{ needs.plan.outputs.gtests }}" = "true" ]; then python3 scripts/ci/background.py wait gtest; fi
       # Nothing of a leg outlives its job: the node is deleted as soon as the job ends. The
       # runner's signals reach a step's shell and no further, so this is what stops a build
-      # on a cancel, about 41 s after it and well inside the 5:00 cut (PROBES.md).
+      # on a cancel, about 41 s after it and well inside the 5:00 cut.
       - name: The node - a cancel or a failure ends what runs beside the steps
         if: (cancelled() || failure()) && matrix.node
         timeout-minutes: 2
-        run: python3 scripts/ci/background.py stop build lavapipe
+        run: python3 scripts/ci/background.py stop build lavapipe gtest
       # What enters the compile's key and can move by itself: two runs that miss for no
       # reason differ here (scripts/ci/cache_rules.py).
       - name: Compile cache - what its key depends on
         if: always() && steps.build.outcome != 'skipped'
         run: python3 scripts/ci/cache_rules.py guard | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Swap - what the build left in zram and in the file
-        if: always() && runner.environment == 'github-hosted'
-        run: |
-          # How much of the link went to zram, how well it compressed, and whether
-          # the file was reached: the numbers that say if the compressed swap paid.
-          cat /proc/swaps
-          sudo zramctl --output-all 2>/dev/null || true
       - name: Upload the logs of a failed build
         if: failure() || cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -845,7 +1169,7 @@ jobs:
       # pinned above, nothing else, and every object it compiled was stored.
       # Statistics first, so a refusal still shows them; then the server stops.
       - name: Compile cache - the build used the pinned sccache
-        if: always() && needs.plan.outputs.compile_cache == 'gha'
+        if: always() && needs.plan.outputs.compile_cache == 'disk'
         run: |
           "$SCCACHE_PATH" --show-stats | tee sccache-stats.txt || true
           STATS="$(cat sccache-stats.txt)"
@@ -867,25 +1191,28 @@ jobs:
             echo "::warning::sccache failed to store $WRITE_ERRORS objects: the next run recompiles them"
           fi
       - name: Compile cache - cold or warm, from its hits
-        if: always() && needs.plan.outputs.compile_cache == 'gha' && steps.build.outcome != 'skipped'
+        if: always() && needs.plan.outputs.compile_cache == 'disk' && steps.build.outcome != 'skipped'
         run: python3 scripts/ci/cache_rules.py heat --leg "$CI_LEG" --stats sccache-stats.txt | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Compile cache - which objects missed, by name
-        if: always() && matrix.node && needs.plan.outputs.compile_cache == 'gha'
+        if: always() && matrix.node && needs.plan.outputs.compile_cache == 'disk'
         run: |
           grep -hF 'Cache miss in' "$RUNNER_TEMP/sccache-debug.log" logs/build.log > sccache-misses.txt 2>/dev/null || true
           echo "compile cache: $(wc -l < sccache-misses.txt) objects missed, by name in this leg's events artifact" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: WebGPU's Vulkan driver (linux-x86_64) - done
         id: lavapipe
-        if: matrix.leg == 'linux-x86_64'
+        if: matrix.leg == 'linux-x86_64' && needs.plan.outputs.stop_after != 'objects'
         # LLVM and Mesa cold: about an hour; a cache hit is seconds. It began long ago.
         timeout-minutes: 150
         run: |
           python3 scripts/ci/background.py wait lavapipe
           mkdir -p obj-rel/dist/bin/lavapipe
           cp "$HOME/.cache/lavapipe/libvulkan_lvp.so" "$HOME/.cache/lavapipe/VERSION.json" obj-rel/dist/bin/lavapipe/
+          # WebGL's GL, built from the same tree (llvmpipe behind EGL, gfx/gl/StealthOwnGL.h).
+          mkdir -p obj-rel/dist/bin/llvmpipe
+          cp "$HOME/.cache/lavapipe/gl/"* obj-rel/dist/bin/llvmpipe/
           cat obj-rel/dist/bin/lavapipe/VERSION.json
       - name: WebGPU's Vulkan driver (linux-x86_64) - keep it
-        if: matrix.leg == 'linux-x86_64' && needs.plan.outputs.compile_cache == 'gha' && steps.lavapipe.outcome == 'success' && steps.lavapipe-cache.outputs.cache-hit != 'true'
+        if: matrix.leg == 'linux-x86_64' && needs.plan.outputs.compile_cache == 'disk' && steps.lavapipe.outcome == 'success' && steps.lavapipe-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/lavapipe
@@ -894,6 +1221,7 @@ jobs:
       # Packaging per family (scripts/ci/package_linux.sh, package_win.sh):
       # the same gates, the archive layout each platform ships.
       - name: Package + validate
+        if: needs.plan.outputs.stop_after != 'objects'
         env:
           ASSET: ${{ matrix.asset }}
           # `mach package` compresses a tar.xz nothing reads: the leg ships its own tar.gz
@@ -906,6 +1234,7 @@ jobs:
         run: python3 scripts/ci phase package -- bash scripts/ci/package_${{ matrix.family }}.sh
 
       - name: Upload build artifact
+        if: needs.plan.outputs.stop_after != 'objects'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: asset-${{ matrix.leg }}
@@ -919,6 +1248,7 @@ jobs:
       # was thrown away with the runner and the answer to "which flags does the
       # engine ship with" had to be pieced together from the mozconfig.
       - name: Build configuration
+        if: needs.plan.outputs.stop_after != 'objects'
         run: |
           set -e
           mkdir -p buildconfig
@@ -932,6 +1262,7 @@ jobs:
                   print("%s = %s" % (key, out["substs"][key]))
           PY
       - name: Upload build configuration
+        if: needs.plan.outputs.stop_after != 'objects'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: buildconfig-${{ matrix.leg }}
@@ -942,9 +1273,10 @@ jobs:
       # Crash dumps of this build turn into file:line only with its symbols, and
       # until 2026-10-27 no build had any: a content-process crash at shutdown on
       # the 157 candidates was a list of offsets in xul.dll. The archive is a
-      # separate artifact, never part of the asset (gate.yml and publish.yml take
-      # asset-* only).
+      # separate artifact, never part of the asset (gate.yml takes asset-* only; publish.yml publishes
+      # the symbols of a release beside the archives, never inside them).
       - name: Crash symbols (never shipped)
+        if: needs.plan.outputs.stop_after != 'objects'
         # A ceiling of its own: in run 40593659072 this step recompiled Rust
         # (621 crates, 35 minutes against 2 the run before) and nothing bounded
         # it below the job's 350.
@@ -961,6 +1293,7 @@ jobs:
           mv obj-rel/dist/*.crashreporter-symbols.zip symbols/
           ls -la symbols/
       - name: The crash symbols describe the shipped binaries
+        if: needs.plan.outputs.stop_after != 'objects'
         # Run 40593659072 uploaded symbols for a xul.dll it did not ship: its
         # symbols step relinked xul after the package was made, and the archive
         # named 3E2BB500 for a binary that shipped as 030D79D8. Nothing said so;
@@ -968,6 +1301,7 @@ jobs:
         shell: bash
         run: python3 scripts/ci symbols-match --package "out/${{ matrix.asset }}" --symbols symbols/*.zip
       - name: Upload crash symbols
+        if: needs.plan.outputs.stop_after != 'objects'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: symbols-${{ matrix.leg }}
@@ -975,34 +1309,46 @@ jobs:
           if-no-files-found: error
           # ~400 MB a run: a candidate's are checked in the run and not kept. The artifact
           # quota filled on 04/11 (81 GB) and every new run failed at its first upload.
-          retention-days: ${{ needs.plan.outputs.kind == 'release' && 14 || 2 }}
+          # A release's are published by publish.yml as release assets (symbols-<os>-<arch>-<BuildID>.zip), which fetches them from this run, even
+          # on a republish a few weeks later: 30 days.
+          retention-days: ${{ needs.plan.outputs.kind == 'release' && 30 || 2 }}
 
-      # The engine's own tests, on request (input gtests): the stealth hooks each
-      # have one (StartupCache.WritesNeverLowerIOPriority, the bundled-font and
-      # own-binary rules) and nothing else runs them. After the package and the
-      # symbols, so what ships is already built and checked when the second
-      # libxul is linked. A phase, so the report has its row.
-      - name: Engine gtests (gtests=true only)
-        if: needs.plan.outputs.gtests == 'true' && runner.environment == 'github-hosted'
-        timeout-minutes: 180
-        shell: bash
-        env:
-          GTEST_FILTER_INPUT: ${{ needs.plan.outputs.gtest_filter }}
-        run: |
-          : "${GTEST_FILTER_INPUT:?an empty filter: name the gtests, or * for all}"
-          # The Linux runners have no display, and some gtests open windows.
-          sudo apt-get install -y xvfb >/dev/null
-          python3 scripts/ci phase gtest -- xvfb-run -a ./mach gtest "$GTEST_FILTER_INPUT"
+      # The engine's own tests, of every run that links (the plan's gtests; no input): the stealth hooks each have one (StealthStartupCache, the bundled-font and own-binary rules)
+      # and nothing else runs them. They run in the jobs gtest-linux and gtest-cross, on GitHub's runners, from the binaries this job builds (the step below).
       # The node only compiles, on both legs: a hosted job runs what it built.
       - name: The node - its gtest binaries, for a job on GitHub's runners
         if: needs.plan.outputs.gtests == 'true' && runner.environment != 'github-hosted'
         timeout-minutes: 180
         shell: bash
         run: |
-          python3 scripts/ci phase gtest -- ./mach build recurse_gtest
+          # Built beside the browser's link (the Build step, waited for in `Build - the link`); this run finds everything made, so
+          # it is the check that nothing was left to build, and it costs seconds. --keep-going: make goes on after the first error,
+          # so one run shows EVERY gtest that does not build, not one per run.
+          python3 scripts/ci phase gtest-check -- ./mach build --keep-going recurse_gtest
           # And _tests/gtest, the directory mach runs them from: what they read at run time.
           mkdir -p obj-rel/_tests/gtest
           tar -chf gtest-bin.tar -C obj-rel/dist bin -C ../_tests gtest
+      - name: The node - the memory of the two links
+        if: always() && matrix.node && needs.plan.outputs.gtests == 'true' && runner.environment != 'github-hosted'
+        # continue-on-error: a diagnostic, not a test (it prints the least memory the two links left)
+        continue-on-error: true
+        shell: bash
+        run: |
+          # The least memory available in the log of memory_watch (a line a minute), and when: the two links of libxul (the
+          # browser's and the gtests') run at the same time since the gtests are built beside the link.
+          python3 - <<'PY'
+          import re
+          best = None
+          for line in open("memwatch.log", encoding="utf-8", errors="replace"):
+              m = re.match(r"(\d\d:\d\d:\d\d) \[mem\] available (\d+)/(\d+) MB", line)
+              if m and (best is None or int(m.group(2)) < best[1]):
+                  best = (m.group(1), int(m.group(2)), int(m.group(3)))
+          if best:
+              print("memory at the two links: the least available was %d of %d MB at %s, so the peak in use was %d MB (%.0f%%)"
+                    % (best[1], best[2], best[0], best[2] - best[1], 100.0 * (best[2] - best[1]) / best[2]))
+          else:
+              print("memory at the two links: memwatch.log has no [mem] line")
+          PY
       - name: The node - keep them
         # dist/bin at 5 MB/s is minutes. A stalled upload must not take the job's 350.
         timeout-minutes: 60
@@ -1017,6 +1363,7 @@ jobs:
       # most a warning, so it can never cost a build what it has already done.
       - name: CPU use, by phase
         if: always() && matrix.node
+        # continue-on-error: a diagnostic, not a test (a report of the CPU use by phase)
         continue-on-error: true
         run: python3 scripts/ci cpu-report
       # This leg's events for the run's summary (the report job): always, a
@@ -1046,7 +1393,14 @@ jobs:
   gtest-cross:
     name: gtest-win-x86_64
     needs: [plan, build]
+    # The build green, as success() asked of every ancestor (a red-on-old run has skipped ones: the checks and the guard). It never skips by itself otherwise.
+    if: "!cancelled() && needs.plan.result == 'success' && needs.build.result == 'success'"
     runs-on: windows-latest
+    # TEMP and TMP on D:\a\_temp (the runner's temp folder): the Firefox profiles land in TEMP and on C: they saturate the disk (queue up to 144,
+    # latencies up to 4 s, parent main thread still 40-60 s). On the job, not in a step: `runner.temp` is not readable in a job's `env`.
+    env:
+      TEMP: 'D:\a\_temp'
+      TMP: 'D:\a\_temp'
     timeout-minutes: 45
     steps:
       - name: The series (this repository, this commit)
@@ -1059,14 +1413,50 @@ jobs:
         with:
           name: gtest-bin-win-x86_64
           path: gtest-run
+      # The matcher of the known Mozilla defects is the core's MAIN (scripts/ci_mozilla_defects.py), and so is the ONE parser of gdb's text of a core (scripts/ci_crash_record.py, the same
+      # sparse checkout); the list is this series' MAIN (tools/mozilla-defects.json), never the judged commit's; the Firefox version is the mozilla_tag of UPSTREAM.json of the commit
+      # under test. gtest_run.py ends red, with the reason, when any of the four is missing (scripts/ci/known_defects.py).
+      - name: Core's main (the matcher of the known Mozilla defects)
+        if: needs.plan.outputs.gtests == 'true'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: oss-invisible/core
+          ref: main
+          path: .core-main
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/ci_mozilla_defects.py
+            scripts/ci_crash_record.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: The series' list of known Mozilla defects, on main
+        if: needs.plan.outputs.gtests == 'true'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          path: .defects-main
+          fetch-depth: 1
+          sparse-checkout: /tools/mozilla-defects.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Engine gtests (gtests=true only)
         if: needs.plan.outputs.gtests == 'true'
         shell: bash
         env:
           GTEST_FILTER_INPUT: ${{ needs.plan.outputs.gtest_filter }}
+          # kind=red-on-old: a red test is the result (gtest_run.py), and the run's verdict reads the reports.
+          RED_FLAG: ${{ needs.plan.outputs.kind == 'red-on-old' && '--red-is-data' || '' }}
         run: |
           ( cd gtest-run && tar -xf gtest-bin.tar )
-          python .series/platform/ci/src/scripts/ci/gtest_run.py --root gtest-run --reports gtest-reports
+          # While the series' MAIN has no list yet (the first merge of tools/mozilla-defects.json ends this), no defect is known: the list is [] and every crash is red,
+          # the strictest judgment. gtest_run.py itself still refuses a --defects path that does not exist; once main has the file, it is the one used.
+          if [ ! -f .defects-main/tools/mozilla-defects.json ]; then
+            echo "series main has no tools/mozilla-defects.json yet: no defect is known, every crash is red"
+            mkdir -p .defects-main/tools
+            echo '[]' > .defects-main/tools/mozilla-defects.json
+          fi
+          python .series/platform/ci/src/scripts/ci/gtest_run.py --root gtest-run --reports gtest-reports $RED_FLAG --upstream .series/UPSTREAM.json --defects-checker .core-main/scripts/ci_mozilla_defects.py --defects .defects-main/tools/mozilla-defects.json --crash-record .core-main/scripts/ci_crash_record.py --gtest-suites .series/tools/gtest-suites.json
       - name: What each suite did
         if: always() && needs.plan.outputs.gtests == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -1076,6 +1466,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # THE UBUNTU PACKAGES OF gtest-linux (xvfb with its recommends, gdb), from Ubuntu's archive once per runner image and list (linux-deps.yml), never by the leg.
+  # No `needs`: it starts with the run, long before the node's build is done, and its entry is almost always in the cache.
+  linux-deps-gtest:
+    name: linux-deps-gtest
+    uses: ./.github/workflows/linux-deps.yml
+    with:
+      name: gtest
+      packages: xvfb gdb
+
   # The Linux leg's gtests, as `mach gtest` ran them on the green candidate
   # (scripts/ci/gtest_run.py), and always running for the reason gtest-cross does:
   # the node's machine has a GPU and GitHub's runners, where they are judged, do not.
@@ -1083,7 +1482,9 @@ jobs:
   # is a runner of GitHub's, not the node.
   gtest-linux:
     name: gtest-linux-x86_64
-    needs: [plan, build]
+    needs: [plan, build, linux-deps-gtest]
+    # As gtest-cross, and the packages' job too.
+    if: "!cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' && needs.linux-deps-gtest.result == 'success'"
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -1091,31 +1492,83 @@ jobs:
         if: needs.plan.outputs.gtests == 'true'
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { path: .series, fetch-depth: 1 }
-      - name: apt - network timeouts and retries
+      # The runners have no display, and some gtests open windows: xvfb (with xauth, its recommend, for xvfb-run), and gdb for the cores of a suite that dies on a
+      # signal. From the run's linux-deps-gtest repository (linux-deps.yml), by name and with --no-download: no mirror is read here.
+      - name: The Linux packages (the run's linux-deps-gtest job, no mirror)
         if: needs.plan.outputs.gtests == 'true'
-        run: |
-          printf '%s\n' 'Acquire::http::Timeout "60";' 'Acquire::https::Timeout "60";' 'Acquire::Retries "5";' \
-            | sudo tee /etc/apt/apt.conf.d/80-ci-network >/dev/null
-      # The runners have no display, and some gtests open windows.
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ needs.linux-deps-gtest.outputs.artifact }}
+          path: /tmp/linux-deps
       - name: A display
         if: needs.plan.outputs.gtests == 'true'
         timeout-minutes: 20
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb
+          set -euo pipefail
+          # The run's linux-deps repository and nothing else: apt reads only its sources list and lists folder, the files are already in apt's archives,
+          # and the roots are installed by name with --no-download: a package the repository does not hold is named here and red, never fetched.
+          read -r OS VER < /tmp/linux-deps/image.txt
+          echo "the repository was read on $OS $VER; this runner is $ImageOS $ImageVersion"
+          sudo mkdir -p /tmp/linux-deps-apt/lists/partial /tmp/linux-deps-apt/parts
+          echo "deb [trusted=yes] file:/tmp/linux-deps ./" | sudo tee /tmp/linux-deps-apt/sources.list >/dev/null
+          APT="-o Dir::Etc::SourceList=/tmp/linux-deps-apt/sources.list -o Dir::Etc::SourceParts=/tmp/linux-deps-apt/parts -o Dir::State::Lists=/tmp/linux-deps-apt/lists -o Acquire::Languages=none"
+          sudo apt-get $APT update
+          sudo cp /tmp/linux-deps/*.deb /var/cache/apt/archives/
+          sudo apt-get $APT install -y --no-download --no-install-recommends $(cat /tmp/linux-deps/roots.txt)
       - name: The leg's dist/bin with its gtest libxul
         if: needs.plan.outputs.gtests == 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: gtest-bin-linux-x86_64
           path: gtest-run
+      # The matcher of the known Mozilla defects is the core's MAIN (scripts/ci_mozilla_defects.py), and so is the ONE parser of gdb's text of a core (scripts/ci_crash_record.py, the same
+      # sparse checkout); the list is this series' MAIN (tools/mozilla-defects.json), never the judged commit's; the Firefox version is the mozilla_tag of UPSTREAM.json of the commit
+      # under test. gtest_run.py ends red, with the reason, when any of the four is missing (scripts/ci/known_defects.py).
+      - name: Core's main (the matcher of the known Mozilla defects)
+        if: needs.plan.outputs.gtests == 'true'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: oss-invisible/core
+          ref: main
+          path: .core-main
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/ci_mozilla_defects.py
+            scripts/ci_crash_record.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: The series' list of known Mozilla defects, on main
+        if: needs.plan.outputs.gtests == 'true'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          path: .defects-main
+          fetch-depth: 1
+          sparse-checkout: /tools/mozilla-defects.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Engine gtests (gtests=true only)
         if: needs.plan.outputs.gtests == 'true'
         env:
           GTEST_FILTER_INPUT: ${{ needs.plan.outputs.gtest_filter }}
+          # kind=red-on-old: a red test is the result (gtest_run.py), and the run's verdict reads the reports.
+          RED_FLAG: ${{ needs.plan.outputs.kind == 'red-on-old' && '--red-is-data' || '' }}
         run: |
           tar -C gtest-run -xf gtest-run/gtest-bin.tar
-          xvfb-run -a python3 .series/platform/ci/src/scripts/ci/gtest_run.py --root gtest-run --reports gtest-reports
+          # While the series' MAIN has no list yet (the first merge of tools/mozilla-defects.json ends this), no defect is known: the list is [] and every crash is red,
+          # the strictest judgment. gtest_run.py itself still refuses a --defects path that does not exist; once main has the file, it is the one used.
+          if [ ! -f .defects-main/tools/mozilla-defects.json ]; then
+            echo "series main has no tools/mozilla-defects.json yet: no defect is known, every crash is red"
+            mkdir -p .defects-main/tools
+            echo '[]' > .defects-main/tools/mozilla-defects.json
+          fi
+          # A suite that dies on a signal leaves its core here, and gtest_run.py puts every
+          # thread's backtrace in the log and in the reports (candidate 42473169415: -11, no more).
+          mkdir -p gtest-cores
+          sudo sysctl -q -w kernel.core_pattern="$PWD/gtest-cores/core.%e.%p.%t"
+          xvfb-run -a python3 .series/platform/ci/src/scripts/ci/gtest_run.py --root gtest-run --reports gtest-reports --cores gtest-cores $RED_FLAG --upstream .series/UPSTREAM.json --defects-checker .core-main/scripts/ci_mozilla_defects.py --defects .defects-main/tools/mozilla-defects.json --crash-record .core-main/scripts/ci_crash_record.py --gtest-suites .series/tools/gtest-suites.json
       - name: What each suite did
         if: always() && needs.plan.outputs.gtests == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -1147,7 +1600,7 @@ jobs:
 
   # Follows both legs. It needs `node` only, so it does not wait for the gates, and
   # survives a cancel. It turns each node off as its leg ends. A machine lost mid-build
-  # leaves the other leg to finish and save its cache, then re-launches the whole run once.
+  # leaves the other leg to finish and save its cache, then the run FAILS with `infrastructure: node lost (<legs>, <reason>)` in the log and the step summary; nothing re-launches it.
   # Two jobs in a row, each stopping by itself in time: GitHub ends one of its jobs at 6
   # hours, a leg has nearly that from when its runner takes it, and one that dies leaves the
   # next to go on.
@@ -1155,7 +1608,7 @@ jobs:
     needs: [plan, node]
     if: always() && needs.plan.result == 'success' && needs.node.result == 'success' && needs.plan.outputs.attempt == github.run_attempt
     runs-on: ubuntu-24.04
-    environment: theta-builder
+    environment: latitude-builder
     timeout-minutes: 345
     permissions: { actions: write, contents: read }
     outputs:
@@ -1164,32 +1617,25 @@ jobs:
       - name: The series (this repository, this commit)
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { path: .series, fetch-depth: 1 }
-      - name: Watch both legs, turn each node off as its leg ends, re-launch once if a machine is lost
+      - name: Watch both legs, turn each node off as its leg ends, fail the run if a machine is lost
         id: watch
         shell: bash
         env:
           LATITUDE_API_KEY: ${{ secrets.LATITUDE_API_KEY }}
           LATITUDE_PROJECT: ${{ secrets.LATITUDE_PROJECT }}
+          # local: the run's node is a container on the owner's machine (latitude_node.py, "the local node"); empty: the rented one
+          NODE_PROVIDER: ${{ vars.NODE_PROVIDER }}
           RUNNER_ADMIN_TOKEN: ${{ secrets.RUNNER_ADMIN_TOKEN }}
           GH_TOKEN: ${{ github.token }}
-          # The same run again if a machine is lost: every input by value.
-          KIND: ${{ needs.plan.outputs.kind }}
-          TAG: ${{ needs.plan.outputs.tag }}
-          COMPILE_CACHE: ${{ needs.plan.outputs.compile_cache }}
-          CORE_REF: ${{ needs.plan.outputs.core_ref }}
-          WRAPPER_REF: ${{ needs.plan.outputs.wrapper_ref }}
-          GTESTS: ${{ needs.plan.outputs.gtests }}
-          GTEST_FILTER_INPUT: ${{ needs.plan.outputs.gtest_filter }}
-          RELAUNCH_OF: ${{ inputs.relaunch_of || '' }}
         run: |
           python3 .series/platform/ci/src/scripts/ci/latitude_node.py watch --run "$GITHUB_RUN_ID" \
-            --attempt "$GITHUB_RUN_ATTEMPT" --ref "$GITHUB_REF_NAME" | tee -a "$GITHUB_OUTPUT"
+            --attempt "$GITHUB_RUN_ATTEMPT" | tee -a "$GITHUB_OUTPUT"
 
   watch-2:
     needs: [plan, node, watch-1]
-    if: always() && needs.plan.result == 'success' && needs.node.result == 'success' && needs.plan.outputs.attempt == github.run_attempt && !contains(fromJSON('["done","lost","failed"]'), needs.watch-1.outputs.verdict)
+    if: always() && needs.plan.result == 'success' && needs.node.result == 'success' && needs.plan.outputs.attempt == github.run_attempt && !contains(fromJSON('["done","failed"]'), needs.watch-1.outputs.verdict)
     runs-on: ubuntu-24.04
-    environment: theta-builder
+    environment: latitude-builder
     timeout-minutes: 345
     permissions: { actions: write, contents: read }
     outputs:
@@ -1198,26 +1644,19 @@ jobs:
       - name: The series (this repository, this commit)
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { path: .series, fetch-depth: 1 }
-      - name: Watch both legs, turn each node off as its leg ends, re-launch once if a machine is lost
+      - name: Watch both legs, turn each node off as its leg ends, fail the run if a machine is lost
         id: watch
         shell: bash
         env:
           LATITUDE_API_KEY: ${{ secrets.LATITUDE_API_KEY }}
           LATITUDE_PROJECT: ${{ secrets.LATITUDE_PROJECT }}
+          # local: the run's node is a container on the owner's machine (latitude_node.py, "the local node"); empty: the rented one
+          NODE_PROVIDER: ${{ vars.NODE_PROVIDER }}
           RUNNER_ADMIN_TOKEN: ${{ secrets.RUNNER_ADMIN_TOKEN }}
           GH_TOKEN: ${{ github.token }}
-          # The same run again if a machine is lost: every input by value.
-          KIND: ${{ needs.plan.outputs.kind }}
-          TAG: ${{ needs.plan.outputs.tag }}
-          COMPILE_CACHE: ${{ needs.plan.outputs.compile_cache }}
-          CORE_REF: ${{ needs.plan.outputs.core_ref }}
-          WRAPPER_REF: ${{ needs.plan.outputs.wrapper_ref }}
-          GTESTS: ${{ needs.plan.outputs.gtests }}
-          GTEST_FILTER_INPUT: ${{ needs.plan.outputs.gtest_filter }}
-          RELAUNCH_OF: ${{ inputs.relaunch_of || '' }}
         run: |
           python3 .series/platform/ci/src/scripts/ci/latitude_node.py watch --run "$GITHUB_RUN_ID" \
-            --attempt "$GITHUB_RUN_ATTEMPT" --ref "$GITHUB_REF_NAME" | tee -a "$GITHUB_OUTPUT"
+            --attempt "$GITHUB_RUN_ATTEMPT" | tee -a "$GITHUB_OUTPUT"
 
   # Makes sure both nodes are off once the watch is over, not when the whole run is: the
   # gates and tests on GitHub's runners take longer, and a node is paid by the hour. Each
@@ -1228,7 +1667,7 @@ jobs:
     needs: [plan, node, watch-1, watch-2]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
-    environment: theta-builder
+    environment: latitude-builder
     timeout-minutes: 15
     permissions: { actions: read, contents: read }
     steps:
@@ -1242,6 +1681,8 @@ jobs:
         env:
           LATITUDE_API_KEY: ${{ secrets.LATITUDE_API_KEY }}
           LATITUDE_PROJECT: ${{ secrets.LATITUDE_PROJECT }}
+          # local: the run's node is a container on the owner's machine (latitude_node.py, "the local node"); empty: the rented one
+          NODE_PROVIDER: ${{ vars.NODE_PROVIDER }}
           RUNNER_ADMIN_TOKEN: ${{ secrets.RUNNER_ADMIN_TOKEN }}
           GH_TOKEN: ${{ github.token }}
           ONLY_IF: ${{ needs.node.result == 'success' && '--if-legs-done' || '' }}
@@ -1271,16 +1712,25 @@ jobs:
   # so a failed or cancelled run says which leg stopped where, and why.
   report:
     needs: [plan, build]
-    if: always()
+    if: always() && needs.build.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - name: The series (this repository, this commit)
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { path: .series, fetch-depth: 1 }
+      # The closed directories of the series (CLOSED.json), fetched read-only with the deploy key, which is in THIS step's env and nowhere else, and checked against
+      # their pinned tree_sha256 (scripts/ci/fetch_closed.py). Every run of this workflow is checked with them: the next step requires them.
+      - name: The closed directories of the series
+        id: closed
+        env:
+          CLOSED_SOURCE_DEPLOY_KEY: ${{ secrets.CLOSED_SOURCE_DEPLOY_KEY }}
+        run: python3 .series/platform/ci/src/scripts/ci/fetch_closed.py --series .series
       - name: The source tree, the Mozilla tag with our series applied (tools/engine.py)
         shell: bash
-        run: python3 .series/tools/engine.py materialize --into .
+        env:
+          CLOSED_ARGS: ${{ steps.closed.outputs.closed_args }}
+        run: python3 .series/tools/engine.py materialize --into . $CLOSED_ARGS --require-closed
       - name: The legs' events
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -1292,25 +1742,145 @@ jobs:
   # The gate and the publish are written once, in gate.yml and publish.yml,
   # and republish.yml calls the same two.
   gate:
-    # Red or cancelled gtests stop the gate, and so the publish that needs it.
-    needs: [plan, build, gtest-cross, gtest-linux]
+    # The gate and the gtests are two verdicts, each of its own: the gate starts when the build is done, whatever the gtests
+    # say (a gtest red on one platform used to skip the gate, so the run showed one red and hid the other: run 43134774602
+    # was the first to run the gate at all). The run is red if either is red; the publish needs both.
+    needs: [plan, build]
+    # A compile-only run (stop_after=objects) has no binary to judge, and a red-on-old run gates nothing.
+    if: needs.plan.outputs.stop_after != 'objects' && needs.plan.outputs.kind != 'red-on-old'
     permissions: { actions: read, contents: read }
     uses: ./.github/workflows/gate.yml
     with:
       build_run_id: ${{ github.run_id }}
       seal_tag: ${{ needs.plan.outputs.seal_tag }}
-      wrapper_ref: ${{ needs.plan.outputs.wrapper_ref }}
+      wrapper_ref: ${{ needs.plan.outputs.wrapper_commit }}
       core_ref: ${{ needs.plan.outputs.core_ref }}
 
+  # The same gate on the archives of the run `plan` found (reuse_run_id): the refs are today's, the bytes are that run's, as republish.yml. It
+  # is the only verdict of a run that reused; the gtests of that tree are the gtests of that run (reuse_run.py asked for their artifacts).
+  gate-reuse:
+    needs: plan
+    if: needs.plan.outputs.reuse_run_id != ''
+    permissions: { actions: read, contents: read }
+    uses: ./.github/workflows/gate.yml
+    with:
+      build_run_id: ${{ needs.plan.outputs.reuse_run_id }}
+      seal_tag: ${{ needs.plan.outputs.seal_tag }}
+      wrapper_ref: ${{ needs.plan.outputs.wrapper_commit }}
+      core_ref: ${{ needs.plan.outputs.core_ref }}
+
+  # THE NAMED HOOK TESTS. Every hook of every folder of the series names its test in HOOKS.json (`test`, the grammar of tools/hooks_list.py), and the
+  # candidate ran only the gtests of its filter and the rows of the wrapper's list: a hook whose test nobody ran, or that was renamed away, was green
+  # (red team H1a, H1b). hook-tests-judge.yml reads the results of THIS run (the gtest reports of both legs, the junit of the gate's wrapper legs, the junit
+  # of Juggler's tests) and is red for every named test that is not in them, is skipped, did not pass, or (a gtest) is not in the filter of the run. It reads
+  # artifacts only: seconds. It comes after the gate and the gtests, whatever they said (always(): their red is in the results it reads), and the publish
+  # needs it. Its judge is MAIN's, and a main without it fails the job (hook-tests-judge.yml says why).
+  # Two calls and not one job with the reuse gate among its needs: the publish needs the judge, and a skipped ancestor (the reuse gate, in every run that
+  # builds) skips every job below it, the publish included (actions/runner#2205, held by test_release_path.py). A run that reused has no publish.
+  # Both wait for `junit-py` (the job of the branch ci/legs-junit that puts together the python junit of the checks and of package-ab, and is itself after
+  # the gate, which holds the xpcshell and cargo merge jobs): the artifacts `junit-py`, `junit-xpcshell` and `junit-cargo` exist when the judge reads them.
+  # THIS FILE IS VALID ONLY TOGETHER WITH ci/legs-junit (a `needs` on a job that is not there is refused). `junit-py` is after the reuse gate, so it is the
+  # skipped ancestor of the publish in a run that builds: the publish says so itself (always(), and the result of each of its needs), as it must.
+  hook-tests-judge:
+    needs: [plan, checks, build, gate, gtest-cross, gtest-linux, junit-py]
+    # A compile-only run has no binary and no results; a run whose build failed has no gate to read (the run is red for the build); a red-on-old run has no gate and no judge.
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.stop_after != 'objects' && needs.plan.outputs.kind != 'red-on-old' && needs.build.result == 'success'
+    permissions: { actions: read, contents: read }
+    uses: ./.github/workflows/hook-tests-judge.yml
+    with:
+      gtests: ${{ needs.plan.outputs.gtests }}
+      gtest_filter: ${{ needs.plan.outputs.gtest_filter }}
+      reuse_run_id: ''
+      core_ref: ${{ needs.plan.outputs.core_ref }}
+      wrapper_commit: ${{ needs.plan.outputs.wrapper_commit }}
+
+  # The run that reused a green build (a push to main): its verdicts are the gate-reuse's and the gtests of the run it found.
+  hook-tests-judge-reuse:
+    needs: [plan, checks, gate-reuse, junit-py]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.reuse_run_id != ''
+    permissions: { actions: read, contents: read }
+    uses: ./.github/workflows/hook-tests-judge.yml
+    with:
+      gtests: ${{ needs.plan.outputs.gtests }}
+      gtest_filter: ${{ needs.plan.outputs.gtest_filter }}
+      reuse_run_id: ${{ needs.plan.outputs.reuse_run_id }}
+      core_ref: ${{ needs.plan.outputs.core_ref }}
+      wrapper_commit: ${{ needs.plan.outputs.wrapper_commit }}
+
   publish:
-    needs: [plan, build, gate]
-    # a candidate publishes nothing: skipped, and the run is green
-    if: needs.plan.outputs.kind == 'release'
+    # the verdicts: the gate, the gtests, the named hook tests and the wrapper tests they name (a gtest job with gtests=false runs and succeeds, its steps are skipped)
+    needs: [plan, build, gate, gtest-cross, gtest-linux, hook-tests-judge, wrapper-refs]
+    # a candidate publishes nothing: skipped, and the run is green. Every need must have succeeded, said here and not left to the implicit success(): the
+    # judge is after `junit-py`, which is after the reuse gate (skipped in a run that builds), and a skipped ancestor skips the publish (actions/runner#2205).
+    if: >-
+      !cancelled() && needs.plan.outputs.kind == 'release' && needs.plan.result == 'success' && needs.build.result == 'success' && needs.gate.result == 'success'
+      && needs.gtest-cross.result == 'success' && needs.gtest-linux.result == 'success' && needs.hook-tests-judge.result == 'success'
+      && needs.wrapper-refs.result == 'success'
     permissions: { actions: read, contents: write }
     uses: ./.github/workflows/publish.yml
+    secrets:
+      CLOSED_SOURCE_DEPLOY_KEY: ${{ secrets.CLOSED_SOURCE_DEPLOY_KEY }}
     with:
       build_run_id: ${{ github.run_id }}
       tag: ${{ needs.plan.outputs.tag }}
       num: ${{ needs.plan.outputs.num }}
       prevtag: ${{ needs.plan.outputs.prevtag }}
-      wrapper_ref: ${{ needs.plan.outputs.wrapper_ref }}
+      wrapper_ref: ${{ needs.plan.outputs.wrapper_commit }}
+
+  # THE VERDICT OF kind=red-on-old (scripts/ci/red_on_old_verdict.py). The gtests of this run are red on purpose, so the run's verdict is whether it PROVED
+  # anything: the build ended, no node was lost, and each leg produced its gtest reports (the artifacts `gtest-reports-*`, which the gtest jobs keep whatever
+  # the tests said). Green on red gtests, red on a build that failed, a leg with no reports or a lost node; never green on a missing report. After stop-node, so
+  # that the nodes are off when the run ends. No other kind has it.
+  red-on-old-verdict:
+    name: red-on-old-verdict
+    needs: [plan, node, build, gtest-cross, gtest-linux, watch-1, watch-2, stop-node]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.kind == 'red-on-old'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: The series (this repository, this commit)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { path: .series, fetch-depth: 1 }
+      # The reader of gtest reports is the named hook tests judge's, main's copy (hook-tests-judge.yml): what a gtest case is, failed or skipped or passed, is its decision.
+      - name: The series on main (the judge that reads gtest reports)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          path: .series-main
+          fetch-depth: 1
+          sparse-checkout: tools
+      - name: The gtest reports of both legs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: gtest-reports-*
+          path: gtest-reports
+      - name: The verdict
+        shell: bash
+        env:
+          BUILD: ${{ needs.build.result }}
+          GTEST_WIN: ${{ needs.gtest-cross.result }}
+          GTEST_LINUX: ${{ needs.gtest-linux.result }}
+          NODE: ${{ needs.node.result }}
+          WATCH_1: ${{ needs.watch-1.outputs.verdict }}
+          WATCH_2: ${{ needs.watch-2.outputs.verdict }}
+        run: |
+          python3 .series/platform/ci/src/scripts/ci/red_on_old_verdict.py --reports gtest-reports --build "$BUILD" --gtest-win "$GTEST_WIN" \
+            --gtest-linux "$GTEST_LINUX" --node "$NODE" --junit-out junit --judge .series-main/tools/hook_tests_judge.py --watch "$WATCH_1" "$WATCH_2" | tee -a "$GITHUB_STEP_SUMMARY"
+      # The registry prover reads artifacts named junitpart-* or junit-* (a part: the hook tests judge reads junit-* by kind and refuses others): each leg's gtest reports as junit XML (a failed test has a <failure>), kept whatever the verdict said.
+      - name: The junit of the Windows leg
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junitpart-gtest-red-on-old-win-x86_64
+          path: junit/junitpart-gtest-red-on-old-win-x86_64
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: The junit of the Linux leg
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junitpart-gtest-red-on-old-linux-x86_64
+          path: junit/junitpart-gtest-red-on-old-linux-x86_64
+          if-no-files-found: ignore
+          retention-days: 14

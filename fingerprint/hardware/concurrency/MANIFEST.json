@@ -1,32 +1,49 @@
 {
  "modified": [
-  "dom/workers/WorkerNavigator.cpp"
+  "dom/base/test/gtest/moz.build",
+  "dom/workers/RuntimeService.cpp"
  ],
- "added": {},
+ "added": {
+  "dom/base/test/gtest/TestStealthHardwareConcurrency.cpp": "100644",
+  "dom/workers/StealthHardwareConcurrency.h": "100644"
+ },
+ "sha256": {
+  "dom/base/test/gtest/TestStealthHardwareConcurrency.cpp": "5a8426645d8402dae2cbe839eee51edd4fcc7864f5bddd682a3cb4a28deb6420",
+  "dom/workers/StealthHardwareConcurrency.h": "ede44fe854a74fbe61b171ed0e99064139149db7fa882477076425f4fe9a6396"
+ },
  "inventory": [
   {
-   "file": "dom/workers/WorkerNavigator.cpp",
+   "file": "dom/base/test/gtest/moz.build",
+   "category": "build",
+   "feature": "navigator-hardware-concurrency",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "UNIFIED_SOURCES of dom/base/test/gtest (TestStealthHardwareConcurrency.cpp, after the lines of the other folders)",
+   "notes": "Registers the gtest TestStealthHardwareConcurrency.cpp: the worker runtime answers the declared core count where the count is born, for every resistFingerprinting combination."
+  },
+  {
+   "file": "dom/workers/RuntimeService.cpp",
    "category": "spoof",
    "feature": "navigator-hardware-concurrency",
    "prefs": [
     "zoom.stealth.hw_concurrency"
    ],
-   "added": 7,
+   "added": 3,
    "removed": 0,
    "hunks": 2,
-   "inline_logic_lines": 2,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
-   "anchor": "WorkerNavigator::HardwareConcurrency",
-   "evidence": [
-    "+    int32_t hwc = mozilla::StaticPrefs::zoom_stealth_hw_concurrency();",
-    "+    if (hwc > 0) return uint64_t(hwc);"
-   ],
-   "notes": "Returns the pref when > 0, before the RuntimeService value. [verified: CONFIRMED, the main-thread counterpart Navigator::HardwareConcurrency reads the same pref at dom/base/Navigator.cpp:702.] The include is added out of alphabetical order (cosmetic).",
+   "anchor": "RuntimeService::ClampedHardwareConcurrency",
+   "notes": "The declared core count is answered by a guard at the top of ClampedHardwareConcurrency, where the count is born (before PR_GetNumberOfProcessors and the resistFingerprinting branches). Navigator::HardwareConcurrency and WorkerNavigator::HardwareConcurrency both ask it, so the window and its workers read one value; the include sits in a block of ours after Mozilla's includes.",
    "verifier": {
     "changed": [
      "notes"
     ],
-    "why": "Main-thread counterpart checked: it uses the same pref."
+    "why": "Both callers checked: Navigator.cpp:699 and WorkerNavigator.cpp:238 call ClampedHardwareConcurrency; no other caller exists."
    }
   }
  ]

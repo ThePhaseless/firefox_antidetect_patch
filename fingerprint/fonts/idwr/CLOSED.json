@@ -1,0 +1,14 @@
+{
+ "commit": "99ca9b2a39b0c3aeab2c35fd0ea1fa44edaa0a94",
+ "dest": "gfx/idwr",
+ "gtest_suites": [
+  {
+   "linux_only": false,
+   "suite": "Idwr",
+   "windows_only": false
+  }
+ ],
+ "path": "firefox/gfx/idwr",
+ "repo": "oss-invisible/DWriteCore",
+ "tree_sha256": "c4cef7bbc8efd3f571bd918c737b87d199a6fcdee186adbc61bedf86b8df5931"
+}

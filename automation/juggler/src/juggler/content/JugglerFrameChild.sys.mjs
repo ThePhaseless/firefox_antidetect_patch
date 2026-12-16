@@ -3,8 +3,35 @@
 const { Helper } = ChromeUtils.importESModule('resource://gre/modules/juggler/Helper.js');
 const { initialize } = ChromeUtils.importESModule('resource://gre/modules/juggler/content/main.js');
 
+const Cc = Components.classes;
 const Ci = Components.interfaces;
 const helper = new Helper();
+
+// A drag of the page has ONE session, and it is the parent's. The session of the
+// content process only starts it: it must not be a synthesized one that ends in
+// this process (nsBaseDragService::InvokeDragSession), it must send
+// PBrowser::InvokeDragSession, which is what hands the drag to the parent, and
+// the parent then routes the drag events of the drag door
+// (windowUtils.jugglerSendDragEvent) to whichever process owns the point. It is
+// the setting Mozilla's own tests of drags across processes use. It is set
+// here, in the content process, and never in the parent: the parent's session
+// is the synthesized one (the events of the mouse door are), which takes the
+// early return of InvokeDragSession and runs no native drag loop. Where there is
+// no Gecko (a node test) there is no process type, and nothing is set.
+if (typeof Services !== 'undefined' &&
+    Services.appinfo.processType === Ci.nsIXULRuntime.PROCESS_TYPE_CONTENT) {
+  Cc["@mozilla.org/widget/dragservice;1"].getService(Ci.nsIDragService)
+    .neverAllowSessionIsSynthesizedForTests = true;
+}
+
+// A diagnostic trace, off unless the parent's environment asks for it (Trace.js). Tolerant: a file loaded
+// where there is no Gecko (a node test) traces nothing.
+let traceFrameChild = () => {};
+try {
+  const traceFrameChildModule = ChromeUtils.importESModule('resource://gre/modules/juggler/Trace.js');
+  if (traceFrameChildModule && typeof traceFrameChildModule.trace === 'function')
+    traceFrameChild = (...args) => { try { traceFrameChildModule.trace(...args); } catch (e) {} };
+} catch (e) {}
 
 let sameProcessInstanceNumber = 0;
 
@@ -19,6 +46,8 @@ export class JugglerFrameChild extends JSWindowActorChild {
 
   handleEvent(aEvent) {
     const agents = this._agents();
+    if (['DOMWindowCreated', 'DOMDocElementInserted', 'pagehide', 'pageshow'].includes(aEvent.type))
+      traceFrameChild('frame-child', 'handleEvent', {type: aEvent.type, persisted: aEvent.persisted, browsingContextId: this.browsingContext?.id, isDocument: aEvent.target === this.document, agents: !!agents});
     if (!agents)
       return;
     if (aEvent.type === 'DOMWillOpenModalDialog') {
@@ -41,11 +70,18 @@ export class JugglerFrameChild extends JSWindowActorChild {
       // restore used to be guessed from a location change whose document was
       // already complete, and what the page said before the parent rebound was
       // lost (B303 E2, E3).
-      if (!aEvent.persisted || this.browsingContext.parent || aEvent.target !== this.document)
+      // Each fragment root goes into the cache and comes back on its own: the top, and a frame whose parent is in
+      // another process. A frame served by the agents of its root (its parent is in this process) is not a root.
+      if (!aEvent.persisted || !helper.isFragmentRoot(this.browsingContext) || aEvent.target !== this.document)
         return;
-      if (aEvent.type === 'pagehide')
+      if (aEvent.type === 'pagehide') {
+        // A worker belongs to the current document: the workers of this root end for the client now, over the
+        // channel that is still attached (what is said after the detach waits for the restore). A channel that
+        // is not attached will not be reattached, so nothing is said then.
+        if (agents.channel.isReady())
+          agents.pageAgent.enterCache();
         agents.channel.detachFromPeer();
-      else
+      } else
         this.sendAsyncMessage('juggler:became-current', {});
       return;
     }
@@ -56,7 +92,7 @@ export class JugglerFrameChild extends JSWindowActorChild {
   }
 
   _agents() {
-    return topBrowingContextToAgents.get(this.browsingContext.top);
+    return topBrowingContextToAgents.get(helper.fragmentRootOf(this.browsingContext));
   }
 
   actorCreated() {
@@ -69,11 +105,14 @@ export class JugglerFrameChild extends JSWindowActorChild {
     if (this.document.documentURI.startsWith('moz-extension://'))
       return;
 
-    // Child frame events will be forwarded to related top-level agents.
-    if (this.browsingContext.parent)
+    // A frame nested in the same process goes through the agents of its fragment root.
+    if (!helper.isFragmentRoot(this.browsingContext)) {
+      traceFrameChild('frame-child', 'actorCreated', {actor: this.actorName, browsingContextId: this.browsingContext.id, documentURI: this.document.documentURI, fragmentRoot: false});
       return;
+    }
 
     let agents = topBrowingContextToAgents.get(this.browsingContext);
+    traceFrameChild('frame-child', 'actorCreated', {actor: this.actorName, browsingContextId: this.browsingContext.id, documentURI: this.document.documentURI, fragmentRoot: true, agents: agents ? 'existing' : 'new'});
     if (!agents) {
       agents = initialize(this.browsingContext, this.docShell);
       topBrowingContextToAgents.set(this.browsingContext, agents);
@@ -89,7 +128,9 @@ export class JugglerFrameChild extends JSWindowActorChild {
       if (e) dump(`[JugglerFrameChild] removeListeners failed: ${e.message}\n`);
     }
 
-    if (this.browsingContext.parent)
+    const isRoot = helper.isFragmentRoot(this.browsingContext);
+    traceFrameChild('frame-child', 'didDestroy', {actor: this.actorName, browsingContextId: this.browsingContext?.id, fragmentRoot: isRoot, boundActor: isRoot ? topBrowingContextToAgents.get(this.browsingContext)?.actor === this : undefined});
+    if (!isRoot)
       return;
 
     const agents = topBrowingContextToAgents.get(this.browsingContext);
@@ -99,9 +140,19 @@ export class JugglerFrameChild extends JSWindowActorChild {
 
     topBrowingContextToAgents.delete(this.browsingContext);
 
-    agents.channel.resetTransport();
-    agents.pageAgent.dispose();
-    agents.frameTree.dispose();
+    // Independent, in this order: none of them may stop the next one. A tree that is not disposed keeps every
+    // document it served alive (its observers, its debugger, its contexts).
+    for (const [name, dispose] of [
+      ['channel', () => agents.channel.resetTransport()],
+      ['pageAgent', () => agents.pageAgent.dispose()],
+      ['frameTree', () => agents.frameTree.dispose()],
+    ]) {
+      try {
+        dispose();
+      } catch (e) {
+        if (e) dump(`[JugglerFrameChild] disposing the ${name} failed: ${e.message}\n`);
+      }
+    }
   }
 
   receiveMessage() { }

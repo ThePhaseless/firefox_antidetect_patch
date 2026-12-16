@@ -1,19 +1,86 @@
 {
  "modified": [
-  "widget/GfxInfoBase.cpp"
+  "gfx/2d/moz.build",
+  "gfx/thebes/moz.build",
+  "toolkit/xre/nsAppRunner.cpp",
+  "widget/GfxInfoBase.cpp",
+  "widget/gtk/GfxInfo.cpp",
+  "widget/gtk/moz.build"
  ],
  "added": {
   "gfx/2d/StealthRefuse.h": "100644",
+  "gfx/thebes/StealthCoreOwnedDisplay.cpp": "100644",
+  "gfx/thebes/StealthCoreOwnedDisplay.h": "100644",
   "gfx/thebes/StealthDeclarationGate.cpp": "100644",
   "gfx/thebes/StealthDeclarationGate.h": "100644",
   "gfx/thebes/StealthDeclarationGate.mozbuild": "100644",
+  "gfx/thebes/StealthDeclaredPopup.h": "100644",
   "gfx/thebes/StealthGfxFeatureStatus.cpp": "100644",
   "gfx/thebes/StealthGfxFeatureStatus.h": "100644",
+  "gfx/thebes/gtest/StealthTestDeclarations.h": "100644",
+  "gfx/thebes/gtest/TestStealthCoreOwnedDisplay.cpp": "100644",
   "gfx/thebes/gtest/TestStealthGfxFeatureStatus.cpp": "100644",
   "gfx/thebes/gtest/TestStealthScaleDeclaration.cpp": "100644",
-  "gfx/thebes/gtest/moz.build": "100644"
+  "gfx/thebes/gtest/moz.build": "100644",
+  "widget/gtk/StealthHostGLProbe.cpp": "100644"
+ },
+ "sha256": {
+  "gfx/2d/StealthRefuse.h": "554b107d9b9b1ba184f022b40ae84408dcb76c37cf46cb2c6da4e6510fbfc710",
+  "gfx/thebes/StealthCoreOwnedDisplay.cpp": "e67e17aeb629092676e3cae97bc36398306bd6382fef0fd7244f0983cd1f8d54",
+  "gfx/thebes/StealthCoreOwnedDisplay.h": "14d8d089b5434d4db94dc4f1ba9deb8f20d6ce720fc40e44ec343506ea1e9f48",
+  "gfx/thebes/StealthDeclarationGate.cpp": "111854daadc1f3c86085ae4573841a185a86d6cbd39756524a9cefaca4c245ac",
+  "gfx/thebes/StealthDeclarationGate.h": "9c87baa089768ff2e70b7e0a14bd5209a87f67ba4884990d43514540de3c9792",
+  "gfx/thebes/StealthDeclarationGate.mozbuild": "f8a17da11be10c7b84d629812539f070b9d2487391e979a1c3ac3eb01b8c23c3",
+  "gfx/thebes/StealthDeclaredPopup.h": "f2a8e9ea8812b4df6a6dcc8bb21320d4297bf8da67dd72238d676e7162075586",
+  "gfx/thebes/StealthGfxFeatureStatus.cpp": "06684216cfc45365a0112bd6ab67cc4b7c45ba5f3d5bdb6f212901c12f2d03f6",
+  "gfx/thebes/StealthGfxFeatureStatus.h": "bb41e5399851e11c0aaca43b9b7e45f0f6fb96d346d08b80feb2b25f7c67f1ec",
+  "gfx/thebes/gtest/StealthTestDeclarations.h": "3c1e3275d0f2cc0f08b418a468f1eb958cde3aa6ab464bb7e2c25b9d20fbe4f6",
+  "gfx/thebes/gtest/TestStealthCoreOwnedDisplay.cpp": "f9c81836d23c7192fe654352d058782082485595d845fca4531037bf6af07f38",
+  "gfx/thebes/gtest/TestStealthGfxFeatureStatus.cpp": "694aafaa18bfc12a00bf1f692dd6eef134222d098b7cf548110f11c240968d7f",
+  "gfx/thebes/gtest/TestStealthScaleDeclaration.cpp": "b5f92d0fe7be2a2c56e3afd1f98d4fdad8f5f7b46d874353e1b468dc3ec0e8fd",
+  "gfx/thebes/gtest/moz.build": "39c3934cd3abd06c7a41f9f0f993af1675b5cb19a91b5cf8063520f98b9e1a8c",
+  "widget/gtk/StealthHostGLProbe.cpp": "139f766ac4f3fc595003d0a3b05adc3b803ad423d2fa32354cf503e503f4b159"
  },
  "inventory": [
+  {
+   "file": "gfx/2d/moz.build",
+   "category": "build",
+   "feature": "gfx-feature-status-declared",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "EXPORTS.mozilla.gfx (StealthRefuse.h, after the StealthCanvasProjection and StealthRecordedProjection lines)",
+   "notes": "Exports StealthRefuse.h, the header-only function by which the engine refuses to run (a declaration missing or malformed): the sentence goes to stderr first, then into the crash."
+  },
+  {
+   "file": "gfx/thebes/moz.build",
+   "category": "build",
+   "feature": "gfx-feature-status-declared",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "include lines after include(\"/ipc/chromium/chromium-config.mozbuild\") (StealthDeclarationGate.mozbuild)",
+   "notes": "One include line of StealthDeclarationGate.mozbuild, which exports StealthDeclarationGate.h and StealthGfxFeatureStatus.h and lists their .cpp files."
+  },
+  {
+   "file": "toolkit/xre/nsAppRunner.cpp",
+   "category": "other",
+   "feature": "gfx-feature-status-declared",
+   "prefs": [],
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "include of StealthGfxFeatureStatus.h; XREMain::XRE_mainRun (right after InitializeUserPrefs)",
+   "notes": "Two notices after the profile's preferences are read: StealthMarkUserPrefsRead records that the declaration has arrived, and StealthFireHostGLProbeIfStock fires Mozilla's host GL probe only for a launch with no declaration."
+  },
   {
    "file": "widget/GfxInfoBase.cpp",
    "category": "spoof",
@@ -21,20 +88,49 @@
    "prefs": [
     "zoom.stealth.gfx.feature_status"
    ],
-   "added": 4,
+   "added": 5,
    "removed": 0,
    "hunks": 4,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "after #include \"GfxInfoBase.h\"; GetFeatureStatus right after the retired-feature check; the top of GetFeatureSuggestedDriverVersion; the top of EvaluateDownloadedBlocklist",
-   "evidence": [
-    "+  if (mozilla::gfx::StealthGfxDeclaredStatus(this, aFeature, aFailureId, aStatus)) return NS_OK;  // STEALTH-HOOK(platform/declaration-gate)"
-   ],
    "notes": "Every graphics feature decision answers from the declared retail statuses (StealthGfxFeatureStatus.cpp), ahead of gfx.blacklist.* prefs, the child cache and the host matcher; the downloaded blocklist is not evaluated and the suggested driver version is empty while declared.",
    "verifier": {
     "changed": [],
     "why": "Written with the hook, 2026-11-01."
    }
+  },
+  {
+   "file": "widget/gtk/GfxInfo.cpp",
+   "category": "spoof",
+   "feature": "gfx-feature-status-declared",
+   "prefs": [
+    "zoom.stealth.gfx.feature_status"
+   ],
+   "added": 4,
+   "removed": 0,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "after #include \"MediaCodecsSupport.h\"; the top of FireGLXTestProcess; right after GfxInfoBase::GetData() in GetData",
+   "notes": "glxtest, the child that dlopens the host's GL stack, is removed from the Linux build: FireGLXTestProcess spawns nothing (this also covers the early fire in XRE_mainStartup) and GetData fills the test type EGL, no glxtest error, no adapter RAM and the display-protocol flags from our own function, leaving every adapter, driver, DRM and PCI field empty. Our own GL is the only GL; WEBGL_OPENGL answers the declared WEBGL status (StealthGfxFeatureStatus.cpp).",
+   "verifier": {
+    "changed": [],
+    "why": "Written with the hook, 2026-11-21."
+   }
+  },
+  {
+   "file": "widget/gtk/moz.build",
+   "category": "spoof",
+   "feature": "gfx-feature-status-declared",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "SOURCES of widget/gtk (StealthHostGLProbe.cpp, after the list that ends with nsWindow.cpp)",
+   "notes": "Registers StealthHostGLProbe.cpp, which fires Mozilla's host GL probe right after the profile's preferences are read; with the engine on it launches nothing and reads nothing from the host."
   }
  ]
 }

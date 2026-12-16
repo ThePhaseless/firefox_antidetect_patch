@@ -1,0 +1,67 @@
+[
+ {
+  "file": "netwerk/base/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"StealthSocksCredentials.cpp\"]  # STEALTH-HOOK(network/socks)",
+  "test": "gtest:TestStealthSocksCredentials.PrefsChanged"
+ },
+ {
+  "file": "netwerk/base/nsProtocolProxyService.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthSocksCredentials.h\"  // STEALTH-HOOK(network/socks)",
+  "test": "gtest:TestStealthSocksCredentials.PrefsChanged"
+ },
+ {
+  "file": "netwerk/base/nsProtocolProxyService.cpp",
+  "function": "void nsProtocolProxyService::PrefsChanged(nsIPrefBranch* prefBranch,",
+  "kind": "add",
+  "form": "notice",
+  "line": "  StealthSocksPrefsChanged(prefBranch, pref, mSOCKSProxyUsername, mSOCKSProxyPassword);  // STEALTH-HOOK(network/socks)",
+  "test": "gtest:TestStealthSocksCredentials.ReachResolvedProxyInfo"
+ },
+ {
+  "file": "netwerk/base/nsProtocolProxyService.cpp",
+  "function": "nsresult nsProtocolProxyService::Resolve_Internal(nsIChannel* channel,",
+  "kind": "rewrite",
+  "form": "excepted",
+  "line": "    rv = NewProxyInfo_Internal(type, *host, port, \"\"_ns, mSOCKSProxyUsername, mSOCKSProxyPassword, \"\"_ns,  // STEALTH-HOOK(network/socks)",
+  "removed": "    rv = NewProxyInfo_Internal(type, *host, port, \"\"_ns, \"\"_ns, \"\"_ns, \"\"_ns,",
+  "test": "gtest:TestStealthSocksCredentials.ReachResolvedProxyInfo",
+  "why": "G9/G14: Mozilla's call with the two members as its 5th and 6th arguments; only the first line of the call is rewritten (the tool does not yet read a replaced argument as a wrap)",
+  "exception": "G35, approved by the pm (value declared = a literal in place of a literal): the two \"\"_ns` credentials become mSOCKSProxyUsername / mSOCKSProxyPassword, the session's SOCKS credentials, as on the base; to be reviewed at the port to 160",
+  "reason_kind": "expression",
+  "pm": "approvato"
+ },
+ {
+  "file": "netwerk/base/nsProtocolProxyService.h",
+  "function": "class nsProtocolProxyService final : public nsIProtocolProxyService2,",
+  "kind": "add",
+  "form": "member",
+  "line": "  nsCString mSOCKSProxyUsername;  // STEALTH-HOOK(network/socks)",
+  "test": "gtest:TestStealthSocksCredentials.ReachResolvedProxyInfo"
+ },
+ {
+  "file": "netwerk/base/nsProtocolProxyService.h",
+  "function": "class nsProtocolProxyService final : public nsIProtocolProxyService2,",
+  "kind": "add",
+  "form": "member",
+  "line": "  nsCString mSOCKSProxyPassword;  // STEALTH-HOOK(network/socks)",
+  "test": "gtest:TestStealthSocksCredentials.ReachResolvedProxyInfo"
+ },
+ {
+  "file": "netwerk/test/gtest/moz.build",
+  "function": "SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "include(\"stealth.build\")  # STEALTH-HOOK(network/socks)",
+  "test": "gtest:TestStealthSocksCredentials.PrefsChanged",
+  "quiet_anchor_why": {
+   "kind": "only-place",
+   "why": "A moz.build registration goes directly after the closing `]` of the SOURCES list it registers in, and that list is the churning one: Mozilla edits that list and the lines around it in releases 153, 154 and 157; stealth.build extends SOURCES. The other places (after an unrelated list, or at the end of the file) are not the list the line registers in."
+  }
+ }
+]

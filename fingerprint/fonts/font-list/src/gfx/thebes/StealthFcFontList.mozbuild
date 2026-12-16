@@ -4,7 +4,18 @@
 
 # Read by gfx/thebes/moz.build (one include line).
 
+# The hooks of the three font lists (every platform).
+SOURCES += [
+    "StealthFontListHooks.cpp",
+]
+
 if CONFIG["MOZ_WIDGET_TOOLKIT"] == "gtk":
+    # Exported: widget/gtk/nsLookAndFeel.cpp calls StealthFcEmptyConfig before
+    # its FcInit().
+    EXPORTS += [
+        "StealthFcEmptyConfig.h",
+    ]
     SOURCES += [
+        "StealthFcEmptyConfig.cpp",
         "StealthFcFontList.cpp",
     ]

@@ -1,93 +1,164 @@
 {
  "modified": [
-  "dom/base/nsGlobalWindowOuter.cpp",
-  "dom/base/nsGlobalWindowOuter.h",
-  "dom/events/Event.cpp",
+  "browser/actors/ContextMenuParent.sys.mjs",
+  "browser/actors/FormValidationParent.sys.mjs",
+  "browser/components/genai/GenAI.sys.mjs",
+  "docshell/base/CanonicalBrowsingContext.h",
+  "dom/chrome-webidl/BrowsingContext.webidl",
   "dom/events/test/gtest/moz.build",
+  "dom/ipc/BrowserParent.cpp",
+  "dom/ipc/BrowserParent.h",
+  "dom/ipc/gtest/moz.build",
+  "dom/ipc/moz.build",
+  "layout/generic/nsSubDocumentFrame.cpp",
+  "toolkit/actors/AutoCompleteParent.sys.mjs",
+  "toolkit/actors/AutoScrollParent.sys.mjs",
+  "toolkit/actors/InputPickerParentCommon.sys.mjs",
+  "toolkit/actors/SelectParent.sys.mjs",
+  "toolkit/components/pictureinpicture/PictureInPicture.sys.mjs",
+  "toolkit/modules/moz.build",
   "widget/gtk/moz.build",
+  "widget/gtk/nsWindow.cpp",
   "widget/gtk/nsWindow.h",
   "widget/moz.build",
+  "widget/nsBaseDragService.cpp",
   "widget/nsIWidget.cpp",
   "widget/tests/gtest/moz.build",
   "widget/windows/moz.build",
-  "widget/windows/nsWindow.cpp"
+  "widget/windows/nsWindow.cpp",
+  "xpfe/appshell/AppWindow.cpp"
  ],
  "added": {
-  "dom/base/StealthWindowGeometry.h": "100644",
-  "dom/events/StealthScreenCoords.h": "100644",
   "dom/events/test/gtest/TestStealthWindowGeometry.cpp": "100644",
+  "dom/ipc/StealthChromeDelta.h": "100644",
+  "dom/ipc/StealthChromeOffset.h": "100644",
+  "dom/ipc/StealthGetDimensionInfo.h": "100644",
+  "dom/ipc/StealthScreenToReal.cpp": "100644",
+  "dom/ipc/StealthScreenToReal.h": "100644",
+  "dom/ipc/StealthWindowOrigin.h": "100644",
+  "dom/ipc/gtest/TestStealthChromeOffset.cpp": "100644",
+  "dom/ipc/gtest/TestStealthScreenToReal.cpp": "100644",
+  "juggler/tests/every_parent_site_of_a_screen_coordinate_passes_the_map.test.mjs": "100644",
+  "juggler/tests/no_stealth_line_in_a_contentaccessible_chrome_file.test.mjs": "100644",
+  "juggler/tests/the_screen_map_of_the_parent_is_chrome_only.test.mjs": "100644",
+  "layout/generic/StealthRemoteLayerOffset.h": "100644",
+  "layout/generic/StealthSnapOffset.h": "100644",
+  "toolkit/modules/StealthScreenMap.sys.mjs": "100644",
+  "widget/StealthDeclaredFrame.cpp": "100644",
+  "widget/StealthDeclaredFrame.h": "100644",
   "widget/StealthFullscreen.cpp": "100644",
   "widget/StealthFullscreen.h": "100644",
+  "widget/gtk/StealthFrameGtk.cpp": "100644",
+  "widget/gtk/StealthFrameGtk.h": "100644",
   "widget/gtk/StealthFullscreenGtk.cpp": "100644",
+  "widget/tests/gtest/TestStealthClientToWindowMargin.cpp": "100644",
+  "widget/tests/gtest/TestStealthDeclaredFrameWin.cpp": "100644",
   "widget/tests/gtest/TestStealthFullscreen.cpp": "100644",
+  "widget/windows/StealthDeclaredFrameWin.cpp": "100644",
+  "widget/windows/StealthDeclaredFrameWin.h": "100644",
   "widget/windows/StealthFullscreenWin.cpp": "100644",
-  "widget/windows/StealthFullscreenWin.h": "100644"
+  "widget/windows/StealthFullscreenWin.h": "100644",
+  "xpfe/appshell/StealthAppWindowState.h": "100644",
+  "xpfe/appshell/StealthXULBrowserWindow.h": "100644"
+ },
+ "sha256": {
+  "dom/events/test/gtest/TestStealthWindowGeometry.cpp": "cc245d69d972d9e271138af8325ed8f8d08f58757ee6a96153644d96f2e8601d",
+  "dom/ipc/StealthChromeDelta.h": "85af0a8e69ede28092971ef43e4fa28efb6b6dedbc696ff590b408880a66ee09",
+  "dom/ipc/StealthChromeOffset.h": "9b6d25d7de44abb4808930f99b3e87900d3a57ddbbda95b7fbe43248da9a1c51",
+  "dom/ipc/StealthGetDimensionInfo.h": "5632b31c4c08101551bca76d1d63fc91e61eca67db5490b9b0d7eea19af7962c",
+  "dom/ipc/StealthScreenToReal.cpp": "f2d16e498ed38d4ef17460a2f921fa5474cd20d5b7ab8b5c6f72c1892a6d4b25",
+  "dom/ipc/StealthScreenToReal.h": "e3064b3933b73db4f7ba2e9ccef7c394b79ed2c17ba2f81c7d2eb0a21676fb15",
+  "dom/ipc/StealthWindowOrigin.h": "6abd9aa902bf796fa722a636809006fa93d87ce5bf1386dfbeef536a48ae9f68",
+  "dom/ipc/gtest/TestStealthChromeOffset.cpp": "5d7a78b3029a7b6977fb7322ad82623045cace2d78620d5f71a025d6b9616996",
+  "dom/ipc/gtest/TestStealthScreenToReal.cpp": "12a40f7d06220333ae59fca1928b175b40827d6eb11e961fff0a6f2ea0570b8b",
+  "juggler/tests/every_parent_site_of_a_screen_coordinate_passes_the_map.test.mjs": "32f332d9370f697f97dd189780eef305d09162425f5e9a0757384bbc78b18378",
+  "juggler/tests/no_stealth_line_in_a_contentaccessible_chrome_file.test.mjs": "411a1463e9c5349f5e99cf301a585e81ed86014dfe6d5d550191c7f9007eae90",
+  "juggler/tests/the_screen_map_of_the_parent_is_chrome_only.test.mjs": "9d82834675d6a1d2f07097ebce90212c63166d3fb0de60262b7ca878fffcddb8",
+  "layout/generic/StealthRemoteLayerOffset.h": "7732d4ac01fcacbd7e32ef864b296f6191abfc735b7b20354dc71c4142fed431",
+  "layout/generic/StealthSnapOffset.h": "5c6d283765d4ab4ab14b0ccc982496b4cfc50f89109a8d9fe771b9785c244be3",
+  "toolkit/modules/StealthScreenMap.sys.mjs": "ffeab22a2e557b12b56a5737c83d5c4e89bd7a5f69e7bd7dfe42e2148a90d026",
+  "widget/StealthDeclaredFrame.cpp": "fb1d515db71356b5bfd64030f0ec28ae936591974afda7c61f382300b16b3471",
+  "widget/StealthDeclaredFrame.h": "6d2cc5861945d32080d9d63510dfe0e897b3017ee6f5da9190b18ee04d8216f9",
+  "widget/StealthFullscreen.cpp": "dc70186a64ce74e7b6884b4b9070c138a205ae8aecadc61726d939e25b0208cf",
+  "widget/StealthFullscreen.h": "729c754fe0556d42eb0c4b260778704b18e6589bd45cdacd22139828d4d64b8d",
+  "widget/gtk/StealthFrameGtk.cpp": "1941fe5ac810452af62546cae96decac42ba4f6d5af72181e320cfc8337e212c",
+  "widget/gtk/StealthFrameGtk.h": "5831895e87d27f144ff2a889d920c99b1000d9b78f991f214eefeca8d996a245",
+  "widget/gtk/StealthFullscreenGtk.cpp": "c3772d5da4ccd4a21cf88305a4b31a2e039033f5c6c56e0fe058415ababddfaf",
+  "widget/tests/gtest/TestStealthClientToWindowMargin.cpp": "ef52a618b8f5d9013b3ebe5920a511c86aeb1855195c1a4b12913e66827ba9b6",
+  "widget/tests/gtest/TestStealthDeclaredFrameWin.cpp": "eade286defa17085561cd943ee75e5b0167fa08acd2a6776ba0ff1e1059651df",
+  "widget/tests/gtest/TestStealthFullscreen.cpp": "4c2c81acad3a4fa67224ab0923bb8d40fb8a25fe1a7d4a648c3050c8ff78cdfb",
+  "widget/windows/StealthDeclaredFrameWin.cpp": "f2b4a37abc37f6bbed2dc6e63510d1d2adedaaa346e32c0682716128819a702f",
+  "widget/windows/StealthDeclaredFrameWin.h": "aa72a3aafba070e387640192bb7a5e7af8766a27031857164dffb6ef043bbb84",
+  "widget/windows/StealthFullscreenWin.cpp": "84ae49aa42519f5e4f30357dbfadc1760ebdbb4a14f5e416d78fa01fa4341172",
+  "widget/windows/StealthFullscreenWin.h": "d1491b22e974c00f02d6e044b94ae66e6c9f4726cd49475f97d83029addec692",
+  "xpfe/appshell/StealthAppWindowState.h": "cea016e41dc406312814c164cb6de22ba37d0cfd54a6f4542bf5f219b28a6356",
+  "xpfe/appshell/StealthXULBrowserWindow.h": "16ccf7cd3c8c3c22c7d4158867706b4401e52ba1827e2e548828810f140b4728"
  },
  "inventory": [
   {
-   "file": "dom/base/nsGlobalWindowOuter.cpp",
+   "file": "browser/actors/ContextMenuParent.sys.mjs",
    "category": "spoof",
    "feature": "window-geometry",
    "prefs": [],
-   "added": 148,
-   "removed": 2,
-   "hunks": 9,
-   "inline_logic_lines": 66,
-   "hookable": "movable",
-   "anchor": "CreateNativeGlobalForInner; nsGlobalWindowOuter::GetOuterSize; nsGlobalWindowOuter::GetScreenXY; nsGlobalWindowOuter::StealthContentOriginShift (new); nsGlobalWindowOuter::IsInStealthPopup (new); nsGlobalWindowOuter::GetMozInnerScreenXOuter; nsGlobalWindowOuter::GetMozInnerScreenYOuter",
-   "evidence": [
-    "+  GetDeclaredLanguage(aDocument->GetBrowsingContext(), declaredLanguage);",
-    "+  if (mozilla::gfx::StealthEngineActive()) {",
-    "+  if (mozilla::gfx::StealthEngineActive() && !IsInStealthPopup()) {"
-   ],
-   "notes": "Mixed file. (1) language-declared and timezone-declared: CreateNativeGlobalForInner takes language and zone from the declared session (GetDeclaredLanguage/GetDeclaredTimezone in StealthSessionDeclaration) instead of Top()->GetLanguageOverride()/GetTimezoneOverride(). (2) window-geometry: GetOuterSize and GetScreenXY answer declared maximized-window or popup geometry. (3) window-geometry: StealthContentOriginShift (new, about 45 lines) and IsInStealthPopup (new), used by mozInnerScreenX/Y here and by Event.cpp. Most of the 66 logic lines are in these functions; they can move wholesale to our own file. Comments are largely in Italian. The 'return {}' after the gate is kept, per its own comment. The shift function calls BrowserChild::GetDimensions in content processes.",
-   "verifier": {
-    "changed": [],
-    "why": "Checked against the diff and source; no correction needed."
-   }
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "import of the map; the context data of the menu",
+   "notes": "A context menu opens at the real screen point: the coordinates the content process sent (declared) go through StealthContextScreenToReal. The parent-process sites that receive a screen coordinate from a content process pass it through the screen map (StealthScreenMap.sys.mjs, StealthScreenToReal in dom/ipc): the content process holds the declared origin, the parent needs the real one to place a native panel."
   },
   {
-   "file": "dom/base/nsGlobalWindowOuter.h",
+   "file": "browser/actors/FormValidationParent.sys.mjs",
    "category": "spoof",
    "feature": "window-geometry",
    "prefs": [],
-   "added": 13,
+   "added": 3,
+   "removed": 1,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "import of the map; the rect of the validation panel",
+   "notes": "The validation popup is placed from the rect the content sent; StealthScreenRectToReal turns the declared rect into the real one. The parent-process sites that receive a screen coordinate from a content process pass it through the screen map (StealthScreenMap.sys.mjs, StealthScreenToReal in dom/ipc): the content process holds the declared origin, the parent needs the real one to place a native panel."
+  },
+  {
+   "file": "browser/components/genai/GenAI.sys.mjs",
+   "category": "spoof",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "import of the map; the data of the context menu",
+   "notes": "The GenAI chat button's context data goes through StealthContextScreenToReal. The parent-process sites that receive a screen coordinate from a content process pass it through the screen map (StealthScreenMap.sys.mjs, StealthScreenToReal in dom/ipc): the content process holds the declared origin, the parent needs the real one to place a native panel."
+  },
+  {
+   "file": "docshell/base/CanonicalBrowsingContext.h",
+   "category": "spoof",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 4,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "class declarations and the members after the existing ones of the class",
+   "notes": "Declares the three chrome-only map methods of the CanonicalBrowsingContext (StealthScreenRectToReal, StealthScreenXDevPxToReal, StealthScreenYDevPxToReal, defined in dom/ipc/StealthScreenToReal.cpp) and, for popup-position, the popup position at birth (mStealthPopupPosition and its accessors)."
+  },
+  {
+   "file": "dom/chrome-webidl/BrowsingContext.webidl",
+   "category": "spoof",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 3,
    "removed": 0,
    "hunks": 1,
-   "inline_logic_lines": 3,
+   "inline_logic_lines": 0,
    "hookable": "already-hook",
-   "anchor": "nsGlobalWindowOuter (declarations next to GetInnerScreenRect)",
-   "evidence": [
-    "+  static mozilla::Maybe<nsPoint> StealthContentOriginShift(",
-    "+  bool IsInStealthPopup() const;"
-   ],
-   "notes": "Two declarations with Italian comments. Event.cpp includes this header only to call StealthContentOriginShift; if the function moves to our own file, this header change and that include can go.",
-   "verifier": {
-    "changed": [],
-    "why": "Checked against the diff and source; no correction needed."
-   }
-  },
-  {
-   "file": "dom/events/Event.cpp",
-   "category": "spoof",
-   "feature": "window-geometry",
-   "prefs": [],
-   "added": 74,
-   "removed": 4,
-   "hunks": 3,
-   "inline_logic_lines": 9,
-   "hookable": "movable",
-   "anchor": "Event::GetScreenCoords",
-   "evidence": [
-    "+  nsPoint originShift;",
-    "+          nsGlobalWindowOuter::StealthContentOriginShift(aPresContext)) {",
-    "+      originShift);"
-   ],
-   "notes": "Adds the declared content origin to the screen coordinates computed in Event::GetScreenCoords, so event.screenX - event.clientX equals mozInnerScreenX. Hot path: the comment records that an earlier version with an extra layout query per event made the browser too slow, so keep it arithmetic-only. Includes nsGlobalWindowOuter.h only for one static call, which pulls a large header into Event.cpp. About 50 lines of comment in the hunk; some may belong in docs.",
-   "verifier": {
-    "changed": [],
-    "why": "Checked against the diff and source; no correction needed."
-   }
+   "anchor": "the CanonicalBrowsingContext chrome-only attributes",
+   "notes": "Three [ChromeOnly] methods for the map (stealthScreenRectToReal, stealthScreenXDevPxToReal, stealthScreenYDevPxToReal): chrome code only, no page can reach them."
   },
   {
    "file": "dom/events/test/gtest/moz.build",
@@ -100,14 +171,154 @@
    "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "after the UNIFIED_SOURCES list (TestShortcutKeyDefinitions.cpp)",
-   "evidence": [
-    "+UNIFIED_SOURCES += [\"TestStealthWindowGeometry.cpp\"]  # STEALTH-HOOK(fingerprint/screen-window/geometry)"
-   ],
    "notes": "Builds TestStealthWindowGeometry.cpp, the declared content origin in and out of fullscreen.",
    "verifier": {
     "changed": [],
     "why": "Written with the hook, 2026-11-01."
    }
+  },
+  {
+   "file": "dom/ipc/BrowserParent.cpp",
+   "category": "spoof",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 5,
+   "removed": 3,
+   "hunks": 4,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "after the last include block (StealthGetDimensionInfo.h); SetDimensions; GetDimensionInfo (renamed body); SetChildToParentConversionMatrix",
+   "notes": "The window origin: GetDimensionInfo is wrapped (the original body is GetDimensionInfo_Mozilla; StealthGetDimensionInfo.h defines GetDimensionInfo on top of StealthWindowOrigin and includes the headers of the map and the chrome offset), SetDimensions takes the real request back, and the child-to-parent matrix is sent through StealthSendChildToParentMatrix."
+  },
+  {
+   "file": "dom/ipc/BrowserParent.h",
+   "category": "spoof",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "after the GetDimensionInfo declaration",
+   "notes": "Declares GetDimensionInfo_Mozilla (the renamed Mozilla body) and befriends StealthWindowOrigin, which reads the private state of the BrowserParent."
+  },
+  {
+   "file": "dom/ipc/gtest/moz.build",
+   "category": "juggler",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "after the UNIFIED_SOURCES lists (TestStealthDragGesture.cpp ...); after the LOCAL_INCLUDES lists",
+   "notes": "Builds TestStealthScreenToReal.cpp and TestStealthChromeOffset.cpp, and adds /dom/ipc and /layout/generic to the include paths they need."
+  },
+  {
+   "file": "dom/ipc/moz.build",
+   "category": "build",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "after the UNIFIED_SOURCES list",
+   "notes": "Builds StealthScreenToReal.cpp."
+  },
+  {
+   "file": "layout/generic/nsSubDocumentFrame.cpp",
+   "category": "spoof",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 3,
+   "removed": 1,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "include of ours; the offset of the remote layer (mOffset)",
+   "notes": "The offset of an out-of-process frame's layer is snapped to whole device pixels (StealthRemoteLayerOffset), the same rounding as BrowserParent::GetChildProcessOffset."
+  },
+  {
+   "file": "toolkit/actors/AutoCompleteParent.sys.mjs",
+   "category": "spoof",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "import of the map; the rect of the autocomplete popup",
+   "notes": "The autocomplete popup is placed from the rect the content sent; StealthScreenRectToReal turns it into the real one. The parent-process sites that receive a screen coordinate from a content process pass it through the screen map (StealthScreenMap.sys.mjs, StealthScreenToReal in dom/ipc): the content process holds the declared origin, the parent needs the real one to place a native panel."
+  },
+  {
+   "file": "toolkit/actors/AutoScrollParent.sys.mjs",
+   "category": "spoof",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 3,
+   "removed": 1,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "import of the map; the data of the autoscroll message",
+   "notes": "The autoscroll origin the content sent goes through StealthContextScreenToReal before the parent uses it. The parent-process sites that receive a screen coordinate from a content process pass it through the screen map (StealthScreenMap.sys.mjs, StealthScreenToReal in dom/ipc)."
+  },
+  {
+   "file": "toolkit/actors/InputPickerParentCommon.sys.mjs",
+   "category": "spoof",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 3,
+   "removed": 1,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "import of the map; the rect of the picker",
+   "notes": "The date and colour pickers are placed from the rect the content sent, through StealthScreenRectToReal. The parent-process sites that receive a screen coordinate from a content process pass it through the screen map (StealthScreenMap.sys.mjs, StealthScreenToReal in dom/ipc): the content process holds the declared origin, the parent needs the real one to place a native panel."
+  },
+  {
+   "file": "toolkit/actors/SelectParent.sys.mjs",
+   "category": "spoof",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 2,
+   "removed": 1,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "import of the map; the rect argument of the dropdown",
+   "notes": "A select dropdown opens at the real rect of its element: StealthScreenRectToReal on the rect the content sent. The parent-process sites that receive a screen coordinate from a content process pass it through the screen map (StealthScreenMap.sys.mjs, StealthScreenToReal in dom/ipc): the content process holds the declared origin, the parent needs the real one to place a native panel."
+  },
+  {
+   "file": "toolkit/components/pictureinpicture/PictureInPicture.sys.mjs",
+   "category": "spoof",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 3,
+   "removed": 1,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "import of the map; the toggle's context menu data",
+   "notes": "The Picture-in-Picture toggle's context menu data goes through StealthContextScreenToReal. The parent-process sites that receive a screen coordinate from a content process pass it through the screen map (StealthScreenMap.sys.mjs, StealthScreenToReal in dom/ipc): the content process holds the declared origin, the parent needs the real one to place a native panel."
+  },
+  {
+   "file": "toolkit/modules/moz.build",
+   "category": "build",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "after the EXTRA_JS_MODULES lists",
+   "notes": "Ships StealthScreenMap.sys.mjs."
   },
   {
    "file": "widget/gtk/moz.build",
@@ -117,20 +328,30 @@
     "zoom.stealth.screen.width",
     "zoom.stealth.screen.height"
    ],
-   "added": 1,
+   "added": 2,
    "removed": 0,
    "hunks": 1,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "after the SOURCES list (MediaKeysEventSourceFactory.cpp, nsNativeThemeGTK.cpp, nsWindow.cpp)",
-   "evidence": [
-    "+SOURCES += [\"StealthFullscreenGtk.cpp\"]  # STEALTH-HOOK(fingerprint/screen-window/geometry)"
-   ],
-   "notes": "Builds StealthFullscreenGtk.cpp, not unified (X11 headers, like nsWindow.cpp).",
+   "notes": "Builds StealthFullscreenGtk.cpp, not unified (X11 headers, like nsWindow.cpp). platform/declaration-gate: builds StealthHostGLProbe.cpp (Mozilla's early host GL probe after the profile's preferences, engine off).",
    "verifier": {
     "changed": [],
     "why": "Written with the hook, 2026-11-01."
    }
+  },
+  {
+   "file": "widget/gtk/nsWindow.cpp",
+   "category": "spoof",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 9,
+   "removed": 2,
+   "hunks": 8,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "nsWindow::MakeFullScreen (the branch for an X11 display whose window manager does not support fullscreen, before NS_ERROR_NOT_AVAILABLE)",
+   "notes": "Guard in the branch where Mozilla refuses fullscreen for lack of a window manager: StealthMakeFullScreenWithoutWM resizes the X window to the declared screen and answers true, as Windows and the headless widget decide fullscreen themselves. With the engine off, or on a kiosk monitor, it answers false and Mozilla's return runs."
   },
   {
    "file": "widget/gtk/nsWindow.h",
@@ -140,15 +361,12 @@
     "zoom.stealth.screen.width",
     "zoom.stealth.screen.height"
    ],
-   "added": 1,
-   "removed": 0,
-   "hunks": 1,
-   "inline_logic_lines": 0,
+   "added": 9,
+   "removed": 1,
+   "hunks": 3,
+   "inline_logic_lines": 1,
    "hookable": "already-hook",
    "anchor": "after the MakeFullScreen declaration",
-   "evidence": [
-    "+  bool StealthMakeFullScreenWithoutWM(bool aFullScreen);  // STEALTH-HOOK(fingerprint/screen-window/geometry)"
-   ],
    "notes": "Declares nsWindow::StealthMakeFullScreenWithoutWM (defined in widget/gtk/StealthFullscreenGtk.cpp, a member so it can set the size mode and the client area as OnWindowStateEvent does).",
    "verifier": {
     "changed": [],
@@ -163,20 +381,30 @@
     "zoom.stealth.screen.width",
     "zoom.stealth.screen.height"
    ],
-   "added": 1,
+   "added": 3,
    "removed": 0,
    "hunks": 1,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "after the SOURCES list (nsBaseDragService.cpp, nsIWidget.cpp, ScreenManager.cpp)",
-   "evidence": [
-    "+UNIFIED_SOURCES += [\"StealthFullscreen.cpp\"]  # STEALTH-HOOK(fingerprint/screen-window/geometry)"
-   ],
    "notes": "Builds StealthFullscreen.cpp.",
    "verifier": {
     "changed": [],
     "why": "Written with the hook, 2026-11-01."
    }
+  },
+  {
+   "file": "widget/nsBaseDragService.cpp",
+   "category": "spoof",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 5,
+   "removed": 2,
+   "hunks": 4,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "include of ours; SendEndDragSession and the delayed drop of the drag session; DrawDrag after the TakeVisualization block",
+   "notes": "The drag session points are sent to the content process as declared points: StealthDragPoint (dom/ipc/StealthChromeOffset.h) takes the chrome offset off. The rect the child sent for the drag image is mapped to real screen coordinates (StealthMapDragRect) after the TakeVisualization block of DrawDrag, the only consumer of it."
   },
   {
    "file": "widget/nsIWidget.cpp",
@@ -186,15 +414,12 @@
     "zoom.stealth.screen.width",
     "zoom.stealth.screen.height"
    ],
-   "added": 5,
-   "removed": 0,
+   "added": 3,
+   "removed": 1,
    "hunks": 2,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "after #include \"mozilla/widget/ScreenManager.h\"; in nsIWidget::InfallibleMakeFullScreen after the null-screen check, before \"Move to fill the screen\"",
-   "evidence": [
-    "+    if (const auto declared = mozilla::widget::StealthDeclaredFullscreenRect(*this)) {  // STEALTH-HOOK(fingerprint/screen-window/geometry)"
-   ],
    "notes": "A fullscreen window fills the declared screen (StealthDeclaredFullscreenRect), not the host's monitor; Mozilla's path runs when the engine is off.",
    "verifier": {
     "changed": [],
@@ -209,15 +434,12 @@
     "zoom.stealth.screen.width",
     "zoom.stealth.screen.height"
    ],
-   "added": 1,
+   "added": 3,
    "removed": 0,
-   "hunks": 1,
+   "hunks": 2,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "after the first UNIFIED_SOURCES list (TestWidgetTouchEventCtors.cpp)",
-   "evidence": [
-    "+UNIFIED_SOURCES += [\"TestStealthFullscreen.cpp\"]  # STEALTH-HOOK(fingerprint/screen-window/geometry)"
-   ],
    "notes": "Builds TestStealthFullscreen.cpp.",
    "verifier": {
     "changed": [],
@@ -232,15 +454,12 @@
     "zoom.stealth.screen.width",
     "zoom.stealth.screen.height"
    ],
-   "added": 1,
+   "added": 2,
    "removed": 0,
    "hunks": 1,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "after the INITGUID SOURCES list (TSFUtils.cpp)",
-   "evidence": [
-    "+SOURCES += [\"StealthFullscreenWin.cpp\"]  # STEALTH-HOOK(fingerprint/screen-window/geometry)"
-   ],
    "notes": "Builds StealthFullscreenWin.cpp, non-unified (it includes windows.h).",
    "verifier": {
     "changed": [],
@@ -255,20 +474,30 @@
     "zoom.stealth.screen.width",
     "zoom.stealth.screen.height"
    ],
-   "added": 3,
-   "removed": 0,
-   "hunks": 3,
+   "added": 12,
+   "removed": 2,
+   "hunks": 7,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "after #include \"nsWindow.h\"; after the ptMaxTrackSize assignments in WM_GETMINMAXINFO; after the forced-fullscreen block of OnWindowPosChanging",
-   "evidence": [
-    "+  mozilla::widget::StealthHoldDeclaredFullscreen(*this, mFrameState->GetSizeMode() == nsSizeMode_Fullscreen, info);  // STEALTH-HOOK(fingerprint/screen-window/geometry)"
-   ],
    "notes": "In fullscreen the window is the declared screen: OnWindowPosChanging's forced monitor rect and DefWindowProc's ptMaxTrackSize clamp are answered from the declaration (StealthFullscreenWin).",
    "verifier": {
     "changed": [],
     "why": "Written with the hook, 2026-11-02."
    }
+  },
+  {
+   "file": "xpfe/appshell/AppWindow.cpp",
+   "category": "spoof",
+   "feature": "window-geometry",
+   "prefs": [],
+   "added": 6,
+   "removed": 2,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "include of ours after the last include block; AppWindow::SetXULBrowserWindow",
+   "notes": "The tooltip point a page sends is mapped in the parent: AppWindow keeps StealthTooltipMappedBrowserWindow (xpfe/appshell/StealthXULBrowserWindow.h, a forwarder in front of the browser window object) instead of the object of browser.js, which lives in a chrome package a page can load as a script. The parent-process sites that receive a screen coordinate from a content process pass it through the screen map (StealthScreenMap.sys.mjs, StealthScreenToReal in dom/ipc)."
   }
  ]
 }

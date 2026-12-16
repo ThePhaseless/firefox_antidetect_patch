@@ -1,0 +1,37 @@
+diff --git a/widget/gtk/nsWindow.cpp b/widget/gtk/nsWindow.cpp
+index 8b8fc4480ab2d06d23027f466bbaadced635bdb2..1b50ef6fb7f479a208c060cf277688f41c5e77f1 100644
+--- a/widget/gtk/nsWindow.cpp
++++ b/widget/gtk/nsWindow.cpp
+@@ -115,6 +115,8 @@
+ #  include "nsAccessibilityService.h"
+ #endif
+ 
++#include "StealthHostPointerGtk.h"  // STEALTH-HOOK(fingerprint/input/host-pointer)
++
+ using namespace mozilla;
+ using namespace mozilla::gfx;
+ using namespace mozilla::layers;
+@@ -2447,6 +2449,7 @@ void nsWindow::OnDeleteEvent() {
+ }
+ 
+ void nsWindow::OnEnterNotifyEvent(GdkEventCrossing* aEvent) {
++  if (StealthIgnoresHostPointer()) return;  // STEALTH-HOOK(fingerprint/input/host-pointer)
+   LOG("enter notify (win=%p, sub=%p): %.2f, %.2f mode %d, detail %d\n",
+       aEvent->window, aEvent->subwindow, aEvent->x, aEvent->y, aEvent->mode,
+       aEvent->detail);
+@@ -2524,6 +2527,7 @@ static bool IsBogusLeaveNotifyEvent(GdkWindow* aWindow,
+ }
+ 
+ void nsWindow::OnLeaveNotifyEvent(GdkEventCrossing* aEvent) {
++  if (StealthIgnoresHostPointer()) return;  // STEALTH-HOOK(fingerprint/input/host-pointer)
+   LOG("leave notify (win=%p, sub=%p): %.2f, %.2f mode %d, detail %d\n",
+       aEvent->window, aEvent->subwindow, aEvent->x, aEvent->y, aEvent->mode,
+       aEvent->detail);
+@@ -2652,6 +2656,7 @@ void nsWindow::EmulateResizeDrag(GdkEventMotion* aEvent) {
+ }
+ 
+ void nsWindow::OnMotionNotifyEvent(GdkEventMotion* aEvent) {
++  if (StealthIgnoresHostPointer()) return;  // STEALTH-HOOK(fingerprint/input/host-pointer)
+   mLastMouseCoordinates.Set(aEvent);
+ 
+   // Emulate gdk_window_begin_resize_drag() for windows

@@ -102,6 +102,10 @@ pageTypes.Viewport = {
   // would break the seed/screen consistency the profile guarantees.
   isMobile: t.Optional(t.Boolean),
   screenSize: t.Optional(t.Nullable(pageTypes.Size)),
+  // OURS: true when viewportSize is the one the core declares for the main
+  // window and the client did not choose it. A popup that names no size is
+  // then not pinned to it (TargetRegistry.js, pinnedViewportSize); a tab is.
+  isDeclaredDefault: t.Optional(t.Boolean),
 };
 
 pageTypes.DOMQuad = {
@@ -285,8 +289,11 @@ const Browser = {
         port: t.Number,
         username: t.Optional(t.String),
         password: t.Optional(t.String),
+        // Of a SOCKS5 proxy: whether its UDP was measured coherent with its TCP exit. Absent is 'no'.
+        udp: t.Optional(t.Enum(['coherent', 'no', 'unmeasured'])),
       },
     },
+    'setNoBrowserProxy': {},
     'setContextProxy': {
       params: {
         browserContextId: t.Optional(t.String),
@@ -296,6 +303,7 @@ const Browser = {
         port: t.Number,
         username: t.Optional(t.String),
         password: t.Optional(t.String),
+        udp: t.Optional(t.Enum(['coherent', 'no', 'unmeasured'])),
       },
     },
     'setHTTPCredentials': {
@@ -439,12 +447,12 @@ const Browser = {
         colorScheme: t.Nullable(t.Enum(['dark', 'light', 'no-preference'])),
       },
     },
-    // I tre qui sotto erano spariti insieme alla potatura di TargetRegistry.js
-    // (28.4 di 20-our-patches.md documenta la conseguenza su
-    // Page.setEmulatedMedia, non questa). Playwright upstream li manda a OGNI
-    // creazione di contesto salvo un "no-override" esplicito, quindi senza la
-    // dichiarazione un `new_page()` qualsiasi muore con "method ... is not
-    // supported". Restano dichiarati; l'handler accetta solo il valore neutro.
+    // These three below had disappeared together with the pruning of TargetRegistry.js
+    // (an earlier change documents the consequence for
+    // Page.setEmulatedMedia, not this one). Upstream Playwright sends them at EVERY
+    // context creation unless it is given an explicit "no-override", so without the
+    // declaration any `new_page()` dies with "method ... is not
+    // supported". They stay declared; the handler accepts only the neutral value.
     'setReducedMotion': {
       params: {
         browserContextId: t.Optional(t.String),
@@ -560,11 +568,11 @@ const Network = {
         base64body: t.Optional(t.String),  // base64-encoded
       },
     },
-    // Stealthfox 2026-08-30: RIMESSO. Era stato tolto il 2026-08-24 portando
-    // NetworkObserver all'osso, e la conseguenza l'ha segnalata un utente:
-    // response.text() e response.body() sono una delle tre fonti - URL, header,
-    // corpo - con cui si riconosce chi protegge un sito, e senza il corpo ne
-    // restano due. Toglieva anche i corpi dai trace e dagli HAR, in silenzio.
+    // Stealthfox 2026-08-30: PUT BACK. It had been removed on 2026-08-24 when
+    // NetworkObserver was stripped to the bone, and a user reported the consequence:
+    // response.text() and response.body() are one of the three sources - URL, headers,
+    // body - by which the protector of a site is recognized, and without the body only
+    // two are left. It also removed the bodies from the traces and the HARs, in silence.
     'getResponseBody': {
       params: {
         requestId: t.String,
@@ -871,6 +879,15 @@ const Page = {
         scripts: t.Array(pageTypes.InitScript)
       }
     },
+    // Stealthfox: the same as Browser.addBinding, for this page only (a page's own exposed function). The page keeps it
+    // for the processes its frames move to, as it keeps its init scripts.
+    'addBinding': {
+      params: {
+        worldName: t.Optional(t.String),
+        name: t.String,
+        script: t.String,
+      }
+    },
     'navigate': {
       params: {
         frameId: t.String,
@@ -931,6 +948,24 @@ const Page = {
         quads: t.Array(pageTypes.DOMQuad),
       },
     },
+    // Stealthfox [F6]: where the viewport of a frame starts, in the CSS pixels of the main document (the viewport
+    // of the top as origin). window.mozInnerScreenX/Y say it only inside one process: a frame in another process
+    // has its own widget, which sits at the origin of the window like the top's, so the difference of the two
+    // origins is zero for it and a point of the main document would be asked of it as it is.
+    'getFrameOrigin': {
+      params: {
+        frameId: t.String,
+      },
+      returns: {
+        x: t.Number,
+        y: t.Number,
+        // Stealthfox: where one CSS pixel along the frame's x axis, and along its y axis, goes in the main
+        // document. (1,0) and (0,1) when the frame is only shifted; different when a CSS transform scales,
+        // skews or rotates the <iframe> or an element above it.
+        ex: t.Optional(pageTypes.DOMPoint),
+        ey: t.Optional(pageTypes.DOMPoint),
+      },
+    },
     'dispatchKeyEvent': {
       params: {
         type: t.String,
@@ -944,6 +979,13 @@ const Page = {
         // dispatch, as an input event is born in the system before a page's
         // handler runs. Absent is born at the dispatch.
         latency: t.Optional(t.Number),
+        // Stealthfox [B299] [B301]: the stroke this event belongs to (one type(), one mouse
+        // path, one click) and the offset, in ms, of this event from the start of the stroke
+        // in the CLIENT's own plan. With both the engine is told where the plan puts the
+        // event, not only how late it was sent: the event is born at the plan's instant
+        // however late it is delivered. Offsets only: there is no clock shared with the client.
+        stroke: t.Optional(t.String),
+        at: t.Optional(t.Number),
       }
     },
     'dispatchTapEvent': {
@@ -967,6 +1009,13 @@ const Page = {
         landsOn: t.Optional(pageTypes.LandingTarget),
         // Stealthfox [B299]: as for dispatchKeyEvent.
         latency: t.Optional(t.Number),
+        // Stealthfox [B299] [B301]: the stroke this event belongs to (one type(), one mouse
+        // path, one click) and the offset, in ms, of this event from the start of the stroke
+        // in the CLIENT's own plan. With both the engine is told where the plan puts the
+        // event, not only how late it was sent: the event is born at the plan's instant
+        // however late it is delivered. Offsets only: there is no clock shared with the client.
+        stroke: t.Optional(t.String),
+        at: t.Optional(t.Number),
       },
       // The command answers once the page has HANDLED the event (or a dialog
       // it opened is showing), so a caller's next command runs after it.
@@ -984,6 +1033,13 @@ const Page = {
         y: t.Number,
         // [B301] born this many ms before the dispatch, decided by the client.
         latency: t.Optional(t.Number),
+        // Stealthfox [B299] [B301]: the stroke this event belongs to (one type(), one mouse
+        // path, one click) and the offset, in ms, of this event from the start of the stroke
+        // in the CLIENT's own plan. With both the engine is told where the plan puts the
+        // event, not only how late it was sent: the event is born at the plan's instant
+        // however late it is delivered. Offsets only: there is no clock shared with the client.
+        stroke: t.Optional(t.String),
+        at: t.Optional(t.Number),
         deltaX: t.Number,
         deltaY: t.Number,
         deltaZ: t.Number,

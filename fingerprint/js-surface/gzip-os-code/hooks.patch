@@ -1,0 +1,23 @@
+diff --git a/modules/zlib/src/moz.build b/modules/zlib/src/moz.build
+index e7499b4e8eb5bfb72a102472be389924ed7c9ee0..89730ad91f22b404e8ac776446abfc22494965f0 100644
+--- a/modules/zlib/src/moz.build
++++ b/modules/zlib/src/moz.build
+@@ -36,3 +36,5 @@ AllowCompilerWarnings()
+ # ... most warnings, anyway. https://github.com/madler/zlib/issues/633
+ if CONFIG['CC_TYPE'] in ('clang', 'clang-cl'):
+     CFLAGS += ["-Wno-deprecated-non-prototype"]
++
++include("StealthZlibOsCode.mozbuild")  # STEALTH-HOOK(fingerprint/js-surface/gzip-os-code)
+diff --git a/third_party/rust/zlib-rs/src/c_api.rs b/third_party/rust/zlib-rs/src/c_api.rs
+index 7d9645680d0bcec26657076b59ce86f9b39b6dd0..44cc4a3aa713c9e05a4a34596b396e956ecc456b 100644
+--- a/third_party/rust/zlib-rs/src/c_api.rs
++++ b/third_party/rust/zlib-rs/src/c_api.rs
+@@ -245,7 +245,7 @@ impl gz_header {
+         } else if cfg!(target_os = "macos") {
+             19
+         } else if cfg!(unix) {
+-            3
++            10 // STEALTH-HOOK(fingerprint/js-surface/gzip-os-code)
+         } else {
+             3 // assume unix
+         }
