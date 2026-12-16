@@ -55,12 +55,16 @@ Mozilla's `gfx.egl.prefer-gles.enabled` is true only on aarch64 GTK, so the arm6
 
 ## Results
 
-`firefox-73-arm64` is published from this branch by a `kind=release` run of `arm64.yml`. The numbers below are from push run [49738917172](https://github.com/ThePhaseless/firefox_antidetect_patch/actions/runs/49738917172) (commit `b2de251c`), which built and gated the same overlay. Every job passed: plan, lavapipe, build-linux-arm64, both harnesses, the gate on linux-arm64, linux-x86_64 and win-x86_64, host-gate and leaf-diff.
+Release: [firefox-73-arm64](https://github.com/ThePhaseless/firefox_antidetect_patch/releases/tag/firefox-73-arm64)
 
-- [host-gate](https://github.com/ThePhaseless/firefox_antidetect_patch/actions/runs/49738917172/job/153246452579): upstream's host gate from wrapper `v0.63.1`, run on the arm64 dump beside upstream's own firefox-73 x86 archives. Result: `HOST GATE OK: 0 failures`.
-- [leaf-diff](https://github.com/ThePhaseless/firefox_antidetect_patch/actions/runs/49738917172/job/153246452601): every leaf of the linux-arm64 dump against the linux-x86_64 dump, same seeds and DPRs. Result: 6 visits (DPR 1.0 and 1.5, seeds 11, 12 and 13), 98628 checked leaves equal, 0 failures. By namespace: `blend` 144, `control` 192, `state` 378, `surface` 22620, `text` 75294.
-- [lavapipe-harness](https://github.com/ThePhaseless/firefox_antidetect_patch/actions/runs/49738917172/job/153228465587): WebGPU compute and render bytes from this run's lavapipe library on Neoverse-N2 against the library in upstream's x86 archive on an AMD EPYC 9V74. All three render targets are equal. Compute is equal except for 111 NaN words, which carry each CPU's default NaN (see Not covered).
-- [fft-harness](https://github.com/ThePhaseless/firefox_antidetect_patch/actions/runs/49738917172/job/153227745432): WebAudio's FFT on both architectures. The aarch64 output equals the x86 AVX2 and FMA3 codelets'.
+Release run: [49764475281](https://github.com/ThePhaseless/firefox_antidetect_patch/actions/runs/49764475281) (commit `70b0f934`). Every job passed: plan, lavapipe, build-linux-arm64, both harnesses, the gate on linux-arm64, linux-x86_64 and win-x86_64, host-gate, leaf-diff and publish. The archive is byte-identical to the one push run [49738917172](https://github.com/ThePhaseless/firefox_antidetect_patch/actions/runs/49738917172) built from an earlier commit of this branch with the same overlay.
+
+- [host-gate](https://github.com/ThePhaseless/firefox_antidetect_patch/actions/runs/49764475281/job/153334250075): upstream's host gate from wrapper `v0.63.1`, run on the arm64 dump beside upstream's own firefox-73 x86 archives. Result: `HOST GATE OK: 0 failures`.
+- [leaf-diff](https://github.com/ThePhaseless/firefox_antidetect_patch/actions/runs/49764475281/job/153334250165): every leaf of the linux-arm64 dump against the linux-x86_64 dump, same seeds and DPRs. Result: 6 visits (DPR 1.0 and 1.5, seeds 11, 12 and 13), 98628 checked leaves equal, 0 failures. By namespace: `blend` 144, `control` 192, `state` 378, `surface` 22620, `text` 75294.
+- [lavapipe-harness](https://github.com/ThePhaseless/firefox_antidetect_patch/actions/runs/49764475281/job/153313684800): WebGPU compute and render bytes from this run's lavapipe library on Neoverse-N2 against the library in upstream's x86 archive on an AMD EPYC 9V45. All three render targets are equal. Compute is equal except for 111 NaN words, which carry each CPU's default NaN (see Not covered).
+- [fft-harness](https://github.com/ThePhaseless/firefox_antidetect_patch/actions/runs/49764475281/job/153313352211): WebAudio's FFT on both architectures. The aarch64 output equals the x86 AVX2 and FMA3 codelets'.
+
+The release keeps the output and the full logs of the two gate jobs, because run logs expire: [host-gate.txt](https://github.com/ThePhaseless/firefox_antidetect_patch/releases/download/firefox-73-arm64/host-gate.txt), [host-gate.log](https://github.com/ThePhaseless/firefox_antidetect_patch/releases/download/firefox-73-arm64/host-gate.log), [leaf-diff.txt](https://github.com/ThePhaseless/firefox_antidetect_patch/releases/download/firefox-73-arm64/leaf-diff.txt), [leaf-diff.log](https://github.com/ThePhaseless/firefox_antidetect_patch/releases/download/firefox-73-arm64/leaf-diff.log) and [exceptions.diff](https://github.com/ThePhaseless/firefox_antidetect_patch/releases/download/firefox-73-arm64/exceptions.diff).
 
 The proof uses wrapper `invisible-playwright v0.63.1` and core `invisible-core v73.87.0`. A different wrapper ref needs a new proof, because the leaf diff follows that wrapper's compare.
 
@@ -80,14 +84,14 @@ Upstream's `exceptions.json` has one entry that excuses `control.webgl1` and `co
  }
 ```
 
-That is the only change, and the host-gate job stops if the edit is anything but this one line. No entry is added for arm64 alone, and no other key is excused for arm64 alone. The leaf diff still holds the two WebGL keys, and every `surface.webgl*` leaf, to equality between the Linux legs. Its allowlist, `arm64/tools/leaf_diff_allow.json`, is empty. In run 49738917172 both keys are equal on all 6 visits.
+That is the only change, and the host-gate job stops if the edit is anything but this one line. No entry is added for arm64 alone, and no other key is excused for arm64 alone. The leaf diff still holds the two WebGL keys, and every `surface.webgl*` leaf, to equality between the Linux legs. Its allowlist, `arm64/tools/leaf_diff_allow.json`, is empty. In the release run both keys are equal on all 6 visits.
 
 ### Keys the gate does not hold to equality
 
 The leaf diff drops `diag.*` and `ab.*` keys, as the gate's compare does. It follows what the gate excuses on every leg, so these keys are listed with their state but never fail:
 
 - the wrapper's `noise` and `network` entries, both empty in v0.63.1;
-- the wrapper's `measurement` entry, `surface.document.hasFocus` (a runtime focus state). In run 49738917172 it is equal on all 6 visits.
+- the wrapper's `measurement` entry, `surface.document.hasFocus` (a runtime focus state). In the release run it is equal on all 6 visits.
 
 The gate also excuses `blend.*` and a list of `text.*` keys on every leg as known defects. The leaf diff does not: it holds every `text.*` and `blend.*` leaf to equality between linux-arm64 and linux-x86_64.
 
@@ -132,7 +136,7 @@ The gate, the leaf diff and the two harnesses measure only what their scenes dra
   No upstream patch touches these paths, so the fork leaves them.
 - The six blend modes that go through x86's approximate `RCPPS` reciprocal: `color-dodge`, `color-burn`, `hue`, `saturation`, `color` and `luminosity`. The gate's composite scenes draw all six (`control.composite.*`), and they are equal between the Linux legs there. Other inputs are unproven, because x86's `RCPPS` result depends on the CPU vendor.
 - Skia's `rcp_precise` and `rsqrt` stages. x86 AVX2 uses `RCPPS` plus one fused Newton step and `RSQRTPS`; NEON uses `vrecpe` plus two `vrecps` steps and `vrsqrte` plus one step. They are reached by perspective transforms and SkSL `inverse()` of a 2x2 matrix, which canvas 2D cannot reach.
-- Only one arm CPU model was tested: Neoverse-N2, GitHub's `ubuntu-24.04-arm` runner. In run 49738917172 the x86 gate legs ran on an Intel Xeon Platinum 8573C (Linux) and an AMD EPYC 9V74 (Windows).
+- Only one arm CPU model was tested: Neoverse-N2, GitHub's `ubuntu-24.04-arm` runner. In the release run the x86 gate legs ran on an Intel Xeon 6975P-C (Linux) and an AMD EPYC 9V45 (Windows). Push run 49738917172, on an Intel Xeon Platinum 8573C and an AMD EPYC 9V74, gave a byte-identical leaf diff.
 - Android, macOS and Windows on aarch64 are not built.
 - Constant expressions that LLVM or Mesa fold at shader compile time with the host's libm (for example `sin` of a constant). The harness feeds only runtime inputs.
 - Closed `gfx/idwr` code that the gate's pages do not reach (see [The closed gfx/idwr](#the-closed-gfxidwr)).
@@ -144,10 +148,10 @@ The core's packaged seal has no linux-arm64 asset and lists arm64 as retired aft
 - It has one more asset, the arm64 archive, with the x86 archives' BuildID:
 
   ```json
-  "firefox-159.0-stealth-linux-arm64.tar.gz": {"arch": "arm64", "build_id": "20261209161758", "entry_rel": "firefox", "omni_sha256": "…", "platform": "linux", "sha256": "…", "size": …}
+  "firefox-159.0-stealth-linux-arm64.tar.gz": {"arch": "arm64", "build_id": "20261209161758", "entry_rel": "firefox", "omni_sha256": "83173bd7794ba19b2dcb634868c7fb097b4b6a201ea1150b722c29a42b2ab99c", "platform": "linux", "sha256": "605b760b0e5bb85ad872059456b23548bde041b366e70cef3154690e9f405f66", "size": 289409663}
   ```
 
-  The three elided values are the published archive's. They are in the release's `seal.json`, and `checksums.txt` has the archive's `sha256`.
+  The release's `checksums.txt` has the `sha256` of the archive and of `seal.json`.
 - Its `source_commit` is `ed4b64dc67ce559c132325664c79c2d871e1ac46`, the commit `tools/engine.py materialize` makes of the open tree. `materialize` commits with fixed dates and a fixed identity, so every run and every local checkout gets this same commit. Upstream's seal has `87df9e14f3db13c8b7b1f4d4b8cf7e574fc30dd6`, the commit of the tree with the closed files, which the fork never had.
 
 `series_commit` is upstream's in both seals (`203c5f1c80bf5a3451657521ce947559c8a94088`). To check that a core and this engine belong to the same series, compare `series_commit`, not `source_commit`.
@@ -165,9 +169,8 @@ FROM base AS engine-amd64
 
 FROM base AS engine-arm64
 ARG ARM64_ENGINE_URL=https://github.com/ThePhaseless/firefox_antidetect_patch/releases/download/firefox-73-arm64
-# both from the release's checksums.txt
-ARG ARM64_SEAL_SHA256
-ARG ARM64_ARCHIVE_SHA256
+ARG ARM64_SEAL_SHA256=4b5ba77749977fe18fb0214fd1e9ea1adcca192f95440bab96cfcc3d4f51ae8c
+ARG ARM64_ARCHIVE_SHA256=605b760b0e5bb85ad872059456b23548bde041b366e70cef3154690e9f405f66
 ARG ARM64_ENGINE_TREE=firefox-73_159.0_20261209161758
 ENV INVISIBLE_SEAL_FILE=/opt/invisible/seal.json \
     INVISIBLE_PLAYWRIGHT_ENGINE_DIR=/opt/invisible/engine
@@ -188,12 +191,12 @@ RUN if [ -n "${INVISIBLE_SEAL_FILE:-}" ]; then uv run python -c 'import os, sys;
 ```
 
 - `ARM64_ARCHIVE_SHA256` is the `sha256` of the arm64 entry in the seal. Both values come from the release's `checksums.txt`; a new fork release means updating both.
-- The check after `uv sync` stops a lock bump from pairing a newer core with this engine. It compares the locked core's packaged seal (`tag`, `upstream_version`, `series_commit`) with the fork's seal and fails the build on any difference. It reads `series_commit` because `source_commit` differs from upstream's by design. With `invisible-core 73.87.0`, the packaged seal and a seal made by the publish job's steps have the same `series_commit` and different `source_commit`s.
+- The check after `uv sync` stops a lock bump from pairing a newer core with this engine. It compares the locked core's packaged seal (`tag`, `upstream_version`, `series_commit`) with the fork's seal and fails the build on any difference. It reads `series_commit` because `source_commit` differs from upstream's by design. With `invisible-core 73.87.0`, the packaged seal and this release's seal have the same `series_commit` and different `source_commit`s.
 - Extract straight into `firefox-73_159.0_20261209161758`, the name the core adopts.
 - The engine sits in `/opt/invisible/engine`, outside `/cache`, so a volume or tmpfs over `/cache` cannot hide it.
 - Both variables stay set at runtime. Without `INVISIBLE_SEAL_FILE` the core refuses arm64 as a retired leg.
 
-The adoption was checked on an aarch64 host in `python:3.13-slim` with `invisible-core 73.87.0` and `invisible-playwright 0.63.1`, on an archive from a candidate run and a seal made with the publish job's `make_seal.py` command. The root-time `fetch` printed `adopted the engine already cached at /opt/invisible/engine/firefox-73_159.0_20261209161758 ... no download needed`. As uid 1000, with an empty `/cache` and no write access to `/opt/invisible`, both `fetch` and `ensure_binary()` returned that tree's `firefox`. The bare image has no GTK, so Firefox itself starts only once the GTK and X libraries are installed.
+The adoption was checked on an aarch64 host in `python:3.13-slim` with `invisible-core 73.87.0` and `invisible-playwright 0.63.1`, on the files from this release's URLs. Both files passed `sha256sum -c` against `checksums.txt`, and the `series_commit` check passed. `asset_for('linux', 'aarch64')` returned the arm64 entry. The root-time `fetch` printed `adopted the engine already cached at /opt/invisible/engine/firefox-73_159.0_20261209161758 ... no download needed`. Uid 1000 cannot write to `/opt/invisible`. With an empty `/cache`, it got that tree's `firefox` from both `fetch` and `ensure_binary()`, and from `ensure_binary()` again behind a dead proxy. The bare image has no GTK, so Firefox does not start there. With the GTK and X libraries installed, `firefox --version` prints `Mozilla Firefox 159.0`.
 
 ## License
 
