@@ -13,12 +13,12 @@ on:
     inputs:
       upstream_tag:
         description: "upstream's release whose linux-x86_64 archive holds the x86 library"
-        default: 'firefox-58'
+        default: 'firefox-73'
       arm64_run_id:
         description: 'a run of arm64.yml whose lavapipe-linux-arm64 artifact to test; empty: the arm64 archive of the fork release arm64_release'
         default: ''
       arm64_release:
-        default: 'firefox-58-arm64'
+        default: 'firefox-73-arm64'
 
 permissions: { contents: read, actions: read }
 
