@@ -20,7 +20,7 @@ The license above (0BSD) covers only this fork's own work:
   .github/workflows/arm64-lavapipe-harness.yml,
   .github/workflows/arm64-guard.yml, README.md and this LICENSE;
 - the fork's own additions to .github/workflows/arm64-gate.yml and
-  tools/engine.py;
+  tools/export_paths.py;
 - the fork's own lines in the patches under arm64/patches/ that change
   upstream's scripts.
 
