@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: 0BSD
 """linux-arm64 against linux-x86_64, leaf by leaf, on the host gate's dumps.
 
-The wrapper's compare() checks every leg against win-x86_64 and has no Linux-vs-Linux
-check, so this is the one that holds arm64 to x86 on every key the gate holds to host
-independence. It reads the dumps and the exceptions with the wrapper's own helpers
-(leaves, is_diag, load_exceptions, matching, describe) and drops diag. keys only, as
-compare() does. Keys the gate excuses on every leg (noise, network, measurement) and
-keys in the --allow file are listed as equal or differs and never fail.
+The wrapper's compare() checks every leg against win-x86_64, where known_defects excuse
+the text and WebGL keys, and its same-OS check (1b) reports a difference without its pixels.
+This one holds arm64 to x86 on every key, with the pixels of each difference. It reads the dumps and the exceptions with the wrapper's own helpers
+(leaves, is_diag, is_ab, load_exceptions, matching, describe) and drops the diag. and ab.
+keys, as compare() does. Keys the gate excuses on every leg (noise, network, measurement)
+and keys in the --allow file are listed as equal or differs and never fail; a known_defects
+key is checked like any other. The report counts the checked leaves by namespace.
 
     leaf_diff.py --wrapper <invisible_playwright checkout> --dumps host-dump --allow leaf_diff_allow.json
     leaf_diff.py --wrapper <checkout> --selftest
@@ -47,7 +48,7 @@ def load_visits(g, dumps: Path) -> dict:
         d = json.loads(path.read_text(encoding="utf-8"))
         if d["leg"] in (ARM, X86):
             visits[(d["leg"], d["dpr"], d["seed"])] = {
-                k: v for k, v in g.leaves(d["result"]["items"]).items() if not g.is_diag(k)}
+                k: v for k, v in g.leaves(d["result"]["items"]).items() if not g.is_diag(k) and not g.is_ab(k)}
     return visits
 
 
@@ -71,7 +72,7 @@ def pixels(a, b) -> str:
 
 def diff(g, visits: dict, exceptions: dict, allow: list) -> dict:
     excusable = exceptions.get("noise", []) + exceptions.get("network", []) + exceptions.get("measurement", [])
-    out = {"gate": [], "allow": [], "fail": [], "equal": 0, "visits": 0}
+    out = {"gate": [], "allow": [], "fail": [], "equal": 0, "visits": 0, "checked": {}}
     arm = {(dpr, s) for leg, dpr, s in visits if leg == ARM}
     x86 = {(dpr, s) for leg, dpr, s in visits if leg == X86}
     for dpr, seed in sorted(arm ^ x86):
@@ -88,16 +89,20 @@ def diff(g, visits: dict, exceptions: dict, allow: list) -> dict:
                 out["gate"].append((where, key, state))
             elif g.matching(allow, key):
                 out["allow"].append((where, key, state))
-            elif va == vx:
-                out["equal"] += 1
             else:
-                out["fail"].append((where, key, state))
+                space = key.split(".")[0]
+                out["checked"][space] = out["checked"].get(space, 0) + 1
+                if va == vx:
+                    out["equal"] += 1
+                else:
+                    out["fail"].append((where, key, state))
     return out
 
 
 def report(result: dict) -> None:
     print("leaf diff %s against %s: %d visits, %d checked leaves equal, %d failures"
           % (ARM, X86, result["visits"], result["equal"], len(result["fail"])))
+    print("checked leaves by namespace: " + ", ".join("%s %d" % row for row in sorted(result["checked"].items())))
     for title, rows in (("allowed (gate excuses on every leg)", result["gate"]),
                         ("allowed (--allow)", result["allow"]),
                         ("FAILED (checked)", result["fail"])):
@@ -124,12 +129,14 @@ def selftest(wrapper: Path) -> int:
     img = lambda px: {"w": 2, "h": 1, "enc": "rgba8", "data": base64.b64encode(bytes(px)).decode()}
     base = {"surface": {"document": {"hasFocus": False}, "audio": {"sum": 1.5}},
             "control": {"webgl1": img([1] * 8), "rects": img([9] * 8)},
-            "diag": {"webgl": "llvmpipe"}}
+            "text": {"canvas": {"x": img([5] * 8)}},
+            "diag": {"webgl": "llvmpipe"}, "ab": {"poison": {"font": "none"}}}
     allow = [{"keys": ["control.webgl1", "control.webgl2"], "why": "test"}]
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         exc = tmp / "exceptions.json"
-        exc.write_text(json.dumps({"identity": [], "noise": [], "network": [], "known_defects": [],
+        exc.write_text(json.dumps({"identity": [], "noise": [], "network": [],
+                                   "known_defects": [{"keys": ["text.canvas.*"], "why": "test"}],
                                    "measurement": [{"keys": ["surface.document.hasFocus"], "why": "test"}]}))
         exceptions = g.load_exceptions(exc)
 
@@ -152,8 +159,12 @@ def selftest(wrapper: Path) -> int:
         focus = case(lambda i: i["surface"]["document"].update(hasFocus=True))
         diag = case(lambda i: i["diag"].update(webgl="other"))
         one_sided = case(lambda i: i["surface"]["audio"].update(extra=1))
+        ab = case(lambda i: i["ab"]["poison"].update(font="host"))
+        known = case(lambda i: i["text"]["canvas"].update(x=img([5, 5, 5, 5, 5, 5, 6, 5])))
         cases = [
-            ("equal inputs pass", not equal["fail"] and equal["equal"] == 2),
+            ("equal inputs pass", not equal["fail"] and equal["equal"] == 3),
+            ("the checked leaves are counted by namespace, the excused and allowed ones left out",
+             equal["checked"] == {"control": 1, "surface": 1, "text": 1}),
             ("a differing checked key fails, with its pixels",
              keys(checked["fail"]) == ["control.rects"]
              and "1 of 2 pixels differ, max channel delta 2, first at (1,0)" in checked["fail"][0][2]),
@@ -164,6 +175,11 @@ def selftest(wrapper: Path) -> int:
             ("a diag. key that differs is ignored and not listed",
              not diag["fail"] and not any(k.startswith("diag.") for r in ("gate", "allow") for k in keys(diag[r]))),
             ("a key on one side only fails", keys(one_sided["fail"]) == ["surface.audio.extra"]),
+            ("an ab. key that differs is ignored and not listed",
+             not ab["fail"] and ab["equal"] == 3
+             and not any(k.startswith("ab.") for r in ("gate", "allow") for k in keys(ab[r]))),
+            ("a differing known_defects key fails: the gate's excuse against Windows is not one here",
+             keys(known["fail"]) == ["text.canvas.x"] and known["checked"]["text"] == 1),
         ]
     for name, ok in cases:
         print(("ok    " if ok else "FAIL  ") + name)
