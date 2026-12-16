@@ -1,3 +1,31 @@
+diff --git a/gfx/gl/GLContextProviderEGL.cpp b/gfx/gl/GLContextProviderEGL.cpp
+index 728fa98356..0c0ae2ebf2 100644
+--- a/gfx/gl/GLContextProviderEGL.cpp
++++ b/gfx/gl/GLContextProviderEGL.cpp
+@@ -70,6 +70,10 @@
+ #include "nsIWidget.h"
+ #include "nsThreadUtils.h"
+ 
++#if defined(MOZ_WIDGET_GTK) && defined(__aarch64__)
++#  include "StealthOwnGL.h"  // the linux-arm64 leg: StealthOwnGLRequired(), below
++#endif
++
+ #if defined(MOZ_WIDGET_GTK)
+ #  include "mozilla/widget/GtkCompositorWidget.h"
+ #  if defined(MOZ_WAYLAND)
+@@ -1220,6 +1224,12 @@ RefPtr<GLContextEGL> GLContextEGL::CreateWithoutSurface(
+   preferGles = true;
+ #else
+   preferGles = StaticPrefs::gfx_egl_prefer_gles_enabled_AtStartup();
++#  if defined(MOZ_WIDGET_GTK) && defined(__aarch64__)
++  // The linux-arm64 leg: Mozilla prefers GLES on aarch64 GTK alone (gfx.egl.prefer-gles.enabled),
++  // so WebGL's own llvmpipe was asked for another GL than on x86_64. With the engine on, the
++  // GL x86_64 asks for.
++  if (StealthOwnGLRequired()) preferGles = false;
++#  endif
+ #endif  // defined(MOZ_WIDGET_ANDROID)
+   RefPtr<GLContextEGL> gl = WithUseGles(preferGles);
+ #if !defined(MOZ_WIDGET_ANDROID)
 diff --git a/scripts/ci/lavapipe/0010-gallivm-aarch64-fixed-profile.patch b/scripts/ci/lavapipe/0010-gallivm-aarch64-fixed-profile.patch
 new file mode 100644
 index 0000000000..e4f280dfaa
