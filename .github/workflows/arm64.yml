@@ -843,3 +843,111 @@ jobs:
       arm64_run_id: ${{ needs.plan.outputs.arm64_run_id || github.run_id }}
       wrapper_ref: ${{ needs.plan.outputs.wrapper_ref }}
       core_ref: ${{ needs.plan.outputs.core_ref }}
+
+  # kind=release: the fork release, this run's arm64 archive with a seal that is upstream's
+  # firefox-73 seal plus the arm64 entry, its source_commit the open tree's commit this run
+  # built. Only after the gate, the host gate, the leaf diff and both harnesses are green.
+  publish:
+    needs: [plan, build, gate, lavapipe-harness, fft-harness]
+    if: needs.plan.outputs.kind == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: { contents: write, actions: read }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      SEAL_TAG: ${{ needs.plan.outputs.seal_tag }}
+    steps:
+      - name: The series (this repository, this commit)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { path: .series, fetch-depth: 1 }
+      - name: The source tree in _src, the Mozilla tag with our series applied (for scripts/make_seal.py)
+        shell: bash
+        run: python3 .series/tools/engine.py materialize --into _src
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.11' }
+      - name: This run's asset-linux-arm64
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: asset-linux-arm64, path: run }
+      - name: This run's commits-linux-arm64
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: commits-linux-arm64, path: run }
+      - name: This run's host-gate-report
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: host-gate-report, path: run }
+      - name: This run's leaf-diff-report
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: leaf-diff-report, path: run }
+      - name: Upstream's release of the tag
+        run: |
+          gh release download "$SEAL_TAG" -R oss-invisible/firefox_antidetect_patch -D up \
+            -p seal.json -p series-commit.txt \
+            -p '*-linux-x86_64.tar.gz' -p '*-win-x86_64.zip'
+          ls -la run up
+      - name: Every file of this run is there, and the build is of upstream's open tree
+        run: |
+          set -euo pipefail
+          # exceptions.diff is the one-line WebGL change, never empty: arm64-gate.yml stops on any other.
+          for f in firefox-159.0-stealth-linux-arm64.tar.gz source-commit.txt source-tree.txt fork-commit.txt host-gate.txt leaf-diff.txt exceptions.diff; do
+            [ -s "run/$f" ] || { echo "ERROR: run/$f missing or empty"; exit 1; }
+          done
+          [ "$(cat run/fork-commit.txt)" = "$GITHUB_SHA" ] || { echo "ERROR: fork-commit.txt is not this run's commit"; exit 1; }
+          # The build's tree is the series without its closed directories (UPSTREAM.json exported_tree_open). Its commit
+          # is not upstream's source commit, which holds the closed files, so the tree is what is compared.
+          OPEN="$(python3 -c 'import json;print(json.load(open(".series/UPSTREAM.json"))["exported_tree_open"])')"
+          [ "$(cat run/source-tree.txt)" = "$OPEN" ] || { echo "ERROR: source-tree.txt $(cat run/source-tree.txt) is not exported_tree_open $OPEN"; exit 1; }
+          grep -qxE '[0-9a-f]{40}' run/source-commit.txt || { echo "ERROR: source-commit.txt is not a full commit id"; exit 1; }
+      - name: The seal, by upstream's make_seal.py, and equal to upstream's but for the arm64 entry and the source commit
+        run: |
+          set -euo pipefail
+          mkdir dl
+          cp up/*-linux-x86_64.tar.gz up/*-win-x86_64.zip run/firefox-159.0-stealth-linux-arm64.tar.gz dl/
+          python3 _src/scripts/make_seal.py --tag "$SEAL_TAG" --assets dl \
+            --source-commit-file run/source-commit.txt --series-commit-file up/series-commit.txt \
+            --playwright-range _src/browser/config/stealth_playwright_range.txt \
+            -o seal.json
+          cat seal.json
+          python3 -I - <<'PY'
+          import json, sys
+          ours, theirs = (json.load(open(p)) for p in ("seal.json", "up/seal.json"))
+          arm = "firefox-159.0-stealth-linux-arm64.tar.gz"
+          extra = sorted(set(ours["assets"]) - set(theirs["assets"]))
+          if extra != [arm]:
+              sys.exit("seal: extra assets %r, expected only %s" % (extra, arm))
+          entry = ours["assets"].pop(arm)
+          built = open("run/source-commit.txt").read().strip()
+          if ours.pop("source_commit") != built:
+              sys.exit("seal: source_commit is not this run's source-commit.txt %s" % built)
+          theirs.pop("source_commit")
+          if json.dumps(ours, sort_keys=True) != json.dumps(theirs, sort_keys=True):
+              sys.exit("seal: differs from upstream's beyond the arm64 entry and source_commit")
+          if (entry["platform"], entry["arch"]) != ("linux", "arm64"):
+              sys.exit("seal: the arm64 entry is %r" % entry)
+          x86 = [a for a in theirs["assets"].values() if (a["platform"], a["arch"]) == ("linux", "x86_64")]
+          if len(x86) != 1 or entry["build_id"] != x86[0]["build_id"]:
+              sys.exit("seal: arm64 build_id %s is not linux-x86_64's %r" % (entry["build_id"], [a["build_id"] for a in x86]))
+          print("seal: upstream's %s seal plus %s, source_commit %s" % (theirs["tag"], arm, built))
+          PY
+      - name: Publish the release
+        run: |
+          set -euo pipefail
+          mkdir rel
+          cp run/firefox-159.0-stealth-linux-arm64.tar.gz run/fork-commit.txt run/source-commit.txt run/source-tree.txt \
+            run/host-gate.txt run/leaf-diff.txt run/exceptions.diff up/series-commit.txt seal.json rel/
+          # The jobs' logs expire with the run; the release keeps them.
+          for job in host-gate leaf-diff; do
+            # filter=all: on a rerun of publish alone, the gate's jobs belong to an earlier attempt.
+            id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all" \
+              --jq ".jobs[] | select(.name == \"gate / $job\") | [.run_attempt, .id] | @tsv" | sort -n | tail -1 | cut -f2)"
+            [ -n "$id" ] || { echo "ERROR: no job 'gate / $job' in this run"; exit 1; }
+            curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" -o "rel/$job.log"
+            [ -s "rel/$job.log" ] || { echo "ERROR: the $job job's log is empty"; exit 1; }
+          done
+          (cd rel && sha256sum -- * > checksums.txt && cat checksums.txt)
+          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          printf 'linux-arm64 engine for upstream tag %s (oss-invisible/firefox_antidetect_patch), built and gated in %s.\nBuilt from the open tree (exported_tree_open %s, commit %s: source_commit in seal.json) with arm64/patches (0005 drops the closed gfx/idwr) at fork commit %s.\nSee README.md for what it covers.\n' \
+            "$SEAL_TAG" "$RUN_URL" "$(cat run/source-tree.txt)" "$(cat run/source-commit.txt)" "$GITHUB_SHA" > notes.md
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$TAG" --notes-file notes.md rel/*
