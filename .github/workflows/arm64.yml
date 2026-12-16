@@ -98,6 +98,13 @@ jobs:
           if [ "$KIND" = release ] && [ "$RELEASE_TAG" != "$SEAL_TAG-arm64" ]; then
             echo "ERROR: the release of $SEAL_TAG's engine is $SEAL_TAG-arm64, not '$RELEASE_TAG'"; exit 1
           fi
+          # A release is cut once: with the tag there, `gh release create` fails after the whole run, or leaves the release on the tag's old commit.
+          if [ "$KIND" = release ]; then
+            EXISTING="$(git ls-remote --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/$RELEASE_TAG")"
+            if [ -n "$EXISTING" ]; then
+              echo "ERROR: the tag $RELEASE_TAG is already on $GITHUB_REPOSITORY: $EXISTING"; exit 1
+            fi
+          fi
           if [ "$KIND" = release ] && [ -n "$ARM64_RUN_ID" ]; then
             echo "ERROR: kind=release publishes this run's own build: arm64_run_id must be empty"; exit 1
           fi
@@ -897,7 +904,8 @@ jobs:
           # is not upstream's source commit, which holds the closed files, so the tree is what is compared.
           OPEN="$(python3 -c 'import json;print(json.load(open(".series/UPSTREAM.json"))["exported_tree_open"])')"
           [ "$(cat run/source-tree.txt)" = "$OPEN" ] || { echo "ERROR: source-tree.txt $(cat run/source-tree.txt) is not exported_tree_open $OPEN"; exit 1; }
-          grep -qxE '[0-9a-f]{40}' run/source-commit.txt || { echo "ERROR: source-commit.txt is not a full commit id"; exit 1; }
+          # materialize commits with fixed dates and identity: the commit it makes here is the one the build recorded.
+          [ "$(cat run/source-commit.txt)" = "$(git -C _src rev-parse HEAD)" ] || { echo "ERROR: source-commit.txt $(cat run/source-commit.txt) is not the open tree's commit $(git -C _src rev-parse HEAD)"; exit 1; }
       - name: The seal, by upstream's make_seal.py, and equal to upstream's but for the arm64 entry and the source commit
         run: |
           set -euo pipefail
