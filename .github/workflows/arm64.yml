@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: 0BSD
-# The fork's linux-arm64 engine at firefox-58: the tree upstream builds, plus arm64/patches,
-# built on GitHub's arm64 runner with release.yml's hosted steps, then gated beside
-# upstream's own x86 archives (arm64-gate.yml). The build job's steps are copied from
-# firefox-58's release.yml and stay upstream's.
+# The fork's linux-arm64 engine at firefox-73: upstream's open tree (the series without its
+# closed gfx/idwr), plus arm64/patches, built on GitHub's arm64 runner, then gated beside
+# upstream's own x86 archives (arm64-gate.yml). The build job's steps are firefox-73's
+# release.yml's and stay upstream's; the steps a hosted runner needs and upstream's node
+# does not (disk, swap, apt) are firefox-58's.
 name: arm64
 
 on:
@@ -18,19 +19,19 @@ on:
         options: [candidate, release]
         default: candidate
       release_tag:
-        description: 'kind=release only: the fork release to publish, e.g. firefox-58-arm64'
+        description: 'kind=release only: the fork release to publish, e.g. firefox-73-arm64'
         default: ''
       compile_cache:
         type: choice
-        options: ['gha', 'off']
-        default: 'gha'
+        options: ['disk', 'off']
+        default: 'disk'
       arm64_run_id:
         description: 'gate only: a candidate run of this workflow, under 7 days old, whose asset-linux-arm64 to gate; the build is skipped'
         default: ''
       core_ref:
-        default: 'v58.56.0'
+        default: 'v73.87.0'
       wrapper_ref:
-        default: 'v0.47.1'
+        default: 'v0.63.1'
 
 concurrency:
   group: ${{ github.event_name == 'push' && format('arm64-push-{0}', github.ref) || format('arm64-run-{0}', github.run_id) }}
@@ -68,6 +69,11 @@ jobs:
         run: |
           python3 scripts/ci/test_ci.py
           python3 scripts/test_upstream_toolchain.py
+          # check reads main's budgets from origin/main. The fork's main is not upstream's, so main here is the tag this branch merges;
+          # upstream is public, and the second form asks without the checkout's token header.
+          UP=https://github.com/oss-invisible/firefox_antidetect_patch
+          git -C .series fetch --no-tags --depth=1 "$UP" '+refs/tags/firefox-73:refs/remotes/origin/main' \
+            || git -c http.https://github.com/.extraheader= -C .series fetch --no-tags --depth=1 "$UP" '+refs/tags/firefox-73:refs/remotes/origin/main'
           python3 .series/tools/engine.py check
       - name: Plan
         id: plan
@@ -85,9 +91,9 @@ jobs:
           if [ "$KIND" = release ] && [ -z "$RELEASE_TAG" ]; then
             echo "ERROR: kind=release needs a release_tag"; exit 1
           fi
-          SEAL_TAG=firefox-58
-          if [ "$KIND" = release ] && [ "$GITHUB_REF" != refs/heads/arm64 ]; then
-            echo "ERROR: kind=release publishes from the arm64 branch only, not $GITHUB_REF"; exit 1
+          SEAL_TAG=firefox-73
+          if [ "$KIND" = release ] && [ "$GITHUB_REF" != refs/heads/arm64-73 ]; then
+            echo "ERROR: kind=release publishes from the arm64-73 branch only, not $GITHUB_REF"; exit 1
           fi
           if [ "$KIND" = release ] && [ "$RELEASE_TAG" != "$SEAL_TAG-arm64" ]; then
             echo "ERROR: the release of $SEAL_TAG's engine is $SEAL_TAG-arm64, not '$RELEASE_TAG'"; exit 1
@@ -109,136 +115,54 @@ jobs:
             echo "kind=$KIND"
             echo "tag=$RELEASE_TAG"
             echo "seal_tag=$SEAL_TAG"
-            echo "compile_cache=${COMPILE_CACHE:-gha}"
+            echo "compile_cache=${COMPILE_CACHE:-disk}"
             echo "gtests=false"
             echo "gtest_filter="
-            echo "core_ref=${CORE_REF:-v58.56.0}"
-            echo "wrapper_ref=${WRAPPER_REF:-v0.47.1}"
+            echo "core_ref=${CORE_REF:-v73.87.0}"
+            echo "wrapper_ref=${WRAPPER_REF:-v0.63.1}"
             echo "build_date=$BUILD_DATE"
             echo "arm64_run_id=$ARM64_RUN_ID"
             echo "matrix=$MATRIX"
           } | tee -a "$GITHUB_OUTPUT"
 
-  # WebGPU's Vulkan driver for linux-arm64 (scripts/ci/lavapipe_build.py), as upstream's
-  # linux-x86_64 leg builds its own. A job of its own, before the build: LLVM and Mesa cold
-  # beside a cold build on a hosted runner's 4 cores would pass the build job's limit. It
-  # configures only to get the clang and sysroot the build bootstraps.
-  lavapipe:
-    name: lavapipe-${{ matrix.leg }}
-    needs: [plan]
+  # The Python packages of the build job: upstream's three py-deps calls (release.yml), their
+  # wheelhouses made on the arm64 runner by the fork's copy of py-deps.yml (arm64-py-deps.yml).
+  py-deps-build-core:
+    needs: plan
     if: needs.plan.outputs.arm64_run_id == ''
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 350
+    uses: ./.github/workflows/arm64-py-deps.yml
     permissions: { contents: read }
-    env:
-      CI_LEG: ${{ matrix.leg }}
-      CARGO_HOME: /home/runner/.cargo
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    steps:
-      - name: The runner at the start
-        run: |
-          { nproc; free -g; df -h; } | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: apt - network timeouts and retries
-        if: runner.environment == 'github-hosted'
-        run: |
-          printf '%s\n' 'Acquire::http::Timeout "60";' 'Acquire::https::Timeout "60";' 'Acquire::Retries "5";' \
-            | sudo tee /etc/apt/apt.conf.d/80-ci-network >/dev/null
-      - name: Free disk
-        if: runner.environment == 'github-hosted'
-        run: |
-          # The build job's cleanup, without its swap: the tree, the toolchain, LLVM and Mesa.
-          sudo rm -rf \
-            /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android \
-            /usr/local/share/boost /usr/share/swift /usr/local/share/powershell \
-            /usr/local/lib/node_modules /opt/microsoft \
-            "${AGENT_TOOLSDIRECTORY:-/opt/hostedtoolcache}" 2>/dev/null || true
-          sudo docker image prune --all --force 2>/dev/null || true
-          df -h / | tail -1
-      - name: Python for the series tool
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with: { python-version: '3.12' }
-      - name: The series (this repository, this commit)
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with: { path: .series, fetch-depth: 1 }
-      - name: The source tree, the Mozilla tag with our series applied (tools/engine.py)
-        shell: bash
-        env:
-          GIT_CONFIG_COUNT: '2'
-          GIT_CONFIG_KEY_0: core.splitIndex
-          GIT_CONFIG_VALUE_0: 'true'
-          GIT_CONFIG_KEY_1: checkout.workers
-          GIT_CONFIG_VALUE_1: '0'
-        run: python .series/tools/engine.py materialize --into .
-      - name: The fork's overlay
-        run: bash .series/arm64/apply.sh .
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with: { python-version: '3.11' }
-      - name: Install Linux build tools
-        if: runner.environment == 'github-hosted'
-        timeout-minutes: 20
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y util-linux binutils ${{ matrix.extra_pkgs }}
-          # lavapipe's, the list scripts/ci/node_bootstrap.sh gives upstream's node
-          sudo apt-get install -y cmake ninja-build bison flex patchelf glslang-tools pkg-config
-      - name: Rust, the retail's release for this tree
-        run: |
-          RUST="$(python3 scripts/upstream_toolchain.py --leg ${{ matrix.leg }} rust-version)"
-          rustup toolchain install "$RUST" --profile minimal --target ${{ matrix.rust_target }}
-          rustup default "$RUST"
-          rustc --version
-      - name: The CI's .mozconfig, in layers
-        run: python3 scripts/ci mozconfig --leg "$CI_LEG" --compile-cache off
-      - name: The toolchain the build bootstraps (clang and sysroot)
-        timeout-minutes: 60
-        run: |
-          ./mach configure
-          ls ~/.mozbuild
-          ~/.mozbuild/clang/bin/clang --version
-          test -d ~/.mozbuild/sysroot-aarch64-linux-gnu
-      - name: WebGPU's Vulkan driver - its inputs
-        id: lavapipe-key
-        run: echo "key=lavapipe-${{ matrix.leg }}-$(python3 scripts/ci/lavapipe_build.py --key --clang "$HOME/.mozbuild/clang")" | tee -a "$GITHUB_OUTPUT"
-      - name: WebGPU's Vulkan driver - built before
-        id: lavapipe-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/lavapipe
-          key: ${{ steps.lavapipe-key.outputs.key }}
-      - name: WebGPU's Vulkan driver - build
-        # A library restored under its key is used as it is (lavapipe_build.py's cached()).
-        run: |
-          python3 scripts/ci/lavapipe_build.py --out "$HOME/.cache/lavapipe" \
-            --clang "$HOME/.mozbuild/clang" --sysroot "$HOME/.mozbuild/sysroot-aarch64-linux-gnu" --jobs 4
-          cat "$HOME/.cache/lavapipe/VERSION.json"
-          readelf -d "$HOME/.cache/lavapipe/libvulkan_lvp.so" | grep -E 'NEEDED|SONAME'
-      # From any branch: the key is the library's inputs, and the entry is small.
-      - name: WebGPU's Vulkan driver - keep it
-        if: steps.lavapipe-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/lavapipe
-          key: ${{ steps.lavapipe-key.outputs.key }}
-      - name: Upload the driver
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: lavapipe-${{ matrix.leg }}
-          path: |
-            ~/.cache/lavapipe/libvulkan_lvp.so
-            ~/.cache/lavapipe/VERSION.json
-          if-no-files-found: error
-          retention-days: 7
-      - name: The runner at the end
-        if: always()
-        run: |
-          { free -g; df -h /; } | tee -a "$GITHUB_STEP_SUMMARY"
+    with:
+      name: build-core
+      python: "3.11"
+      lock: scripts/ci/locks/core-checks.txt
+      core_ref: ${{ needs.plan.outputs.core_ref }}
+      runners: '["ubuntu-24.04-arm"]'
+  py-deps-build-mach:
+    needs: plan
+    if: needs.plan.outputs.arm64_run_id == ''
+    uses: ./.github/workflows/arm64-py-deps.yml
+    permissions: { contents: read }
+    with:
+      name: build-mach
+      python: "3.11"
+      lock: scripts/ci/locks/mach.txt
+      extra_locks: scripts/ci/locks/taskgraph.txt
+      runners: '["ubuntu-24.04-arm"]'
+  py-deps-build-lavapipe:
+    needs: plan
+    if: needs.plan.outputs.arm64_run_id == ''
+    uses: ./.github/workflows/arm64-py-deps.yml
+    permissions: { contents: read }
+    with:
+      name: build-lavapipe
+      python: "3.11"
+      lock: scripts/ci/locks/lavapipe.txt
+      runners: '["ubuntu-24.04-arm"]'
 
   build:
     name: build-${{ matrix.leg }}
-    needs: [plan, lavapipe]
+    needs: [plan, py-deps-build-core, py-deps-build-mach, py-deps-build-lavapipe]
     if: needs.plan.outputs.arm64_run_id == ''
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 350
@@ -333,10 +257,9 @@ jobs:
           cat /proc/swaps
           FILE_MB="$(awk -v f="$SWAPFILE" '$1==f{print int($3/1024)}' /proc/swaps)"
           [ "${FILE_MB:-0}" -ge 32000 ] || { echo "ERROR: only ${FILE_MB:-0} MB of swap file"; exit 1; }
-
       - name: Python for the series tool
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with: { python-version: '3.12' }
+        with: { python-version: '3.12.16', check-latest: false }
       - name: The series (this repository, this commit)
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { path: .series, fetch-depth: 1 }
@@ -366,8 +289,11 @@ jobs:
       - name: Source commit
         shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = 781d4239e5ca561104c2fce593cae12972dbcacd
+          # The open tree: what materialize commits without the closed directories (UPSTREAM.json exported_tree_open). The overlay is not committed.
+          test "$(git rev-parse 'HEAD^{tree}')" = "$(python3 -c 'import json;print(json.load(open(".series/UPSTREAM.json"))["exported_tree_open"])')"
+          if git cat-file -e HEAD:gfx/idwr 2>/dev/null; then echo "ERROR: the tree has the closed gfx/idwr"; exit 1; fi
           git rev-parse HEAD > source-commit.txt && cat source-commit.txt
+          git rev-parse 'HEAD^{tree}' > source-tree.txt && cat source-tree.txt
           echo "${{ github.sha }}" > fork-commit.txt && cat fork-commit.txt
       - name: Upload the commits
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -375,12 +301,13 @@ jobs:
           name: commits-${{ matrix.leg }}
           path: |
             source-commit.txt
+            source-tree.txt
             fork-commit.txt
           if-no-files-found: error
           retention-days: 7
       - name: Compile cache - restore this leg's last one
         id: cache-restore
-        if: needs.plan.outputs.compile_cache == 'gha'
+        if: needs.plan.outputs.compile_cache == 'disk'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sccache-ci
@@ -388,7 +315,7 @@ jobs:
           restore-keys: sccache-${{ matrix.leg }}-
       - name: Compile cache - restore again if the first brought nothing
         id: cache-restore-again
-        if: needs.plan.outputs.compile_cache == 'gha' && steps.cache-restore.outputs.cache-matched-key == ''
+        if: needs.plan.outputs.compile_cache == 'disk' && steps.cache-restore.outputs.cache-matched-key == ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sccache-ci
@@ -397,14 +324,44 @@ jobs:
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with: { python-version: '3.11' }
+        with: { python-version: '3.11.18', check-latest: false }
+      - name: The wheelhouse of the run's py-deps-build-core job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: py-deps-build-core-linux
+          path: ${{ runner.temp }}/py-deps-core
+      - name: The wheelhouse of the run's py-deps-build-mach job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: py-deps-build-mach-linux
+          path: ${{ runner.temp }}/py-deps-mach
+      - name: The wheelhouse of the run's py-deps-build-lavapipe job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: py-deps-build-lavapipe-linux
+          path: ${{ runner.temp }}/py-deps-lavapipe
+      - name: Python packages - the wheelhouses install on this Python, and pip reads no index from here on
+        shell: bash
+        run: |
+          for house in core mach lavapipe; do
+            python3 -m pip install --quiet --dry-run --no-index --find-links "$RUNNER_TEMP/py-deps-$house" --require-hashes -r "$RUNNER_TEMP/py-deps-$house/lock.txt"
+          done
+          # the extra locks of a wheelhouse (the mach house also holds the taskgraph site's lock), each proved on its own
+          for extra in "$RUNNER_TEMP"/py-deps-mach/lock-*.txt; do
+            [ -e "$extra" ] || { echo "ERROR: no extra lock in the mach wheelhouse"; exit 1; }
+            python3 -m pip install --quiet --dry-run --no-index --find-links "$RUNNER_TEMP/py-deps-mach" --require-hashes -r "$extra"
+          done
+          {
+            echo "PIP_NO_INDEX=1"
+            echo "PIP_FIND_LINKS=$RUNNER_TEMP/py-deps-mach"
+            echo "UV_NO_INDEX=1"
+            echo "UV_FIND_LINKS=$RUNNER_TEMP/py-deps-mach"
+          } >> "$GITHUB_ENV"
 
       - name: Install the invisible_core the page-surface gate asks for its branding
-        env:
-          CORE_REF: ${{ needs.plan.outputs.core_ref }}
         run: |
-          python3 -m pip install --quiet \
-            "git+https://github.com/feder-cr/invisible_core@$CORE_REF"
+          python3 -m pip install --quiet --no-index --find-links "$RUNNER_TEMP/py-deps-core" --require-hashes -r "$RUNNER_TEMP/py-deps-core/lock.txt"
+          python3 -m pip install --quiet --no-index --no-deps --find-links "$RUNNER_TEMP/py-deps-core" invisible_core
           python3 -c "from importlib.metadata import version; print('core asked for the branding:', version('invisible-core'))"
           ( cd scripts && python3 -c "import validate_release; print('branding it declares:', validate_release.declared_branding())" )
 
@@ -423,22 +380,22 @@ jobs:
           rustc --version
 
       - name: Compile cache - the sccache binary, if built before
-        if: needs.plan.outputs.compile_cache == 'gha'
+        if: needs.plan.outputs.compile_cache == 'disk'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sccache-bin
           # The node's binary has an entry of its own, even on the same Ubuntu as GitHub's runners. Compile hits do not depend on it: neither sccache's version nor
           # its path enters their key.
-          key: sccache-bin-${{ runner.os }}-${{ runner.arch }}${{ runner.environment != 'github-hosted' && '-node' || '' }}-v0.18.0-${{ hashFiles('scripts/ci/sccache/*.patch') }}
+          key: sccache-bin-${{ runner.os }}-${{ runner.arch }}${{ runner.environment != 'github-hosted' && '-node' || '' }}-v0.18.0-${{ hashFiles('scripts/ci/sccache/*.patch', 'scripts/ci/sccache_build.py') }}
       - name: Compile cache - build the one sccache this build uses
-        if: needs.plan.outputs.compile_cache == 'gha'
+        if: needs.plan.outputs.compile_cache == 'disk'
         shell: bash
         run: |
           SCCACHE_PATH="$(python3 scripts/ci sccache-build --tag v0.18.0 --patches scripts/ci/sccache --out "$HOME/.cache/sccache-bin")"
           "$SCCACHE_PATH" --version
           echo "SCCACHE_PATH=$SCCACHE_PATH" >> "$GITHUB_ENV"
       - name: Compile cache - sccache keeps it on the runner's disk
-        if: needs.plan.outputs.compile_cache == 'gha'
+        if: needs.plan.outputs.compile_cache == 'disk'
         run: |
           {
             echo "SCCACHE_DIR=$HOME/.cache/sccache-ci"
@@ -450,7 +407,7 @@ jobs:
             echo "SCCACHE_IDLE_TIMEOUT=0"
           } >> "$GITHUB_ENV"
       - name: Compile cache - what this build starts from
-        if: needs.plan.outputs.compile_cache == 'gha'
+        if: needs.plan.outputs.compile_cache == 'disk'
         shell: bash
         env:
           FIRST: ${{ steps.cache-restore.outputs.cache-matched-key }}
@@ -470,7 +427,7 @@ jobs:
           COMPILE_CACHE: ${{ needs.plan.outputs.compile_cache }}
         run: |
           rm -f mozconfig
-          if [ "$COMPILE_CACHE" = "gha" ]; then
+          if [ "$COMPILE_CACHE" = "disk" ]; then
             test -x "$SCCACHE_PATH" || { echo "ERROR: no sccache at SCCACHE_PATH=$SCCACHE_PATH"; exit 1; }
           fi
           python3 scripts/ci mozconfig --leg "$CI_LEG" --compile-cache "$COMPILE_CACHE"
@@ -486,24 +443,24 @@ jobs:
           # compile and sccache-misses.txt came out empty on every run. The one module that
           # says hit or miss, into this step's log; nothing else of sccache's debug.
           SCCACHE_LOG: ${{ matrix.node && 'sccache::compiler::compiler=debug' || '' }}
-        # ⛔ Un tetto sul PASSO, non solo sul job. Il 2026-08-26 la gamba
-        # win-x86_64 si e' piantata sul download del toolchain Microsoft che
-        # `--enable-bootstrap` fa a inizio build: nessuna riga emessa per oltre
-        # tre ore, con il contatore di mach fermo a 0:29. Senza questo tetto la
-        # corsa avrebbe consumato le 6 ore del job prima di arrendersi, e il
-        # guasto si riconosce solo aprendo il log e notando che il contatore non
-        # si muove - cioe' a mano.
-        # 180 minuti sono il 48% sopra la piu' lenta build riuscita mai
-        # osservata su questa gamba (121 min il 2026-08-26; 105 e 106 il
-        # 2026-08-17), quindi non uccide una build lenta ma vera. Quando scatta,
-        # il job risulta FALLITO invece che appeso. Si rilancia la corsa intera, che
-        # accende un nodo nuovo: `rerun-failed-jobs` non puo' (vedi `rerun-refused`).
+        # A ceiling on the STEP, not only on the job. On 2026-08-26 the
+        # win-x86_64 leg hung on the download of the Microsoft toolchain that
+        # `--enable-bootstrap` does at the start of the build: no line emitted for over
+        # three hours, with mach's counter stuck at 0:29. Without this ceiling the
+        # run would have used up the job's 6 hours before giving up, and the
+        # fault is recognised only by opening the log and noticing that the counter
+        # does not move - that is, by hand.
+        # 180 minutes are 48% above the slowest successful build ever
+        # observed on this leg (121 min on 2026-08-26; 105 and 106 on
+        # 2026-08-17), so it does not kill a slow but real build. When it fires,
+        # the job is FAILED instead of hung. A new run turns on a new node:
+        # `rerun-failed-jobs` cannot (see `rerun-refused`).
         #
-        # --keep-going: una corsa che fallisce riporta TUTTI gli errori di
-        # compilazione della gamba, non solo i primi. Senza, make si ferma al
-        # primo e ogni corsa da 1-2 ore ne mostra uno o due, che e' il modo piu'
-        # lento di portare la pila su una versione nuova. Su una build che
-        # riesce non cambia niente.
+        # --keep-going: a run that fails reports ALL the compilation errors of
+        # the leg, not only the first ones. Without it, make stops at the
+        # first and every 1-2 hour run shows one or two, which is the slowest
+        # way to bring the stack to a new version. On a build that
+        # succeeds nothing changes.
         # The disk too: the Windows leg of run 40466778026 stopped logging after
         # 86 of its 175 minutes with memory at 3 of 16 GB, and the runner never
         # answered again - the pattern of a full disk, which the next run will
@@ -537,21 +494,32 @@ jobs:
           fi
           # The PGO profile is an input and nothing may move it (scripts/ci/input_watch.py):
           # run 40619608072 found its mtime 18 minutes into this step, and cargo
-          # rebuilt gkrust for it in the symbols step.
+          # rebuilt gkrust for it in the symbols step. EVERY leg of this job compiles with Mozilla's PGO profile, a candidate and a release alike
+          # (scripts/ci/mozconfig.py, the toolchain layer; there is no leg and no kind that builds without one), so a missing profile is red here,
+          # and the verifies below are never skipped for want of the file.
           PROFILE="$HOME/pgo/merged.profdata"
-          if [ -f "$PROFILE" ]; then python3 scripts/ci input-watch --file "$PROFILE" --log inputwatch.log & fi
+          [ -f "$PROFILE" ] || { echo "::error::the PGO profile $PROFILE is not there: every leg compiles with it (the toolchain layer of the mozconfig), so a leg without it is red, not unwatched"; exit 1; }
+          python3 scripts/ci input-watch --file "$PROFILE" --log inputwatch.log &
           # On the node the link goes on while the steps below use the machine: this step
           # ends with the compiles, the next ones save, `Build - the link` takes the result.
           if [ "${{ matrix.node }}" = "true" ]; then
             python3 scripts/ci/background.py start build -- python3 scripts/ci phase build -- ./mach build --keep-going
             python3 scripts/ci/background.py until-compiled build
+            # The link of the gtests' libxul (one thread, full LTO, 20 min on Windows) is independent of the browser's
+            # (one thread, 12 min): beside it, not after the package. Measured on 43176569993: 12.3 + 19.7 min in a row on a
+            # node of 24 cores that was 88% idle. The two meet in `Build - the link`; the package waits for both.
+            if [ "${{ needs.plan.outputs.gtests }}" = "true" ]; then
+              python3 scripts/ci/background.py start gtest -- python3 scripts/ci phase gtest -- ./mach build --keep-going recurse_gtest
+            fi
           else
             python3 scripts/ci phase build -- ./mach build --keep-going
-            if [ -f "$PROFILE" ]; then python3 scripts/ci input-watch --file "$PROFILE" --log inputwatch.log --verify --strict; fi
+            [ -f "$PROFILE" ] || { echo "::error::the PGO profile $PROFILE is not there: every leg compiles with it (the toolchain layer of the mozconfig), so a leg without it is red, not unwatched"; exit 1; }
+            python3 scripts/ci input-watch --file "$PROFILE" --log inputwatch.log --verify --strict
           fi
       - name: Compile cache - is this leg's upload worth it
         id: cache-worth
-        if: "!cancelled() && needs.plan.outputs.compile_cache == 'gha'"
+        if: "!cancelled() && needs.plan.outputs.compile_cache == 'disk'"
+        # continue-on-error: a cache decision, not a test (without its answer the cache is saved, as before it existed)
         continue-on-error: true
         timeout-minutes: 5
         run: |
@@ -559,6 +527,7 @@ jobs:
           python3 scripts/ci/cache_rules.py worth --stats sccache-stats-now.txt \
             --dir ~/.cache/sccache-ci --restored "$RUNNER_TEMP/sccache-restored.json" | tee -a "$GITHUB_OUTPUT"
       - name: Compile cache - save this leg's
+        # continue-on-error: a cache upload, not a test (a failed save costs a cold compile next time, never a verdict)
         continue-on-error: true
         # 5 GB at half the measured 5 MB/s. A stalled upload must not hold a finished link.
         timeout-minutes: 35
@@ -570,7 +539,7 @@ jobs:
         # Never on a cancel: GitHub cuts this job 5:00 after it, always() steps included,
         # and the node's upload takes 15. Not starting frees the node at once; an upload
         # that is cut is never committed, and its key holds this run and attempt.
-        if: "!cancelled() && needs.plan.outputs.compile_cache == 'gha' && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') && steps.cache-worth.outputs.save != 'false' && github.ref == 'refs/heads/arm64'"
+        if: "!cancelled() && needs.plan.outputs.compile_cache == 'disk' && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') && steps.cache-worth.outputs.save != 'false' && github.ref == 'refs/heads/arm64-73'"
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sccache-ci
@@ -596,7 +565,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Compile cache - the build used the pinned sccache
-        if: always() && needs.plan.outputs.compile_cache == 'gha'
+        if: always() && needs.plan.outputs.compile_cache == 'disk'
         run: |
           "$SCCACHE_PATH" --show-stats | tee sccache-stats.txt || true
           STATS="$(cat sccache-stats.txt)"
@@ -618,19 +587,8 @@ jobs:
             echo "::warning::sccache failed to store $WRITE_ERRORS objects: the next run recompiles them"
           fi
       - name: Compile cache - cold or warm, from its hits
-        if: always() && needs.plan.outputs.compile_cache == 'gha' && steps.build.outcome != 'skipped'
+        if: always() && needs.plan.outputs.compile_cache == 'disk' && steps.build.outcome != 'skipped'
         run: python3 scripts/ci/cache_rules.py heat --leg "$CI_LEG" --stats sccache-stats.txt | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: WebGPU's Vulkan driver, from the lavapipe job
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: lavapipe-${{ matrix.leg }}
-          path: obj-rel/dist/bin/lavapipe
-      - name: WebGPU's Vulkan driver - what is shipped
-        run: |
-          # The artifact drops the mode; upstream's x86 archive ships the library 0755.
-          chmod 0755 obj-rel/dist/bin/lavapipe/libvulkan_lvp.so
-          cat obj-rel/dist/bin/lavapipe/VERSION.json
 
       - name: Package + validate
         env:
@@ -672,20 +630,26 @@ jobs:
           path: buildconfig/*.json
           if-no-files-found: error
           retention-days: 90
+      - name: Upload this leg's events
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: events-${{ matrix.leg }}
+          path: |
+            events.jsonl
+            memwatch.log
+            sccache-stats.txt
+            sccache-misses.txt
+            cpuwatch.jsonl
+            linkpin.log
+            inputwatch*
+            obj-rel/dist/bin/libxul.so.time-trace
+          if-no-files-found: ignore
+          retention-days: 14
       - name: The runner at the end
         if: always()
         run: |
           { nproc; free -g; df -h; } | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # The lavapipe library this run built, against upstream's x86 one: compute and render bytes.
-  lavapipe-harness:
-    needs: [plan, lavapipe]
-    if: needs.plan.outputs.arm64_run_id == ''
-    permissions: { contents: read, actions: read }
-    uses: ./.github/workflows/arm64-lavapipe-harness.yml
-    with:
-      upstream_tag: ${{ needs.plan.outputs.seal_tag }}
-      arm64_run_id: ${{ github.run_id }}
 
   # ffvpx's FFT from this commit's tree on both architectures (0004).
   fft-harness:
@@ -697,7 +661,7 @@ jobs:
   # upstream release.yml's cache-trim, on the arm64 leg: legs.py with 0001 applied.
   cache-trim:
     needs: [plan, build]
-    if: always() && needs.build.result != 'skipped' && github.ref == 'refs/heads/arm64'
+    if: always() && needs.build.result != 'skipped' && github.ref == 'refs/heads/arm64-73'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: { actions: write, contents: read }
@@ -724,104 +688,3 @@ jobs:
       arm64_run_id: ${{ needs.plan.outputs.arm64_run_id || github.run_id }}
       wrapper_ref: ${{ needs.plan.outputs.wrapper_ref }}
       core_ref: ${{ needs.plan.outputs.core_ref }}
-
-  # kind=release: the fork release, this run's arm64 archive with a seal that is upstream's
-  # firefox-58 seal plus the arm64 entry. Only after the gate, the host gate and the leaf
-  # diff are green.
-  publish:
-    needs: [plan, build, gate, lavapipe-harness, fft-harness]
-    if: needs.plan.outputs.kind == 'release'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions: { contents: write, actions: read }
-    env:
-      GH_TOKEN: ${{ github.token }}
-      TAG: ${{ needs.plan.outputs.tag }}
-      SEAL_TAG: ${{ needs.plan.outputs.seal_tag }}
-    steps:
-      - name: The series (this repository, this commit)
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with: { path: .series, fetch-depth: 1 }
-      - name: The source tree in _src, the Mozilla tag with our series applied (for scripts/make_seal.py)
-        shell: bash
-        run: python3 .series/tools/engine.py materialize --into _src
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with: { python-version: '3.11' }
-      - name: This run's asset-linux-arm64
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { name: asset-linux-arm64, path: run }
-      - name: This run's commits-linux-arm64
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { name: commits-linux-arm64, path: run }
-      - name: This run's host-gate-report
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { name: host-gate-report, path: run }
-      - name: This run's leaf-diff-report
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { name: leaf-diff-report, path: run }
-      - name: Upstream's release of the tag
-        run: |
-          gh release download "$SEAL_TAG" -R oss-invisible/firefox_antidetect_patch -D up \
-            -p seal.json -p source-commit.txt -p series-commit.txt \
-            -p '*-linux-x86_64.tar.gz' -p '*-win-x86_64.zip'
-          ls -la run up
-      - name: Every file of this run is there, and the build is of upstream's source commit
-        run: |
-          set -euo pipefail
-          for f in firefox-159.0-stealth-linux-arm64.tar.gz source-commit.txt fork-commit.txt host-gate.txt leaf-diff.txt; do
-            [ -s "run/$f" ] || { echo "ERROR: run/$f missing or empty"; exit 1; }
-          done
-          # Empty when the wrapper's exceptions.json already lists linux-arm64 (arm64-gate.yml).
-          [ -f run/exceptions.diff ] || { echo "ERROR: run/exceptions.diff missing"; exit 1; }
-          [ "$(cat run/fork-commit.txt)" = "$GITHUB_SHA" ] || { echo "ERROR: fork-commit.txt is not this run's commit"; exit 1; }
-          cmp run/source-commit.txt up/source-commit.txt
-      - name: The seal, by upstream's make_seal.py, and equal to upstream's but for the arm64 entry
-        run: |
-          set -euo pipefail
-          mkdir dl
-          cp up/*-linux-x86_64.tar.gz up/*-win-x86_64.zip run/firefox-159.0-stealth-linux-arm64.tar.gz dl/
-          python3 _src/scripts/make_seal.py --tag "$SEAL_TAG" --assets dl \
-            --source-commit-file up/source-commit.txt --series-commit-file up/series-commit.txt \
-            --playwright-range _src/browser/config/stealth_playwright_range.txt \
-            -o seal.json
-          cat seal.json
-          python3 -I - <<'PY'
-          import json, sys
-          ours, theirs = (json.load(open(p)) for p in ("seal.json", "up/seal.json"))
-          arm = "firefox-159.0-stealth-linux-arm64.tar.gz"
-          extra = sorted(set(ours["assets"]) - set(theirs["assets"]))
-          if extra != [arm]:
-              sys.exit("seal: extra assets %r, expected only %s" % (extra, arm))
-          entry = ours["assets"].pop(arm)
-          if json.dumps(ours, sort_keys=True) != json.dumps(theirs, sort_keys=True):
-              sys.exit("seal: differs from upstream's beyond the arm64 entry")
-          if (entry["platform"], entry["arch"]) != ("linux", "arm64"):
-              sys.exit("seal: the arm64 entry is %r" % entry)
-          x86 = [a for a in theirs["assets"].values() if (a["platform"], a["arch"]) == ("linux", "x86_64")]
-          if len(x86) != 1 or entry["build_id"] != x86[0]["build_id"]:
-              sys.exit("seal: arm64 build_id %s is not linux-x86_64's %r" % (entry["build_id"], [a["build_id"] for a in x86]))
-          print("seal: upstream's %s seal plus %s" % (theirs["tag"], arm))
-          PY
-      - name: Publish the release
-        run: |
-          set -euo pipefail
-          mkdir rel
-          cp run/firefox-159.0-stealth-linux-arm64.tar.gz run/fork-commit.txt run/source-commit.txt \
-            run/host-gate.txt run/leaf-diff.txt run/exceptions.diff up/series-commit.txt seal.json rel/
-          # The jobs' logs expire with the run; the release keeps them.
-          for job in host-gate leaf-diff; do
-            # filter=all: on a rerun of publish alone, the gate's jobs belong to an earlier attempt.
-            id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all" \
-              --jq ".jobs[] | select(.name == \"gate / $job\") | [.run_attempt, .id] | @tsv" | sort -n | tail -1 | cut -f2)"
-            [ -n "$id" ] || { echo "ERROR: no job 'gate / $job' in this run"; exit 1; }
-            curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" -o "rel/$job.log"
-            [ -s "rel/$job.log" ] || { echo "ERROR: the $job job's log is empty"; exit 1; }
-          done
-          (cd rel && sha256sum -- * > checksums.txt && cat checksums.txt)
-          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          printf 'linux-arm64 engine for upstream tag %s (oss-invisible/firefox_antidetect_patch), built and gated in %s.\nBuilt from upstream source commit %s (source_commit in seal.json) with arm64/patches at fork commit %s.\nSee README.md for what it covers.\n' \
-            "$SEAL_TAG" "$RUN_URL" "$(cat run/source-commit.txt)" "$GITHUB_SHA" > notes.md
-          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "$TAG" --notes-file notes.md rel/*
