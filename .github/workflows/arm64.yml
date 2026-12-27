@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: 0BSD
-# The fork's linux-arm64 engine at firefox-73: upstream's open tree (the series without its
+# The fork's linux-arm64 engine at firefox-79: upstream's open tree (the series without its
 # closed gfx/idwr), plus arm64/patches, built on GitHub's arm64 runner, then gated beside
-# upstream's own x86 archives (arm64-gate.yml). The build job's steps are firefox-73's
-# release.yml's and stay upstream's; the steps a hosted runner needs and upstream's node
-# does not (disk, swap, apt) are firefox-58's.
+# upstream's own x86 archives (arm64-gate.yml). The build job's steps are the ones of
+# firefox-73's release.yml that a GitHub-hosted runner takes, with firefox-79's changes to
+# them; upstream builds on managed runners of its own from firefox-74 on, and what its
+# release.yml does only for those (the memory slice, the apt closure, the toolchain by
+# sha256, the build in the background and the still copy of the compile cache that it
+# needs) is not taken. The steps a hosted runner needs and upstream's does not (disk,
+# swap, apt) are firefox-58's.
 name: arm64
 
 on:
@@ -19,7 +23,7 @@ on:
         options: [candidate, release]
         default: candidate
       release_tag:
-        description: 'kind=release only: the fork release to publish, e.g. firefox-73-arm64'
+        description: 'kind=release only: the fork release to publish, e.g. firefox-79-arm64'
         default: ''
       compile_cache:
         type: choice
@@ -29,9 +33,9 @@ on:
         description: 'gate only: a candidate run of this workflow, under 7 days old, whose asset-linux-arm64 to gate; the build is skipped'
         default: ''
       core_ref:
-        default: 'v73.87.0'
+        default: 'v79.93.0'
       wrapper_ref:
-        default: 'v0.63.1'
+        default: 'v79.67.0'
 
 concurrency:
   group: ${{ github.event_name == 'push' && format('arm64-push-{0}', github.ref) || format('arm64-run-{0}', github.run_id) }}
@@ -72,8 +76,8 @@ jobs:
           # check reads main's budgets from origin/main. The fork's main is not upstream's, so main here is the tag this branch merges;
           # upstream is public, and the second form asks without the checkout's token header.
           UP=https://github.com/oss-invisible/firefox_antidetect_patch
-          git -C .series fetch --no-tags --depth=1 "$UP" '+refs/tags/firefox-73:refs/remotes/origin/main' \
-            || git -c http.https://github.com/.extraheader= -C .series fetch --no-tags --depth=1 "$UP" '+refs/tags/firefox-73:refs/remotes/origin/main'
+          git -C .series fetch --no-tags --depth=1 "$UP" '+refs/tags/firefox-79:refs/remotes/origin/main' \
+            || git -c http.https://github.com/.extraheader= -C .series fetch --no-tags --depth=1 "$UP" '+refs/tags/firefox-79:refs/remotes/origin/main'
           python3 .series/tools/engine.py check
       - name: Plan
         id: plan
@@ -91,9 +95,9 @@ jobs:
           if [ "$KIND" = release ] && [ -z "$RELEASE_TAG" ]; then
             echo "ERROR: kind=release needs a release_tag"; exit 1
           fi
-          SEAL_TAG=firefox-73
-          if [ "$KIND" = release ] && [ "$GITHUB_REF" != refs/heads/arm64-73 ]; then
-            echo "ERROR: kind=release publishes from the arm64-73 branch only, not $GITHUB_REF"; exit 1
+          SEAL_TAG=firefox-79
+          if [ "$KIND" = release ] && [ "$GITHUB_REF" != refs/heads/arm64-79 ]; then
+            echo "ERROR: kind=release publishes from the arm64-79 branch only, not $GITHUB_REF"; exit 1
           fi
           if [ "$KIND" = release ] && [ "$RELEASE_TAG" != "$SEAL_TAG-arm64" ]; then
             echo "ERROR: the release of $SEAL_TAG's engine is $SEAL_TAG-arm64, not '$RELEASE_TAG'"; exit 1
@@ -125,8 +129,8 @@ jobs:
             echo "compile_cache=${COMPILE_CACHE:-disk}"
             echo "gtests=false"
             echo "gtest_filter="
-            echo "core_ref=${CORE_REF:-v73.87.0}"
-            echo "wrapper_ref=${WRAPPER_REF:-v0.63.1}"
+            echo "core_ref=${CORE_REF:-v79.93.0}"
+            echo "wrapper_ref=${WRAPPER_REF:-v79.67.0}"
             echo "build_date=$BUILD_DATE"
             echo "arm64_run_id=$ARM64_RUN_ID"
             echo "matrix=$MATRIX"
@@ -236,7 +240,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y util-linux binutils ${{ matrix.extra_pkgs }}
-          # lavapipe's, the list scripts/ci/node_bootstrap.sh gives upstream's node (glslang-tools at the release pocket's version, as there)
+          # lavapipe's, the list scripts/ci/leg_apt_closure.sh gives upstream's legs (glslang-tools at the release pocket's version, as there)
           sudo apt-get install -y cmake ninja-build bison flex patchelf glslang-tools=14.0.0-2 pkg-config
       - name: Rust, the retail's release for this tree
         run: |
@@ -409,15 +413,7 @@ jobs:
           GIT_CONFIG_VALUE_0: 'true'
           GIT_CONFIG_KEY_1: checkout.workers
           GIT_CONFIG_VALUE_1: '0'
-        run: |
-          MATERIALIZE="python .series/tools/engine.py materialize --into ."
-          # On a node the two legs fetch and apply once, in NODE_SHARED (node_runner.sh).
-          [ -z "${NODE_SHARED:-}" ] || MATERIALIZE="$MATERIALIZE --shared $NODE_SHARED"
-          if [ "${{ matrix.node }}" = "true" ]; then
-            python3 .series/platform/ci/src/scripts/ci/background.py start materialize -- $MATERIALIZE
-          else
-            $MATERIALIZE
-          fi
+        run: python .series/tools/engine.py materialize --into .
       - name: The fork's overlay
         run: bash .series/arm64/apply.sh .
       - name: Source commit
@@ -518,9 +514,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sccache-bin
-          # The node's binary has an entry of its own, even on the same Ubuntu as GitHub's runners. Compile hits do not depend on it: neither sccache's version nor
-          # its path enters their key.
-          key: sccache-bin-${{ runner.os }}-${{ runner.arch }}${{ runner.environment != 'github-hosted' && '-node' || '' }}-v0.18.0-${{ hashFiles('scripts/ci/sccache/*.patch', 'scripts/ci/sccache_build.py') }}
+          # The binary has an entry of its own, by the image it was built on (a binary built on Ubuntu 24.04 does not run on an older glibc). Compile hits do not
+          # depend on it: neither sccache's version nor its path enters their key.
+          key: sccache-bin-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-v0.18.0-${{ hashFiles('scripts/ci/sccache/*.patch', 'scripts/ci/sccache_build.py') }}
       - name: Compile cache - build the one sccache this build uses
         if: needs.plan.outputs.compile_cache == 'disk'
         shell: bash
@@ -571,12 +567,7 @@ jobs:
         env:
           # Windows's link cannot be reached alone, so its whole build asks for huge pages.
           # No configure option reads this (scripts/ci/test_release_path.py).
-          GLIBC_TUNABLES: ${{ matrix.node && matrix.family == 'win' && 'glibc.malloc.hugetlb=1' || '' }}
-          # Which objects miss, by name: sccache compiles in its clients here (configure's
-          # SCCACHE_CLIENT_SIDE without MOZ_AUTOMATION), so the server's debug log never saw a
-          # compile and sccache-misses.txt came out empty on every run. The one module that
-          # says hit or miss, into this step's log; nothing else of sccache's debug.
-          SCCACHE_LOG: ${{ matrix.node && 'sccache::compiler::compiler=debug' || '' }}
+          GLIBC_TUNABLES: ${{ matrix.family == 'win' && 'glibc.malloc.hugetlb=1' || '' }}
         # A ceiling on the STEP, not only on the job. On 2026-08-26 the
         # win-x86_64 leg hung on the download of the Microsoft toolchain that
         # `--enable-bootstrap` does at the start of the build: no line emitted for over
@@ -587,8 +578,8 @@ jobs:
         # 180 minutes are 48% above the slowest successful build ever
         # observed on this leg (121 min on 2026-08-26; 105 and 106 on
         # 2026-08-17), so it does not kill a slow but real build. When it fires,
-        # the job is FAILED instead of hung. A new run turns on a new node:
-        # `rerun-failed-jobs` cannot (see `rerun-refused`).
+        # the job is FAILED instead of hung. A re-run of failed jobs brings
+        # the leg back on a new machine.
         #
         # --keep-going: a run that fails reports ALL the compilation errors of
         # the leg, not only the first ones. Without it, make stops at the
@@ -619,13 +610,6 @@ jobs:
           # lines and the watch's kills in the step summary (scripts/ci/phase.py);
           # its whole output goes to logs/build.log.
           python3 -u scripts/memory_watch.py --log memwatch.log &
-          # The libxul link on one group of cores (scripts/ci/link_pin.py), the two legs on
-          # the two groups, and the machine's topology and frequency policy in its log. The
-          # large L3 to the Windows leg, which usually ends last: on it a link took 13.8 min,
-          # on the small one 14.8, both on the node at once (run 41819266470).
-          if [ "${{ matrix.node }}" = "true" ]; then
-            python3 -u scripts/ci/link_pin.py --mode "${{ matrix.leg == 'win-x86_64' && 'large-l3' || 'small-l3' }}" --log linkpin.log &
-          fi
           # The PGO profile is an input and nothing may move it (scripts/ci/input_watch.py):
           # run 40619608072 found its mtime 18 minutes into this step, and cargo
           # rebuilt gkrust for it in the symbols step. EVERY leg of this job compiles with Mozilla's PGO profile, a candidate and a release alike
@@ -634,22 +618,10 @@ jobs:
           PROFILE="$HOME/pgo/merged.profdata"
           [ -f "$PROFILE" ] || { echo "::error::the PGO profile $PROFILE is not there: every leg compiles with it (the toolchain layer of the mozconfig), so a leg without it is red, not unwatched"; exit 1; }
           python3 scripts/ci input-watch --file "$PROFILE" --log inputwatch.log &
-          # On the node the link goes on while the steps below use the machine: this step
-          # ends with the compiles, the next ones save, `Build - the link` takes the result.
-          if [ "${{ matrix.node }}" = "true" ]; then
-            python3 scripts/ci/background.py start build -- python3 scripts/ci phase build -- ./mach build --keep-going
-            python3 scripts/ci/background.py until-compiled build
-            # The link of the gtests' libxul (one thread, full LTO, 20 min on Windows) is independent of the browser's
-            # (one thread, 12 min): beside it, not after the package. Measured on 43176569993: 12.3 + 19.7 min in a row on a
-            # node of 24 cores that was 88% idle. The two meet in `Build - the link`; the package waits for both.
-            if [ "${{ needs.plan.outputs.gtests }}" = "true" ]; then
-              python3 scripts/ci/background.py start gtest -- python3 scripts/ci phase gtest -- ./mach build --keep-going recurse_gtest
-            fi
-          else
-            python3 scripts/ci phase build -- ./mach build --keep-going
-            [ -f "$PROFILE" ] || { echo "::error::the PGO profile $PROFILE is not there: every leg compiles with it (the toolchain layer of the mozconfig), so a leg without it is red, not unwatched"; exit 1; }
-            python3 scripts/ci input-watch --file "$PROFILE" --log inputwatch.log --verify --strict
-          fi
+          # In this step, to its end: upstream's legs build in the background and link beside the steps that follow (`Build - the link`).
+          python3 scripts/ci phase build -- ./mach build --keep-going
+          [ -f "$PROFILE" ] || { echo "::error::the PGO profile $PROFILE is not there: every leg compiles with it (the toolchain layer of the mozconfig), so a leg without it is red, not unwatched"; exit 1; }
+          python3 scripts/ci input-watch --file "$PROFILE" --log inputwatch.log --verify --strict
       - name: Compile cache - is this leg's upload worth it
         id: cache-worth
         if: "!cancelled() && needs.plan.outputs.compile_cache == 'disk'"
@@ -671,9 +643,9 @@ jobs:
         # checkout, saved an empty arm64 entry, and the next run would have
         # restored that one - the newest of its leg - and compiled cold.
         # Never on a cancel: GitHub cuts this job 5:00 after it, always() steps included,
-        # and the node's upload takes 15. Not starting frees the node at once; an upload
+        # and the upload takes 15. Not starting frees the machine at once; an upload
         # that is cut is never committed, and its key holds this run and attempt.
-        if: "!cancelled() && needs.plan.outputs.compile_cache == 'disk' && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') && steps.cache-worth.outputs.save != 'false' && github.ref == 'refs/heads/arm64-73'"
+        if: "!cancelled() && needs.plan.outputs.compile_cache == 'disk' && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') && steps.cache-worth.outputs.save != 'false' && github.ref == 'refs/heads/arm64-79'"
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sccache-ci
@@ -745,10 +717,6 @@ jobs:
       - name: Package + validate
         env:
           ASSET: ${{ matrix.asset }}
-          # `mach package` compresses a tar.xz nothing reads: the leg ships its own tar.gz
-          # of dist/firefox. With PGO its command line says -9e, 192 MiB blocks: too few for
-          # threads to matter. xz reads this, and counts 12.3 GiB for it, with the build over.
-          XZ_OPT: ${{ matrix.node && '-T16 --block-size=32MiB --memlimit-compress=16GiB' || '' }}
           # '1' runs mach package after stage_package.sh and compares dist/firefox byte for byte.
           # Proved on 04/11: Linux 166 entries (candidate 41913592515), Windows 191 (41917575322).
           CI_PACKAGE_PROVE: ''
@@ -823,7 +791,7 @@ jobs:
   # upstream release.yml's cache-trim, on the arm64 leg: legs.py with 0001 applied.
   cache-trim:
     needs: [plan, build]
-    if: always() && needs.build.result != 'skipped' && github.ref == 'refs/heads/arm64-73'
+    if: always() && needs.build.result != 'skipped' && github.ref == 'refs/heads/arm64-79'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: { actions: write, contents: read }
@@ -852,7 +820,7 @@ jobs:
       core_ref: ${{ needs.plan.outputs.core_ref }}
 
   # kind=release: the fork release, this run's arm64 archive with a seal that is upstream's
-  # firefox-73 seal plus the arm64 entry, its source_commit the open tree's commit this run
+  # firefox-79 seal plus the arm64 entry, its source_commit the open tree's commit this run
   # built. Only after the gate, the host gate, the leaf diff and both harnesses are green.
   publish:
     needs: [plan, build, gate, lavapipe-harness, fft-harness]
