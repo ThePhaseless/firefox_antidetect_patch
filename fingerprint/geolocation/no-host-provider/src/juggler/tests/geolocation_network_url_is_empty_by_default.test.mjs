@@ -104,17 +104,6 @@ test('the effective default is empty on Windows, Linux and macOS', () => {
   assert.deepEqual(allJsValues('windows'), []);
 });
 
-test("the value is changed on Mozilla's own line, with the hook, and the line is one", () => {
-  const lines = read(ALL).split('\n').filter(l => l.includes('"' + PREF + '"'));
-  assert.equal(lines.length, 1);
-  assert.match(lines[0], /^\s+pref\("geo\.provider\.network\.url", ""\);\s+\/\/ STEALTH-HOOK\(fingerprint\/geolocation\/no-host-provider\)/);
-  assert.doesNotMatch(lines[0], /googleapis|GOOGLE_LOCATION_SERVICE_API_KEY/);
-  // The two siblings in the same block stay as Mozilla wrote them.
-  const text = read(ALL);
-  assert.ok(text.includes('  pref("geo.provider.network.timeToWaitBeforeSending", 5000);\n'));
-  assert.ok(text.includes('  pref("geo.provider.network.timeout", 60000);\n'));
-});
-
 test('nothing else declares or sets the pref (it is declared once)', () => {
   for (const rel of [
     'modules/libpref/init/StealthPrefs.js',

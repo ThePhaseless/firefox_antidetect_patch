@@ -5,14 +5,17 @@
 # THE REGISTRIES OF REGRESSION TESTS (ci-14) are judged here too, by the same job and so by the same `publish` that waits for it: every row of the core's, the
 # wrapper's and the series' registry of main, for each system the row names, has a result in this candidate's junit and passed (a missing result, a failure, a skip
 # or a rerun is red). The checker is the core's main (scripts/ci_regressions.py, with ci_skips.py beside it), the registries are each repository's main: the judge
-# and the list are never the branch being judged. A registry that main does not have yet is said with a warning and skipped (the first merge ends this); a checkout or
-# a download that fails is red, never an absent registry.
+# and the list are never the branch being judged. A registry that main does not have refuses the candidate, and so does a checkout or a download that fails.
 # A row is judged only when it is DUE: its fix commit is contained in the commit of its repository that this run uses (`--due-in OWNER/REPO=CHECKOUT`: the core at the
 # run's core_ref, the wrapper at the plan's wrapper_commit, the series at this commit, each a clone with the whole history and no blobs: an ancestry needs commits only). A due row with no passed
 # result is red; a row that is not due is listed by name and not counted; an ancestry that cannot be read, and a fix commit that does not exist, are red. Main's checker
 # that does not know `--due-in` yet cannot say which rows are due: the step says so and is RED (without the option the core's rows are red by construction), until the core
 # branch that adds it is merged.
+# A row that the branch renames or moves is found under its new name: the checker is given, for each registry of main it reads, the same registry at the commit of its repository this run uses
+# (`--renames MAIN=BRANCH`), and a main's checker that does not know `--renames` yet is RED like one that does not know `--due-in`.
 #
+# THE PUBLISHED MODE (series_ref set, by published-gate.yml): the list of named tests (HOOKS.json), gtest_run.py's table and the commit the series' regression rows are due
+# in are the series commit of the binary under judgment, not this commit (ci-09); the judge, the checker and the registries stay main's.
 # THE JUDGE IS MAIN'S, not the candidate's: a candidate that edits tools/hook_tests_judge.py does not judge itself. Main has no judge yet: the job says so and
 # FAILS (closed), and the candidate's own copy never runs in its place. Only the list (the HOOKS.json of the series, this commit) and the table of suites
 # that do not exist on a platform (gtest_run.py's NOT_ON, data) are the candidate's. The judge is a tool of the series (tools/hook_tests_judge.py) and its cases are the series' (tools/tests/test_hook_tests_judge.py); the structure of this job is held by scripts/ci/test_hook_tests_judge_job.py.
@@ -42,6 +45,22 @@ on:
         description: the wrapper commit the run uses (the plan's), the commit of the wrapper that a regression row is due in (ci-14)
         type: string
         required: true
+      series_main:
+        description: the commit of main of this repository that this run reads (the judge, the lists), pinned once by the first job of the run (scripts/ci/main_pins.py); never the name main
+        type: string
+        required: true
+      core_main:
+        description: the commit of main of oss-invisible/core that this run reads (the checker and the registry of the core), pinned once by the first job of the run
+        type: string
+        required: true
+      wrapper_main:
+        description: the commit of main of oss-invisible/playwright that this run reads (the registry of the wrapper), pinned once by the first job of the run
+        type: string
+        required: true
+      series_ref:
+        description: THE PUBLISHED MODE (published-gate.yml) - the series commit of the binary under judgment (the release's seal), where the list of named tests (HOOKS.json) and the commit the series' rows are due in are read (ci-09); empty - this commit, as this file had it without it
+        type: string
+        default: ''
 
 jobs:
   judge:
@@ -52,13 +71,18 @@ jobs:
     permissions: { actions: read, contents: read }
     steps:
       - name: The series (this repository, this commit), with the list of named tests
+        if: inputs.series_ref == ''
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { path: .series, fetch-depth: 1 }
+      - name: The series at the binary's commit (published mode), with the list of named tests
+        if: inputs.series_ref != ''
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { ref: "${{ inputs.series_ref }}", path: .series, fetch-depth: 1 }
       - name: The series on main (the judge)
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           repository: ${{ github.repository }}
-          ref: main
+          ref: ${{ inputs.series_main }}
           path: .series-main
           fetch-depth: 1
           sparse-checkout: tools
@@ -116,7 +140,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           repository: oss-invisible/core
-          ref: main
+          ref: ${{ inputs.core_main }}
           path: .core-main
           fetch-depth: 1
           sparse-checkout: |
@@ -152,8 +176,20 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: The series at this commit (its history, for the rows that are due)
+        if: inputs.series_ref == ''
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
+          path: .due/series
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: tools/regressions.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: The series at the binary's commit (published mode; its history, for the rows that are due)
+        if: inputs.series_ref != ''
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ inputs.series_ref }}
           path: .due/series
           fetch-depth: 0
           filter: blob:none
@@ -164,7 +200,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           repository: oss-invisible/playwright
-          ref: main
+          ref: ${{ inputs.wrapper_main }}
           path: .wrapper-main
           fetch-depth: 1
           sparse-checkout: ci/regressions.json
@@ -189,25 +225,27 @@ jobs:
             echo "::error::the checker of main of oss-invisible/core does not know --due-in yet: the rows cannot be judged as due in the core, the wrapper and the series this run uses, and without it the core's rows are red by construction (the first merge of the core branch that adds the option ends this)"
             exit 1
           fi
+          if ! grep -q -e '--renames' "$checker"; then
+            echo "::error::the checker of main of oss-invisible/core does not know --renames yet: a row that the branch renames or moves cannot be found under its new name in the registry of the branch, and the rows would be judged by their names in main's registry alone (the first merge of the core branch that adds the option ends this)"
+            exit 1
+          fi
           due=(--due-in oss-invisible/core=.due/core --due-in oss-invisible/playwright=.due/playwright --due-in oss-invisible/firefox_antidetect_patch=.due/series)
           registries=()
-          add() { # the repository, the registry's file, the prefix its ids are looked up under (with the =), and `required` or `debt`
+          renames=()
+          add() { # the repository, the registry's file on main, the prefix its ids are looked up under (with the =), and the same registry at the branch of this run
             if [ -f "$2" ]; then
               registries+=(--registry "$2$3")
-            elif [ "$4" = "debt" ]; then
-              # A repository that has no registry yet is a named debt, not a pass: it is said on every run until its registry exists, and then its word becomes `required`.
-              echo "::warning::the wrapper has no regression registry yet ($1: $2): BACKLOG, first wrapper PR after the unfreeze"
-              echo "the wrapper has no regression registry yet ($1: $2): BACKLOG, first wrapper PR after the unfreeze" >> "$GITHUB_STEP_SUMMARY"
+              renames+=(--renames "$2=$4")
             else
-              # ci-14: a registry that is `required` and missing is a main that lost it (or a checkout that failed): the candidate is refused.
+              # ci-14: a missing registry is a main that lost it (or a checkout that failed): the candidate is refused.
               echo "::error::main of $1 has no registry of regression tests ($2): the candidate cannot be judged; restore the file on main of $1 (it is never removed: the registry only grows)"
               echo "main of $1 has no registry of regression tests ($2): the candidate cannot be judged" >> "$GITHUB_STEP_SUMMARY"
               exit 1
             fi
           }
-          add oss-invisible/core .core-main/ci/regressions.json =core/ required
-          add oss-invisible/playwright .wrapper-main/ci/regressions.json "" debt
-          add "$GITHUB_REPOSITORY" .series-main/tools/regressions.json "" required
+          add oss-invisible/core .core-main/ci/regressions.json =core/ .due/core/ci/regressions.json
+          add oss-invisible/playwright .wrapper-main/ci/regressions.json "" .due/playwright/ci/regressions.json
+          add "$GITHUB_REPOSITORY" .series-main/tools/regressions.json "" .due/series/tools/regressions.json
           rm -rf regressions
           for os in linux windows; do mkdir -p "regressions/$os"; done
           # the wrapper's legs, by the system in the artifact's name
@@ -231,7 +269,7 @@ jobs:
           [ ! -f regressions-series/windows.xml ] || cp regressions-series/windows.xml regressions/windows/series-regressions.xml
           rc=0
           for os in linux windows; do
-            python3 "$checker" candidate "${registries[@]}" "${due[@]}" --junit-dir "regressions/$os" --os "$os" || rc=1
+            python3 "$checker" candidate "${registries[@]}" "${renames[@]}" "${due[@]}" --junit-dir "regressions/$os" --os "$os" || rc=1
           done
           exit "$rc"
       # THE CORE'S E2E TESTS ON THE CANDIDATE BINARY, judged by the core's own skip judge (ci-13: nothing counts as passed that did not pass), the judge and the list of main: scripts/ci_skips.py

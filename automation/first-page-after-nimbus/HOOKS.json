@@ -1,0 +1,22 @@
+[
+ {
+  "file": "toolkit/components/nimbus/ExperimentAPI.sys.mjs",
+  "function": "export const ExperimentAPI = new (class {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    ChromeUtils.importESModule(\"resource://gre/modules/juggler/StealthFirstPage.sys.mjs\").stealthExperimentManagerStarted();  // STEALTH-HOOK(automation/first-page-after-nimbus)",
+  "test": "node:juggler/tests/the_end_of_onstartup_is_told_to_juggler_whether_it_succeeded_or_failed.test.mjs#init tells the end of onStartup once, after it has ended and before the loader is enabled",
+  "anchor": "right after the try/catch around `await this.manager.onStartup(extraContext);`, before `if (this.#firstStartupTimestamps) {`",
+  "why": "onStartup is where Nimbus restores the prefs of the enrolled experiments, and its end is the statement after the try/catch in the middle of #init: a wrap of the line `await this.manager.onStartup(extraContext)` would change Mozilla's line, and the line after the try/catch runs whether onStartup succeeded or failed (the catch only logs, #init returns nothing), so a failure of onStartup, which Mozilla only logs, never holds the first page"
+ },
+ {
+  "file": "toolkit/modules/FirstStartup.sys.mjs",
+  "function": "export var FirstStartup = {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    ChromeUtils.importESModule(\"resource://gre/modules/juggler/StealthFirstPage.sys.mjs\").stealthFirstStartupEnded(this._state);  // STEALTH-HOOK(automation/first-page-after-nimbus)",
+  "test": "node:juggler/tests/the_end_of_first_startup_is_told_to_juggler_when_init_returns.test.mjs#init with Normandy done tells the end once, with SUCCESS, after the spin has ended",
+  "anchor": "right after the closing brace of the if/else that ends the spin of the event loop (`this._state = this.UNSUPPORTED;` in the else), before `if (AppConstants.MOZ_NORMANDY) {`",
+  "why": "the point where FirstStartup.init has ended and its state is final (SUCCESS, TIMED_OUT or UNSUPPORTED) is in the middle of the function: the spin runs inside it and everything after the if/else only records Glean values, so no first or last statement of a function, no call and no value of Mozilla's line marks it. The retail first window is opened by the command line handler after init has returned; the line resolves a promise and changes nothing of Mozilla's"
+ }
+]

@@ -53,7 +53,7 @@ function sendStandalonePingText({ dropHooks = false } = {}) {
   const end = text.indexOf('\n}\n', start);
   let fn = text.slice(start, end + 3);
   if (dropHooks) {
-    fn = fn.split('\n').filter(l => !/StealthPingsender\.attach/.test(l)).join('\n');
+    fn = fn.split('\n').filter(l => !/^\s*stealthAttachRoute\(/.test(l)).join('\n');
   }
   return fn;
 }
@@ -121,7 +121,7 @@ function world({ env, dropHooks } = {}) {
   modules.appConstants = { AppConstants: { MOZ_APP_NAME: 'firefox', platform: 'win' } };
   modules.pingsender = moduleFunction(read(OWN_FILE), ctx)(resolve);
   // Mozilla's function, with our module where TelemetrySend imports it.
-  globals.StealthPingsender = modules.pingsender;
+  globals.stealthAttachRoute = modules.pingsender.stealthAttachRoute;
   const standalone = vm.runInContext(
     `(function () {\n${sendStandalonePingText({ dropHooks }).replace(/^export /, '')}\nreturn sendStandalonePing;\n})`, ctx)();
   // The module that the task imports sendStandalonePing from (and, before the
@@ -135,7 +135,14 @@ function world({ env, dropHooks } = {}) {
   };
 }
 
-const PROXY = { type: 'http', host: 'gw', port: 3128, bypass: ['localhost'] };
+// The proxy record the browser puts in the environment of the task is the record of the session, its road with it.
+const PROXY = {
+  type: 'http', host: 'gw', port: 3128, bypass: ['localhost'],
+  road: {
+    forms: { name: 'accepted', address: 'accepted', port_80: 'accepted' },
+    exit: { v4: true, v6: null, udp: 'none' },
+  },
+};
 const ENV_WITH_PROXY = JSON.stringify({ proxy: PROXY, prefs: 'P/prefs.js' });
 const ENV_NO_PROXY = JSON.stringify({ proxy: null, prefs: 'P/prefs.js' });
 
@@ -143,6 +150,7 @@ test('a ping to a host the proxy governs carries the answer to its 407', async (
   const w = world({ env: ENV_WITH_PROXY });
   await w.runTask('https://incoming.telemetry.mozilla.org/submit/x');
   assert.equal(w.requests.length, 1);
+  assert.ok(w.requests[0].callbacksAtSend, 'the request is sent with no callbacks: nothing would answer the proxy 407');
   // JSON round trip: the task's objects come from another realm.
   assert.deepEqual(JSON.parse(JSON.stringify(w.requests[0].callbacksAtSend)), { answers407For: PROXY });
   assert.equal(w.requests[0].headers['User-Agent'], 'pingsender/2.0');

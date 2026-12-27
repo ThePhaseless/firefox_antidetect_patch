@@ -187,7 +187,7 @@ def scenario(folder: Path, judge, thread="FSBroker", report="whole", status=-11,
         def __init__(self, args, cwd=None, env=None, preexec_fn=None):
             self.env = env
 
-        def wait(self):
+        def wait(self, timeout=None):
             target = Path(self.env["GTEST_OUTPUT"][5:])
             if report == "whole":
                 target.write_text(json.dumps({"tests": 1, "failures": 0, "disabled": 0}), encoding="utf-8")
@@ -475,12 +475,12 @@ def workflows() -> list:
         lw = listed.get("with", {})
         w = core.get("with", {})
         add("release.yml %s: the matcher and the ONE crash-record parser are the core's MAIN (a checkout of oss-invisible/core at ref main, sparse: those two files, pinned by SHA) before the gtests run, only when they run" % job,
-            core.get("uses", "").startswith(CHECKOUT) and w.get("repository") == "oss-invisible/core" and w.get("ref") == "main"
+            core.get("uses", "").startswith(CHECKOUT) and w.get("repository") == "oss-invisible/core" and w.get("ref") == "${{ needs.plan.outputs.core_main }}"
             and w.get("sparse-checkout").split() == ["scripts/ci_mozilla_defects.py", "scripts/ci_crash_record.py"] and w.get("path") == ".core-main"
             and core.get("if") == "needs.plan.outputs.gtests == 'true'"
             and names.index("Core's main (the matcher of the known Mozilla defects)") < names.index("Engine gtests (gtests=true only)"))
         add("release.yml %s: the list is the series' MAIN (a sparse checkout at ref main of this repository into .defects-main, pinned by SHA), never the judged commit, before the gtests run, only when they run" % job,
-            listed.get("uses", "").startswith(CHECKOUT) and lw.get("repository") == "${{ github.repository }}" and lw.get("ref") == "main" and lw.get("path") == ".defects-main"
+            listed.get("uses", "").startswith(CHECKOUT) and lw.get("repository") == "${{ github.repository }}" and lw.get("ref") == "${{ needs.plan.outputs.series_main }}" and lw.get("path") == ".defects-main"
             and lw.get("sparse-checkout") == "/tools/mozilla-defects.json" and lw.get("sparse-checkout-cone-mode") is False
             and listed.get("if") == "needs.plan.outputs.gtests == 'true'"
             and names.index("The series' list of known Mozilla defects, on main") < names.index("Engine gtests (gtests=true only)"))
@@ -495,9 +495,9 @@ def workflows() -> list:
     listed = next((s for s in xp if s.get("name") == "The series' list of known Mozilla defects, on main"), {})
     run = next(s for s in xp if "xpcshell_run.py run" in s.get("run", ""))
     add("xpcshell.yml: the matcher is the core's main and the list is the series' on main (both checkouts pinned by SHA, sparse: the one file each), before the tests run",
-        core.get("uses", "").startswith(CHECKOUT) and core["with"]["repository"] == "oss-invisible/core" and core["with"]["ref"] == "main"
+        core.get("uses", "").startswith(CHECKOUT) and core["with"]["repository"] == "oss-invisible/core" and core["with"]["ref"] == "${{ needs.mains.outputs.core_main }}"
         and core["with"]["sparse-checkout"] == "scripts/ci_mozilla_defects.py"
-        and listed.get("uses", "").startswith(CHECKOUT) and listed["with"]["ref"] == "main" and listed["with"]["path"] == ".defects-main"
+        and listed.get("uses", "").startswith(CHECKOUT) and listed["with"]["ref"] == "${{ needs.mains.outputs.series_main }}" and listed["with"]["path"] == ".defects-main"
         and listed["with"]["sparse-checkout"] == "/tools/mozilla-defects.json" and listed["with"]["sparse-checkout-cone-mode"] is False
         and names.index(core["name"]) < xp.index(run) and names.index(listed["name"]) < xp.index(run))
     add("xpcshell.yml: `xpcshell_run.py run` (main's copy) gets the matcher and the list; the version is read from --series's UPSTREAM.json, and nothing makes the step pass",
@@ -532,7 +532,7 @@ def _run_step(script: str, files: dict, env_extra: dict | None = None) -> tuple:
         bindir = base / "bin"
         bindir.mkdir()
         py = Path(sys.executable).as_posix()
-        for name, body in (("sudo", "exit 0"), ("xvfb-run", 'shift\nexec "$@"'), ("python3", 'exec "%s" "$@"' % py), ("python", 'exec "%s" "$@"' % py)):
+        for name, body in (("sudo", "exit 0"), ("xvfb-run", 'while [ "$1" = -a ] || [ "$1" = -s ]; do [ "$1" = -s ] && shift; shift; done\nexec "$@"'), ("python3", 'exec "%s" "$@"' % py), ("python", 'exec "%s" "$@"' % py)):
             (bindir / name).write_bytes(("#!/bin/sh\n" + body + "\n").encode())
         work = base / "work"
         work.mkdir()

@@ -142,6 +142,34 @@ def test_c10_the_called_function_is_named_stealth_what():
         assert rules(top("  " + snake + MARK, file="dom/foo.c")) == [], snake
 
 
+def test_c10_a_rust_let_and_its_pattern_are_no_call():
+    ours = "let (desc, asked) = stealth_webgpu_adapter::stealth_device_request(global, adapter_id, desc);"
+    struct = "let Request { desc, asked } = stealth_webgpu_adapter::stealth_device_request(global, adapter_id, desc);"
+    for line in (ours, struct):
+        assert rules(top("  " + line + MARK, file="gfx/x/server.rs")) == [], line
+    # the same shape with a call of Mozilla's behind the pattern stays red: a tuple is judged by that call, a struct takes no form (C21)
+    mozillas = ours.replace("stealth_webgpu_adapter::stealth_device_request", "global.device_request")
+    assert "C10" in rules(top("  " + mozillas + MARK, file="gfx/x/server.rs"))
+    # only one whole call of ours takes the pattern out: a literal, a second call or a method on the answer read as before
+    for value in ("(1920, 1080)", "(stealth_f(x), global.device_request())", "stealth_f(x).map_or(global.device_request(), id)",
+                  "stealth_f(x).unwrap()"):
+        line = "let (a, b) = " + value + ";"
+        assert "C10" in rules(top("  " + line + MARK, file="gfx/x/server.rs")), line
+    mozillas = struct.replace("stealth_webgpu_adapter::stealth_device_request", "global.device_request")
+    for placement in ("function_top", "in_function"):
+        assert hc.line_form("rs", "server.rs", mozillas, "", "add", placement, False)[0] == "unknown", placement
+        assert hc.line_form("rs", "server.rs", struct, "", "add", placement, False)[0] != "unknown", placement
+
+
+def test_c10_a_preference_declaration_is_mozillas_own_call():
+    pref = '  pref("network.process.enabled", false);' + MARK
+    assert "C10" not in rules(top(pref, file="toolkit/x/backgroundtasks.js"))
+    # Only the declaration in a JavaScript file: a call of another name, or `pref` with no name, stays red.
+    assert "C10" in rules(top('  note("network.process.enabled", false);' + MARK, file="toolkit/x/backgroundtasks.js"))
+    assert "C10" in rules(top("  pref(this, aArg);" + MARK, file="toolkit/x/backgroundtasks.js"))
+    assert "C10" in rules(top(pref, file="dom/foo.cpp"))
+
+
 def test_c11_no_value_of_ours_in_a_numbered_space():
     ctx = [" interface nsIFoo : nsISupports {", "   readonly attribute long a;", "   readonly attribute long b;"]
     after = [" ", "   void c();", "   void d();"]
@@ -205,7 +233,8 @@ def test_a_backport_folder_is_exempt(tmp_path):
 # --------------------------------------------------------------------------- the debt list
 def test_the_debt_as_committed_is_exactly_the_violations_of_the_series():
     # port-06 rules (C12..C15) are never debt: they are fixed by the engine change and the HOOKS.json fields
-    now = sorted(v.key for v in hc.contract_violations(engine.ROOT) if v.rule not in hc.PORT06_RULES + hc.HOOK02_NEVER_DEBT)
+    now = sorted(v.key for v in hc.contract_violations(engine.ROOT) + hc.proof_violations(engine.ROOT)      # C22 is debt too
+                 if v.rule not in hc.NEVER_DEBT_RULES)
     debt = [e["key"] for e in json.loads(engine.HOOK_DEBT.read_text(encoding="utf-8"))]
     assert debt == sorted(debt), "tools/hook-debt.json is not sorted"
     assert now == debt
@@ -255,6 +284,7 @@ def test_check_refuses_a_new_violation_and_a_stale_entry(tmp_path, monkeypatch, 
     monkeypatch.setattr(engine, "HOOK_DEBT", path)
     monkeypatch.setattr(hc, "churn_violations", lambda root: [])      # C18 (port-07) is never debt and has its own tests (test_quiet_anchors.py)
     monkeypatch.setattr(engine.folders, "problems", lambda root: [])    # series-02 (FOLDER.json) has its own tests (test_folders.py)
+    monkeypatch.setattr(hc, "proof_violations", lambda root: [])        # C22 and C23 have their own tests (test_red_on_old.py)
     monkeypatch.setattr(hc, "contract_violations", lambda root: real + [extra])
     hc.write_debt(path, debt)                           # one violation not listed
     assert engine.check() == 1

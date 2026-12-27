@@ -1,0 +1,6 @@
+{
+ "relation": "product",
+ "on": [
+  "pref:zoom.stealth.gfx.feature_status"
+ ]
+}

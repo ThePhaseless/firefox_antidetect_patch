@@ -162,8 +162,6 @@ test('Frame.dispose still destroys its contexts when the WebSocket service refus
 // A tree as far as its disposal needs it.
 function treeWith(frames, order) {
   const tree = Object.create(FrameTree.prototype);
-  const group = { __jugglerFrameTrees: new Set([tree]) };
-  tree._browsingContextGroup = group;
   tree._wdm = { removeListener: () => order.push('wdm listener removed') };
   tree._wdmListener = {};
   tree._frameIdToFrame = new Map(frames.map(frame => [frame._id, frame]));
@@ -184,9 +182,7 @@ test('FrameTree.dispose disposes every frame, worker and map, whatever one of th
   const bad = frameWith('subframe-9', destroyed, service, 2);
   bad.dispose = () => { throw new Error('this frame cannot be disposed'); };
   const tree = treeWith([bad, good], order);
-  const group = tree._browsingContextGroup;
   tree.dispose();
-  assert.equal(group.__jugglerFrameTrees.size, 0, 'the tree is out of its group');
   assert.deepEqual(destroyed, ['context of mainframe-3'], 'the frame after the failing one is disposed');
   assert.equal(registered.has(1), false);
   assert.equal(tree._frameIdToFrame.size, 0);

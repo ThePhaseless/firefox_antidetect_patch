@@ -16,16 +16,16 @@
 //
 //   - the FIRST event of a stroke fixes the anchor: it is born `latency` ms before its delivery, as today;
 //   - the event i is born at anchor + at_i;
-//   - delivered late (birth_i + latency has passed): it goes out at once and declares now - birth_i, so the page reads
+//   - delivered late (birth_i + latency has passed): it goes out at once and declares birth_i, so the page reads
 //     the birth of the plan, the handler comes late and the time the page reads does not;
 //   - delivered early: it waits until birth_i + latency, and is then born at birth_i whatever the timer did (a timer
-//     that came late only moves the handler: the latency is read again when the event is handed over);
+//     that came late only moves the handler: the engine is given the instant birth_i, never a distance from "now");
 //   - an event that would wait more than MAX_EARLY_WAIT_MS (a mistaken `at`) goes out at that deadline, born
 //     `latency` ms before it, so a birth is never left in the future;
 //   - a birth is never in the future, never before the previous birth of the page, and a new stroke never starts
 //     before the last birth of the page.
 //
-// ORDER. An early event waits, so a later command could overtake it. Every input command of the page in this process
+// ORDER. An early event waits, so a later command could overtake it. Every input command of the page
 // (tagged with a stroke or not: the keys, insertText, the mouse, the wheel) enters the page's gate on arrival, in the
 // order of arrival, and passes it only after the one before it has passed: a keyup never overtakes its waiting keydown,
 // a mousemove never the one before it, a new stroke never the tail of the previous one, an untagged insertText never a
@@ -35,14 +35,11 @@
 // Without `stroke` and `at` (a client that sends and waits) a command only keeps its place in the order; when nothing
 // before it waits, mustWait() is false and it goes on in the turn it arrived, as before.
 //
-// KNOWN LIMIT: the state is per page AND per process, as the order of births in C++ is (StealthInputEventBirth.h):
-// the keys and insertText are delivered by the content process, the mouse and the wheel by the parent. They have two
-// gates, as they had two `sLastBorn` since firefox-64. A click may therefore be born a few ms before a key that was
-// delivered just before it only when the two fall within the system latency (30 ms at most), which a human plan does
-// not produce. No state is shared across processes.
-//
-// One instance per top-level page and per process. Only the current stroke is kept: a new stroke replaces it, and a
-// ticket drops its predecessor when it is released, so the memory does not grow.
+// The gate lives in the parent process, one instance per page: every input command passes it there, and every birth is
+// decided there, the mouse's and the wheel's by the engine as it sends them, the keys' and insertText's by
+// jugglerKeyBirth, right before they are sent to the content process (PageHandler._keyBirth). One order of births per
+// window (StealthInputEventBirth.h) holds the two together. Only the current stroke is kept: a new stroke replaces it,
+// and a ticket drops its predecessor when it is released, so the memory does not grow.
 
 // The longest an event waits for its instant. An event is early by the jitter of the client's timer; a wait of seconds
 // is a mistaken `at`, and the chain of inputs of the page must not stand still for it.
@@ -80,7 +77,7 @@ export class StrokeBirth {
         this._anchor = Math.max(this._now() - systemLatency, this._last) - offset;
       }
       // Never before the previous birth of the page. (Never in the future either: an event that is early waits for
-      // birth + latency in due(), and latency() is never negative.)
+      // birth + latency in due(), and the engine holds a birth to the present.)
       birth = Math.max(this._anchor + offset, this._last);
       this._last = birth;
     }
@@ -101,6 +98,11 @@ class StrokeTicket {
     this._released = false;
     this._resolveReleased = null;
     this._whenReleased = null;
+  }
+
+  // The instant the client's plan gives the event; null for a command with no stroke.
+  born() {
+    return this.tagged ? this._birth : null;
   }
 
   // Must the command wait before it is handed over: something before it has not passed the gate, or it is early.
@@ -133,10 +135,16 @@ class StrokeTicket {
     owner._settled = Math.max(owner._settled, this._birth);
   }
 
-  // The latency to declare to the engine NOW: the event is born at its birth, however long it took to get here.
-  // Never negative: a birth is not in the future. Only for a tagged ticket.
-  latency() {
-    return Math.max(this._owner._now() - this._birth, 0);
+  // The birth to declare to the engine: an instant on the clock of the parent (ms since its creation,
+  // ChromeUtils.now()), never a distance from "now", which a pause before the engine reads it would move. The birth
+  // of the plan for a command of a stroke; `latency` before now for any other, 0 (none) with no latency.
+  birthToDeclare(latency) {
+    return this.tagged ? this._birth : this.birthBefore(latency);
+  }
+
+  // The instant `latency` ms before now; 0 (no birth) with no latency.
+  birthBefore(latency) {
+    return latency > 0 ? this._owner._now() - latency : 0;
   }
 
   // The command is past the gate: the next one may pass. Idempotent; the caller calls it in a finally.

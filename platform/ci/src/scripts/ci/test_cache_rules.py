@@ -191,10 +191,11 @@ def cases() -> list:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
         env = {"CARGO_HOME": "/home/runner/.cargo", "RUSTUP_HOME": "x", "SCCACHE_CACHE_SIZE": "30G", "CPATH": "y", "GITHUB_RUN_ID": "1", "SCCACHE_LOG": "debug"}
-        lines = c.key_guard(home, Path("/home/runner/work/a/a"), env, str(driver.parent.parent))
+        cwd = Path("/home/runner/work/a/a")
+        lines = c.key_guard(home, cwd, env, str(driver.parent.parent))
         said = "\n".join(lines)
         out.append(("guard: the working directory, HOME, and a line for each compiler's file",
-                    "cwd: /home/runner/work/a/a" in said and "HOME: %s" % home in said
+                    "cwd: /home/runner/work/a/a" in said.replace(str(cwd), cwd.as_posix()) and "HOME: %s" % home in said
                     and "clang: %s" % c.sha256_of(clang)[:16] in said and "librustc_driver: %s" % c.sha256_of(driver)[:16] in said
                     and "sysroot tarball: %s" % c.sha256_of(tarball)[:16] in said and "sysroot tree: absent" not in said))
         moved = c.key_guard(home, Path("/x"), dict(env, CARGO_TARGET_DIR="z"), "")

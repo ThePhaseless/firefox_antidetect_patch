@@ -9,15 +9,20 @@
 #include "js/Realm.h"
 #include "js/RealmOptions.h"
 #include "mozilla/Assertions.h"
+#include "mozilla/ErrorResult.h"
 #include "mozilla/Maybe.h"
+#include "mozilla/Services.h"
 #include "mozilla/Span.h"
 #include "mozilla/dom/BrowsingContext.h"
 #include "mozilla/dom/Document.h"
+#include "mozilla/dom/Event.h"
 #include "mozilla/dom/DocumentInlines.h"
+#include "mozilla/dom/WindowContext.h"
 #include "mozilla/intl/StealthSessionPrefs.h"
 #include "mozilla/intl/TimeZone.h"
 #include "nsAtom.h"
 #include "nsGlobalWindowInner.h"
+#include "nsIObserverService.h"
 #include "nsIGlobalObject.h"
 #include "nsLanguageAtomService.h"
 #include "nsPresContext.h"
@@ -31,11 +36,29 @@
 
 namespace mozilla::dom {
 
+// The zone a top-level context declares, in this order: its own field; the
+// field of its opener's top, so that a popup is born with the zone of the page
+// that opened it (the opener reads the popup's realm at once, before anything
+// has set the popup's own); the zone of its container (userContextId), which
+// Juggler writes as `stealthfox.timezone.containers`; the session's. The one
+// place the order is written: the reading and the seed of the field both ask
+// here.
+static void ResolveDeclaredTimezone(BrowsingContext* aTop, nsAString& aZone) {
+  aZone = aTop->GetTimezoneOverride();
+  if (aZone.IsEmpty()) {
+    if (RefPtr<BrowsingContext> opener = aTop->GetOpener()) {
+      aZone = opener->Top()->GetTimezoneOverride();
+    }
+  }
+  intl::OrContainerTimezone(aTop->OriginAttributesRef().mUserContextId, aZone);
+}
+
 void GetDeclaredTimezone(BrowsingContext* aContext, nsAString& aZone) {
   MOZ_ASSERT(NS_IsMainThread());
   aZone.Truncate();
   if (aContext) {
-    aZone = aContext->Top()->GetTimezoneOverride();
+    ResolveDeclaredTimezone(aContext->Top(), aZone);
+    return;
   }
   intl::OrSessionTimezone(aZone);
 }
@@ -107,7 +130,7 @@ void SeedDeclaredTimezoneAndLanguage(BrowsingContext* aContext) {
   if (aContext->IsTop() && aContext->GetTimezoneOverride().IsEmpty() &&
       XRE_IsParentProcess()) {
     nsAutoString zone;
-    intl::OrSessionTimezone(zone);
+    ResolveDeclaredTimezone(aContext, zone);
     if (!zone.IsEmpty()) {
       (void)aContext->SetTimezoneOverride(zone);
     }
@@ -194,44 +217,6 @@ void SetDeclaredRealmTimeAndLanguage(JS::RealmOptions& aOptions,
       intl::SetWorkerLocaleLanguage(aLanguage);
     }
   }
-}
-
-void ExplodeLocalTime(PRTime aTime, const Document* aDocument,
-                      PRExplodedTime* aExploded) {
-  MOZ_ASSERT(aDocument);
-  if (aDocument->ShouldResistFingerprinting(RFPTarget::JSDateTimeUTC)) {
-    PR_ExplodeTime(aTime, PR_GMTParameters, aExploded);
-    return;
-  }
-  nsAutoString declared;
-  GetDeclaredTimezone(aDocument, declared);
-  if (declared.IsEmpty()) {
-    PR_ExplodeTime(aTime, PR_LocalTimeParameters, aExploded);
-    return;
-  }
-  NS_ConvertUTF16toUTF8 zone(declared);
-  int32_t offsetMs = 0;
-  int32_t dstMs = 0;
-  auto created = intl::TimeZone::TryCreate(
-      Some(Span<const char>(zone.get(), zone.Length())));
-  if (created.isOk()) {
-    UniquePtr<intl::TimeZone> timeZone = created.unwrap();
-    const int64_t utcMs = aTime / PR_USEC_PER_MSEC;
-    auto offset = timeZone->GetOffsetMs(utcMs);
-    auto dst = timeZone->GetDSTOffsetMs(utcMs);
-    if (offset.isOk() && dst.isOk()) {
-      offsetMs = offset.unwrap();
-      dstMs = dst.unwrap();
-    }
-  }
-  // The wall clock of the zone is UTC moved by the zone's whole offset at
-  // that instant. The parameters split that offset into standard time and
-  // daylight saving, as PR_LocalTimeParameters does; EXSLT's date prints
-  // their sum.
-  PR_ExplodeTime(aTime + PRTime(offsetMs) * PR_USEC_PER_MSEC, PR_GMTParameters,
-                 aExploded);
-  aExploded->tm_params.tp_gmt_offset = (offsetMs - dstMs) / 1000;
-  aExploded->tm_params.tp_dst_offset = dstMs / 1000;
 }
 
 void StealthExplodeTime(const Document* aDocument, PRTime aTime,
@@ -345,6 +330,170 @@ nsAtom* StealthDocumentCharsetLanguage(const Document* aDocument,
   GetDeclaredLanguage(aDocument, declared);
   return ChooseCharsetLanguage(aFromCharset, process,
                                InternedLanguage(declared));
+}
+
+bool StealthPrefLanguageEventIsTheFields(nsGlobalWindowInner* aWindow,
+                                         bool aSkip) {
+  if (aSkip) {
+    return true;
+  }
+  BrowsingContext* context = aWindow->GetBrowsingContext();
+  return context && !context->Top()->GetLanguageOverride().IsEmpty();
+}
+
+void StealthAnnounceLanguageChange(BrowsingContext* aTop,
+                                   const nsCString& aOldOverride,
+                                   const nsCString& aNewResolved) {
+  MOZ_ASSERT(NS_IsMainThread());
+  if (!intl::StealthLanguageChangeAnnounced(aOldOverride, aNewResolved)) {
+    return;
+  }
+  nsTArray<RefPtr<nsGlobalWindowInner>> windows;
+  aTop->PreOrderWalk([&](BrowsingContext* aContext) {
+    if (RefPtr<WindowContext> windowContext =
+            aContext->GetCurrentWindowContext()) {
+      if (nsCOMPtr<nsPIDOMWindowInner> window =
+              windowContext->GetInnerWindow()) {
+        windows.AppendElement(nsGlobalWindowInner::Cast(window));
+      }
+    }
+  });
+  for (const RefPtr<nsGlobalWindowInner>& window : windows) {
+    RefPtr<Event> event = NS_NewDOMEvent(window, nullptr, nullptr);
+    event->InitEvent(u"languagechange"_ns, false, false);
+    event->SetTrusted(true);
+    IgnoredErrorResult rv;
+    window->DispatchEvent(*event, rv);
+  }
+}
+
+// Tells every window of the tree that lives in THIS process (the process of a
+// BrowsingContext::DidSet is the process of the field it reads) one resolved
+// value, as a notification whose subject is the window's context. The contexts
+// are collected before the first observer runs: an observer runs script, and
+// script may change the tree.
+static void NotifyDeclaredValue(BrowsingContext* aTop, const char* aTopic,
+                                const nsAString& aValue) {
+  MOZ_ASSERT(NS_IsMainThread());
+  nsCOMPtr<nsIObserverService> obs = services::GetObserverService();
+  if (!obs) {
+    return;
+  }
+  nsTArray<RefPtr<BrowsingContext>> contexts;
+  aTop->PreOrderWalk([&](BrowsingContext* aContext) {
+    if (RefPtr<WindowContext> windowContext =
+            aContext->GetCurrentWindowContext()) {
+      if (windowContext->GetInnerWindow()) {
+        contexts.AppendElement(aContext);
+      }
+    }
+  });
+  nsString value(aValue);
+  for (const RefPtr<BrowsingContext>& context : contexts) {
+    obs->NotifyObservers(ToSupports(context.get()), aTopic, value.get());
+  }
+}
+
+// The times a change has walked the windows below; read by the gtest.
+static uint32_t sStealthKeptWindowWalks = 0;
+
+uint32_t StealthKeptWindowWalksForTests() { return sStealthKeptWindowWalks; }
+
+// The windows of this process that a script can still read although Mozilla's
+// walk of the tree in DidSet does not reach them: the realm of a removed or
+// navigated frame, and of a closed popup. Retail Firefox changes the zone of
+// every realm of the process at once, these included (the host's zone is one).
+// A kept window of the tree of `aTop` follows `aTop`; one whose own top is
+// discarded follows a change in its container.
+static void CollectKeptWindows(
+    BrowsingContext* aTop, nsTArray<RefPtr<nsGlobalWindowInner>>& aWindows) {
+  ++sStealthKeptWindowWalks;
+  auto* table = nsGlobalWindowInner::GetWindowsTable();
+  if (!table) {
+    return;
+  }
+  const uint32_t container = aTop->OriginAttributesRef().mUserContextId;
+  for (nsGlobalWindowInner* window : table->Values()) {
+    BrowsingContext* context = window->GetBrowsingContext();
+    if (!context || !context->IsContent() || !window->GetGlobalJSObject()) {
+      continue;
+    }
+    BrowsingContext* top = context->Top();
+    if (top != aTop &&
+        !(top->IsDiscarded() &&
+          top->OriginAttributesRef().mUserContextId == container)) {
+      continue;
+    }
+    WindowContext* current = context->GetCurrentWindowContext();
+    if (!context->IsDiscarded() && current &&
+        current->GetInnerWindow() == window) {
+      continue;  // Mozilla's walk has just done it.
+    }
+    aWindows.AppendElement(window);
+  }
+}
+
+void StealthAnnounceDeclaredTimezone(BrowsingContext* aTop,
+                                     const nsString& aOldValue,
+                                     const nsString& aResolved) {
+  // Only the change of a value already declared: the birth of a page or of a
+  // frame walks nothing.
+  if (!aOldValue.IsEmpty() && aOldValue != aResolved) {
+    nsTArray<RefPtr<nsGlobalWindowInner>> kept;
+    CollectKeptWindows(aTop, kept);
+    for (const RefPtr<nsGlobalWindowInner>& window : kept) {
+      // A discarded top receives no commit any more: the value is written in
+      // its field here, in this process, so that every reader of the field
+      // (navigator.languages, document.lastModified) has it in the same task.
+      BrowsingContext* top = window->GetBrowsingContext()->Top();
+      if (top->IsDiscarded()) {
+        BrowsingContext::Transaction txn;
+        txn.SetTimezoneOverride(aResolved);
+        txn.CommitWithoutSyncing(top);
+      }
+      JS::SetRealmTimezoneOverride(
+          JS::GetObjectRealmOrNull(window->GetGlobalJSObject()),
+          aResolved.IsEmpty() ? nullptr
+                              : NS_ConvertUTF16toUTF8(aResolved).get());
+    }
+  }
+  NotifyDeclaredValue(aTop, "stealth-declared-timezone", aResolved);
+}
+
+void StealthAnnounceDeclaredLanguage(BrowsingContext* aTop,
+                                     const nsCString& aOldValue,
+                                     const nsCString& aResolved) {
+  if (!aOldValue.IsEmpty() && aOldValue != aResolved) {
+    nsTArray<RefPtr<nsGlobalWindowInner>> kept;
+    CollectKeptWindows(aTop, kept);
+    for (const RefPtr<nsGlobalWindowInner>& window : kept) {
+      BrowsingContext* top = window->GetBrowsingContext()->Top();
+      if (top->IsDiscarded()) {
+        BrowsingContext::Transaction txn;
+        txn.SetLanguageOverride(aResolved);
+        txn.CommitWithoutSyncing(top);
+      }
+      JS::Realm* realm =
+          JS::GetObjectRealmOrNull(window->GetGlobalJSObject());
+      if (aResolved.IsEmpty()) {
+        JS::SetRealmLocaleOverride(realm, nullptr);
+      } else {
+        SetRealmDeclaredLocale(realm, aResolved);
+      }
+    }
+  }
+  // The default Intl locale of a realm is the primary tag of the list: the
+  // one function of the window's realm (SetRealmDeclaredLocale) and of the
+  // sandbox at birth (xpc::CreateSandboxObject) reads it.
+  NS_ConvertUTF8toUTF16 tag(intl::StealthPrimaryLanguageTag(aResolved));
+  NotifyDeclaredValue(aTop, "stealth-declared-language", tag);
+}
+
+void StealthAnnounceLanguageOfTheContext(BrowsingContext* aTop,
+                                         const nsCString& aOldValue,
+                                         const nsCString& aResolved) {
+  StealthAnnounceDeclaredLanguage(aTop, aOldValue, aResolved);
+  StealthAnnounceLanguageChange(aTop, aOldValue, aResolved);
 }
 
 }  // namespace mozilla::dom

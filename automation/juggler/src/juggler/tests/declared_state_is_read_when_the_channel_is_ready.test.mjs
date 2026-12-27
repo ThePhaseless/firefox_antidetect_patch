@@ -148,12 +148,13 @@ test('what is declared after the agents were born and before the parent binds th
 });
 
 test('the settings and the file chooser declared in that window arrive too', async () => {
-  const { shared, tree, channel, Channel } = root();
-  declare(shared, { settings: { bypassCSP: true } });
+  const { shared, tree, channel, Channel, geoCalls } = root();
+  declare(shared, { settings: { geolocation: GEO } });
   shared.set(helper.pageCookieKey(7), { initScripts: [], bindings: [], interceptFileChooserDialog: true });
   bind(channel, Channel);
   await until('the channel is ready', () => channel.isReady());
-  assert.deepEqual(tree._docShellSettings, { bypassCSP: true, interceptFileChooser: true });
+  assert.equal(geoCalls.length, 1);
+  assert.deepEqual(tree._docShellSettings, { interceptFileChooser: true });
 });
 
 test('the state read at each ready does not make a second world or a second binding', async () => {
@@ -266,7 +267,7 @@ async function ready(channel, Channel) {
 
 test('the same state read at the next ready calls neither the geolocation override nor the docshell settings again', async () => {
   const { shared, tree, channel, Channel, geoCalls } = root();
-  declare(shared, { settings: { geolocation: GEO, bypassCSP: true } });
+  declare(shared, { settings: { geolocation: GEO } });
   shared.set(helper.pageCookieKey(7), { initScripts: [], bindings: [], interceptFileChooserDialog: true });
   bind(channel, Channel);
   await until('the channel is ready', () => channel.isReady());
@@ -281,11 +282,11 @@ test('the same state read at the next ready calls neither the geolocation overri
 
 test('a value that changed is applied once at the next ready, and the others are not', async () => {
   const { shared, tree, channel, Channel, geoCalls } = root();
-  declare(shared, { settings: { geolocation: GEO, bypassCSP: true } });
+  declare(shared, { settings: { geolocation: GEO } });
   bind(channel, Channel);
   await until('the channel is ready', () => channel.isReady());
   const docShellCalls = tree.docShellCalls.length;
-  declare(shared, { settings: { geolocation: { ...GEO, latitude: 46 }, bypassCSP: true } });
+  declare(shared, { settings: { geolocation: { ...GEO, latitude: 46 } } });
   await ready(channel, Channel);
   assert.equal(geoCalls.length, 2);
   assert.equal(geoCalls[1][0].coords.latitude, 46);
@@ -315,13 +316,13 @@ test('what the parent said by message counts as applied: the next read of the sa
 
 test('a setting this root applied and the shared state no longer has is taken off at the next ready', async () => {
   const { shared, tree, channel, Channel, geoCalls } = root();
-  declare(shared, { settings: { geolocation: GEO, bypassCSP: true } });
+  declare(shared, { settings: { geolocation: GEO } });
   bind(channel, Channel);
   await until('the channel is ready', () => channel.isReady());
   assert.equal(geoCalls.length, 1);
   const docShellCalls = tree.docShellCalls.length;
   // the client took the position off between two documents, and the broadcast skipped this root
-  declare(shared, { settings: { geolocation: undefined, bypassCSP: true } });
+  declare(shared, { settings: { geolocation: undefined } });
   await ready(channel, Channel);
   assert.equal(geoCalls.length, 2);
   assert.deepEqual(geoCalls[1], []);
@@ -337,13 +338,13 @@ test('a setting this root applied and the shared state no longer has is taken of
   await ready(channel, Channel);
   assert.equal(geoCalls.length, 4);
   assert.deepEqual(geoCalls[3], []);
-  assert.deepEqual(tree.docShellCalls.slice(docShellCalls), [{ bypassCSP: false }]);
+  assert.deepEqual(tree.docShellCalls.slice(docShellCalls), []);
 });
 
 test('a setting that was never applied and is undefined is not applied', async () => {
   const { shared, tree, channel, Channel, geoCalls } = root();
   const before = tree.docShellCalls.length;
-  declare(shared, { settings: { geolocation: undefined, bypassCSP: undefined } });
+  declare(shared, { settings: { geolocation: undefined } });
   bind(channel, Channel);
   await until('the channel is ready', () => channel.isReady());
   await ready(channel, Channel);

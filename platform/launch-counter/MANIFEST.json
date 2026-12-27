@@ -1,43 +1,23 @@
 {
  "modified": [
-  "browser/components/BrowserGlue.sys.mjs",
   "browser/components/moz.build",
   "browser/components/tests/unit/xpcshell.toml"
  ],
  "added": {
+  "browser/components/StealthLaunchCounter.manifest": "100644",
+  "browser/components/StealthLaunchCounter.mozbuild": "100644",
   "browser/components/StealthLaunchCounter.sys.mjs": "100644",
-  "browser/components/StealthLaunchCounterLoader.sys.mjs": "100644",
-  "browser/components/tests/unit/test_stealth_launch_counter.js": "100644"
+  "browser/components/tests/unit/test_stealth_launch_counter.js": "100644",
+  "juggler/tests/the_launch_counter_starts_from_one_category_entry_at_final_ui_startup.test.mjs": "100644"
  },
  "sha256": {
-  "browser/components/StealthLaunchCounter.sys.mjs": "7e5db57f912751dd0af834ac4436cf866edfba9ca4f5b4b2bb5f51a43fee70e8",
-  "browser/components/StealthLaunchCounterLoader.sys.mjs": "a314a79afc885853afefa3f1bb04b91ceaae8a270954d430e7879d467f66c188",
-  "browser/components/tests/unit/test_stealth_launch_counter.js": "ca0c933e96880e093e1ada39682c152c1154d137c7a56bbef98027bb89ff206b"
+  "browser/components/StealthLaunchCounter.manifest": "57ddfb4567b8ee12ceee987676f467a29909d7ec28c81b22d988fb331e9397e5",
+  "browser/components/StealthLaunchCounter.mozbuild": "b5852bcd15510bbf28422373d6ede1270964e24fbd2965eebb0f3bf8cfbd4f33",
+  "browser/components/StealthLaunchCounter.sys.mjs": "d3cf1633440b2e3d695bf5d8f74da9e2f21c35f69f9a591b81cffb5d3d77331e",
+  "browser/components/tests/unit/test_stealth_launch_counter.js": "020a039a1f959ef04129944fff7baf2172f85f608d5f86b7268038f2c228f6dd",
+  "juggler/tests/the_launch_counter_starts_from_one_category_entry_at_final_ui_startup.test.mjs": "38d4e44da026da012000878db91862c9a0fb2651d02b42fa49da8902a7096ffc"
  },
  "inventory": [
-  {
-   "file": "browser/components/BrowserGlue.sys.mjs",
-   "category": "other",
-   "feature": "anonymous-launch-counter",
-   "prefs": [
-    "invisible_firefox.usage_ping.enabled",
-    "invisible_firefox.usage_ping.url"
-   ],
-   "added": 1,
-   "removed": 0,
-   "hunks": 1,
-   "inline_logic_lines": 0,
-   "hookable": "movable",
-   "anchor": "BrowserGlue.prototype._beforeUIStartup (before lazy.SessionStartup.init())",
-   "notes": "Adds a network request (GET, no payload) on every browser process start, gated by the pref, errors swallowed. It adds traffic of our own and removes nothing of Firefox's, hence category other rather than stillborn. Movable: move the block into an own module and leave a one-line call here. The compiled fallback URL (the wrapper's repository, BrowserGlue.sys.mjs:426) is effectively dead because browser/app/profile/firefox.js:3869 always defines the pref (CONFIRMED); three different repos are named across README.md:63, firefox.js:3869 and this file.",
-   "verifier": {
-    "changed": [
-     "inline_logic_lines",
-     "notes"
-    ],
-    "why": "Recounted logic lines (8); verified fallback-dead claim."
-   }
-  },
   {
    "file": "browser/components/moz.build",
    "category": "build",

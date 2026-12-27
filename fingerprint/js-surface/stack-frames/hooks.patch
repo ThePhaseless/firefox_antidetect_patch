@@ -10,20 +10,8 @@ index 15bb65ac3eceedeb2b763592afefca7ef2f79f97..63914adb00c8f52a91ee0a7e07d64a7e
  
  LOCAL_INCLUDES += ["/dom/base"]
  
-diff --git a/js/src/gc/GC.cpp b/js/src/gc/GC.cpp
-index 262d4283a97abc9fc6d54b2d03eaa4d16f603dcf..563b89359c30c567740cca6bd2a1b48c41894907 100644
---- a/js/src/gc/GC.cpp
-+++ b/js/src/gc/GC.cpp
-@@ -2539,6 +2539,7 @@ void GCRuntime::queueBuffersForFreeAfterMinorGC(
- }
- 
- void Realm::destroy(JS::GCContext* gcx) {
-+  StealthDropStackPrincipal(mStealthStack, gcx);  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)
-   GCRuntime* gc = gcx->gcRuntime();
-   gc->callDestroyRealmCallback(gcx, this);
-   if (principals()) {
 diff --git a/js/src/vm/ErrorObject.cpp b/js/src/vm/ErrorObject.cpp
-index 90b5f14894c7b14db190a2369f262c5d5be66355..9bde4d0a526903f8db91f9130af61574bb0233e2 100644
+index 90b5f14894c7b14db190a2369f262c5d5be66355..cd76885af37d0abf9417c0714cbfdda7cb43a827 100644
 --- a/js/src/vm/ErrorObject.cpp
 +++ b/js/src/vm/ErrorObject.cpp
 @@ -754,7 +754,7 @@ bool js::ErrorObject::getStack_impl(JSContext* cx, const CallArgs& args) {
@@ -35,24 +23,6 @@ index 90b5f14894c7b14db190a2369f262c5d5be66355..9bde4d0a526903f8db91f9130af61574
  
    RootedObject savedFrameObj(cx, obj->as<ErrorObject>().stack());
    RootedString stackString(cx);
-@@ -1261,7 +1261,7 @@ JSString* js::ComputeStackString(JSContext* cx) {
-   }
- 
-   RootedString str(cx);
--  if (!BuildStackString(cx, cx->realm()->principals(), stack, &str)) {
-+  if (!BuildStackString(cx, StealthObserverPrincipals(cx, cx->realm())->principals(), stack, &str)) {  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)
-     return nullptr;
-   }
- 
-@@ -1842,7 +1842,7 @@ bool JS::ErrorReportBuilder::populateUncaughtExceptionReportUTF8VA(
- 
-   bool skippedAsync;
-   Rooted<SavedFrame*> frame(
--      cx, UnwrapSavedFrame(cx, cx->realm()->principals(), stack,
-+      cx, UnwrapSavedFrame(cx, StealthObserverPrincipals(cx, cx->realm())->principals(), stack,  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)
-                            JS::SavedFrameSelfHosted::Exclude, skippedAsync));
-   if (frame) {
-     filename = StringToNewUTF8CharsZ(cx, *frame->getSource());
 diff --git a/js/src/vm/FrameIter.cpp b/js/src/vm/FrameIter.cpp
 index 494a685d6a44ef71d36d87b0ab28133a285c8c53..71f4693756869b1f5f3a51f685acfc9deec9644d 100644
 --- a/js/src/vm/FrameIter.cpp
@@ -119,7 +89,7 @@ index 6caac71cbb20ea6196df12ee03f66ea496986058..cd0d04bc11feef250047b4bd823f854e
    bool isSystem() const { return isSystem_; }
    //
 diff --git a/js/src/vm/SavedStacks.cpp b/js/src/vm/SavedStacks.cpp
-index db96f4fbbbf05aea39e37d465537b53720cdfa0c..64a9ddbf068ce21624c67eee47848ee5159e945b 100644
+index db96f4fbbbf05aea39e37d465537b53720cdfa0c..737ff2655fd2b401da88728074c924fe6f9679d5 100644
 --- a/js/src/vm/SavedStacks.cpp
 +++ b/js/src/vm/SavedStacks.cpp
 @@ -40,6 +40,8 @@
@@ -149,15 +119,6 @@ index db96f4fbbbf05aea39e37d465537b53720cdfa0c..64a9ddbf068ce21624c67eee47848ee5
                                              SavedFrameSelfHosted::Exclude,
                                              skippedNextAsync);
  
-@@ -1090,7 +1092,7 @@ JS_PUBLIC_API bool BuildStackString(JSContext* cx, JSPrincipals* principals,
-           }
-           break;
-         case js::StackFormat::V8:
--          if (!FormatV8StackFrame(cx, sb, frame, indent, !nextFrame)) {
-+          if (!FormatV8StackFrame(cx, sb, frame, indent, StealthIsLastFrame(!nextFrame))) {  // STEALTH-HOOK(fingerprint/js-surface/stack-frames)
-             return false;
-           }
-           break;
 @@ -1552,7 +1554,7 @@ bool SavedStacks::insertFrames(JSContext* cx, MutableHandle<SavedFrame*> frame,
  
      displayAtom = iter.maybeFunctionDisplayAtom();

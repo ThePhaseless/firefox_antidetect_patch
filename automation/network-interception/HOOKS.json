@@ -21,7 +21,7 @@
   "kind": "add",
   "form": "anchor",
   "line": "  if (StealthOwnsInterception()) return StealthInterceptAgain(aBypass);  // STEALTH-HOOK(automation/network-interception)",
-  "test": "wrapper:tests/test_service_worker_controller_e2e.py::test_a_reloaded_page_is_controlled_by_its_service_worker",
+  "test": "wrapper:tests/test_service_worker_controller_e2e.py::test_a_request_its_service_worker_lets_through_reaches_the_route",
   "anchor": "INTERCEPTED_LOG((\"InterceptedHttpChannel::ResetInterception ...\")); (the first statement of ResetInterception)",
   "why": "the intercept-again branch must return after Mozilla's log line so that the log module prints what it prints today (G36); a guard before the log would drop it, and a function wrap would need the private state in the wrapper"
  },
@@ -63,6 +63,6 @@
   "kind": "add",
   "form": "registration",
   "line": "UNIFIED_SOURCES += [\"StealthInterception.cpp\"]  # STEALTH-HOOK(automation/network-interception)",
-  "test": "gtest:StealthHttp3Socks.ProxyAllowsHttp3"
+  "test": "wrapper:tests/test_service_worker_controller_e2e.py::test_a_request_its_service_worker_lets_through_reaches_the_route"
  }
 ]

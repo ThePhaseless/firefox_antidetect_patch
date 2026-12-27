@@ -1,0 +1,256 @@
+# promote.yml: the only way a release goes out. It builds nothing: it publishes the files a train run (release.yml, by hand) built, gated, sealed and signed, when
+# the tree of that run is the tree of main, every package line signed a green verdict on the same engine, no known defect is open and the owner approves.
+#   verify, lines -> approved (environment `release`) -> promote -> published-files, published-drive, closed
+# `dry_run` stops before `approved`.
+name: promote
+run-name: promote the train run ${{ inputs.train_run }}${{ inputs.dry_run && ' (dry run)' || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      train_run:
+        description: id of the green run of release.yml whose files go out
+        required: true
+      core_sha: { description: "commit of the line of core (40 hex)", required: true }
+      wrapper_sha: { description: "commit of the line of playwright (40 hex)", required: true }
+      selenium_sha: { description: "commit of the line of selenium (40 hex)", required: true }
+      puppeteer_sha: { description: "commit of the line of puppeteer (40 hex)", required: true }
+      mcp_sha: { description: "commit of the line of playwright_mcp (40 hex)", required: true }
+      dry_run:
+        description: verify everything and stop before the approval
+        type: boolean
+        default: false
+
+concurrency: { group: promote, cancel-in-progress: false }
+
+permissions: { contents: read }
+
+jobs:
+  # The engine: the signed verdict of the train on the tree of main, the signature of every file, no open defect, and the settings that protect the release.
+  verify:
+    name: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: { actions: read, contents: read, attestations: read }
+    outputs:
+      tag: ${{ steps.main.outputs.tag }}
+      title: ${{ steps.main.outputs.title }}
+    steps:
+      - name: Main, and nothing else
+        if: github.ref != 'refs/heads/main' && !inputs.dry_run
+        run: |
+          echo "::error::promote runs from main: this run is on $GITHUB_REF"
+          exit 1
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { fetch-depth: 1, persist-credentials: false }
+      - name: The files of the train
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-files
+          path: release
+          run-id: ${{ inputs.train_run }}
+          github-token: ${{ github.token }}
+      - name: The tree of main and the name of the release
+        id: main
+        run: |
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          jq -r '"tag=" + .tag, "title=" + .name' release/release.json >> "$GITHUB_OUTPUT"
+      - name: The signed verdict of the train covers the engine
+        uses: oss-invisible/core/.github/actions/verify-verdict@cc9d169d47db3ac141c38ef2cc43647b9abb758d # core main
+        with:
+          repo: ${{ github.repository }}
+          workflow: .github/workflows/release.yml
+          files: |
+            release/assets/*.tar.gz
+            release/assets/*-stealth-*.zip
+            release/assets/seal.json
+          tree: ${{ steps.main.outputs.tree }}
+          seal: release/assets/seal.json
+          engine-tag: ${{ steps.main.outputs.tag }}
+          events: workflow_dispatch
+          refs: refs/heads/latitude/*,refs/heads/main
+      - name: Every file of the release was signed by this train
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRAIN_RUN: ${{ inputs.train_run }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TRAIN_RUN" --jq .head_sha)
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the run $TRAIN_RUN has no head commit"; exit 1; }
+          rc=0
+          for f in release/assets/*; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-digest "$head" > /dev/null || { echo "::error::no signature of release.yml at $head for $f"; rc=1; }
+          done
+          exit "$rc"
+      - name: No known defect is open
+        env:
+          TAG: ${{ steps.main.outputs.tag }}
+        run: python3 tools/open_defects.py --file tools/open-defects.json --regressions tools/regressions.json --kind release --release "${TAG#firefox-}"
+      - name: rules-ready, the settings that protect the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          env_json=$(gh api "repos/$GITHUB_REPOSITORY/environments/release")
+          branches=$(gh api "repos/$GITHUB_REPOSITORY/environments/release/deployment-branch-policies" --jq '[.branch_policies[].name] | join(",")')
+          echo "$env_json" | jq -e '.can_admins_bypass == false and ([.protection_rules[] | select(.type == "required_reviewers")] | length == 1)' > /dev/null \
+            || { echo "::error::the environment release must have a required reviewer and no admin bypass"; exit 1; }
+          [ "$branches" = main ] || { echo "::error::the environment release must take main only, not '$branches'"; exit 1; }
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/${{ steps.main.outputs.tag }}" > /dev/null 2>&1; then
+            echo "::error::the tag ${{ steps.main.outputs.tag }} exists already"; exit 1
+          fi
+          echo "to switch on: the ruleset of the tags firefox-* (required check approved), the rulesets of the tags v* of the packages (required check gate)"
+
+  # The five package lines: each built its files once, on the same engine, and its green gate signed them.
+  lines:
+    name: line-${{ matrix.line }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: { actions: read, contents: read, attestations: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { line: core, repo: oss-invisible/core, workflow: ci.yml }
+          - { line: wrapper, repo: oss-invisible/playwright, workflow: tests.yml }
+          - { line: selenium, repo: oss-invisible/selenium, workflow: tests.yml }
+          - { line: puppeteer, repo: oss-invisible/puppeteer, workflow: tests.yml }
+          - { line: mcp, repo: oss-invisible/playwright_mcp, workflow: ci.yml }
+    env:
+      SHA: ${{ inputs[format('{0}_sha', matrix.line)] }}
+      LINE_REPO: ${{ matrix.repo }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # The set that goes out is the set that was tested together: the pointer of the line (ci/engine-candidate.json) names this train and the commits of the other lines.
+      - name: The line was tested on this train, with these commits of the other lines
+        env:
+          LINE: ${{ matrix.line }}
+          TRAIN_RUN: ${{ inputs.train_run }}
+          CORE_SHA: ${{ inputs.core_sha }}
+          WRAPPER_SHA: ${{ inputs.wrapper_sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::'$SHA' is not a commit"; exit 1; }
+          pointer=$(gh api "repos/$LINE_REPO/contents/ci/engine-candidate.json?ref=$SHA" --jq .content | base64 -d) || { echo "::error::$LINE_REPO has no ci/engine-candidate.json at $SHA"; exit 1; }
+          same() {
+            got=$(jq -r ".$1 // empty" <<< "$pointer")
+            [ "$got" = "$2" ] || { echo "::error::ci/engine-candidate.json of $LINE_REPO at $SHA: $1 is '$got', expected '$2'"; exit 1; }
+          }
+          same run_id "$TRAIN_RUN"
+          case "$LINE" in wrapper|selenium|puppeteer|mcp) same core_commit "$CORE_SHA" ;; esac
+          case "$LINE" in mcp) same wrapper_commit "$WRAPPER_SHA" ;; esac
+      - name: The run of the line at that commit and its tree
+        id: run
+        run: |
+          id=$(gh api "repos/$LINE_REPO/actions/workflows/${{ matrix.workflow }}/runs?head_sha=$SHA&status=success&per_page=100" --paginate --jq '.workflow_runs[].id' | sed -n 1p)
+          [ -n "$id" ] || { echo "::error::no green run of ${{ matrix.workflow }} of $LINE_REPO at $SHA"; exit 1; }
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "tree=$(gh api "repos/$LINE_REPO/git/commits/$SHA" --jq .tree.sha)" >> "$GITHUB_OUTPUT"
+      - name: The engine of the train
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-files
+          path: release
+          run-id: ${{ inputs.train_run }}
+          github-token: ${{ github.token }}
+      - name: The files of the package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: package-dist
+          path: package
+          repository: ${{ matrix.repo }}
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+      - name: The signed verdict of the line covers its files and this engine
+        uses: oss-invisible/core/.github/actions/verify-verdict@cc9d169d47db3ac141c38ef2cc43647b9abb758d # core main
+        with:
+          repo: ${{ matrix.repo }}
+          workflow: .github/workflows/${{ matrix.workflow }}
+          files: package/*
+          tree: ${{ steps.run.outputs.tree }}
+          seal: release/assets/seal.json
+          events: push,merge_group
+          refs: refs/heads/engine/firefox-*,refs/heads/gh-readonly-queue/*
+
+  # THE APPROVAL: the one click, the last step before the release, shown only when everything above is green.
+  approved:
+    name: approved
+    needs: [verify, lines]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
+    permissions: {}
+    steps:
+      - run: echo "approved"
+
+  # The release, published with the signed files and never a rebuild: a draft, its files, then published (immutable from then on). The tag is made on this commit.
+  promote:
+    name: promote
+    needs: [verify, approved]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: { actions: read, contents: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.verify.outputs.tag }}
+      TITLE: ${{ needs.verify.outputs.title }}
+    steps:
+      # Time may pass between the checks and the approval: main and its open defects are asked again, before any tag.
+      - name: main as it is now
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { ref: main, fetch-depth: 1, persist-credentials: false }
+      - name: main has not moved, and no known defect is open on it
+        run: |
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] || { echo "::error::main is at $(git rev-parse HEAD), the checks ran on $GITHUB_SHA"; exit 1; }
+          python3 tools/open_defects.py --file tools/open-defects.json --regressions tools/regressions.json --kind release --release "${TAG#firefox-}"
+      - name: The files of the train
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-files
+          path: release
+          run-id: ${{ inputs.train_run }}
+          github-token: ${{ github.token }}
+      - name: Publish
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes-file release/body.md --draft
+          gh release upload "$TAG" release/assets/* --repo "$GITHUB_REPOSITORY"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+
+  published-files:
+    name: published-files
+    needs: [verify, promote]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: { actions: read, contents: read }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.verify.outputs.tag }}
+    steps:
+      - name: The files of the train
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-files
+          path: release
+          run-id: ${{ inputs.train_run }}
+          github-token: ${{ github.token }}
+      - name: The published release is immutable and holds the signed bytes, on this commit
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" | jq -e '.draft == false and .immutable == true' > /dev/null || { echo "::error::$TAG is not published and immutable"; exit 1; }
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA" ] || { echo "::error::$TAG is not on $GITHUB_SHA"; exit 1; }
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir published
+          diff <(cd release/assets && sha256sum * | sort -k2) <(cd published && sha256sum * | sort -k2) || { echo "::error::the published files are not the signed files"; exit 1; }
+
+  published-drive:
+    name: published-drive
+    needs: [verify, promote]
+    permissions: { contents: write }
+    uses: ./.github/workflows/verify-assets.yml
+    with:
+      release_tag: ${{ needs.verify.outputs.tag }}
+
+  # A published release leaves no declared row behind on main (a release made by GITHUB_TOKEN starts no `release: published` run).
+  closed:
+    name: closed
+    needs: [verify, published-files, published-drive]
+    permissions: { contents: read }
+    uses: ./.github/workflows/release-closed.yml
+    with:
+      tag: ${{ needs.verify.outputs.tag }}

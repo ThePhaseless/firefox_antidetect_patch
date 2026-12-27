@@ -1,0 +1,106 @@
+{
+ "modified": [
+  "dom/media/gtest/moz.build",
+  "dom/media/moz.build",
+  "dom/media/platforms/ffmpeg/FFmpegDecoderModule.h",
+  "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp",
+  "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.h"
+ ],
+ "added": {
+  "dom/media/StealthPresentationTimes.cpp": "100644",
+  "dom/media/StealthPresentationTimes.h": "100644",
+  "dom/media/gtest/TestStealthPresentationTimes.cpp": "100644"
+ },
+ "sha256": {
+  "dom/media/StealthPresentationTimes.cpp": "7fd5866824f0b972e7e122dce0b52533c70285840b954f5bfdb5777f1a4054ea",
+  "dom/media/StealthPresentationTimes.h": "f4f5a55d428bbf4774dcf14391b06d9520b78f1e8bce37f29c15635163405c84",
+  "dom/media/gtest/TestStealthPresentationTimes.cpp": "c5a2206e8b1289c55e1f1889741f86bbe953d6ac6918a155734ba5d21cbd4903"
+ },
+ "inventory": [
+  {
+   "file": "dom/media/gtest/moz.build",
+   "category": "spoof",
+   "feature": "media-presentation-times",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "UNIFIED_SOURCES",
+   "notes": "Registers the gtest of the presentation times.",
+   "verifier": {
+    "changed": [],
+    "why": ""
+   }
+  },
+  {
+   "file": "dom/media/moz.build",
+   "category": "spoof",
+   "feature": "media-presentation-times",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "EXPORTS and UNIFIED_SOURCES",
+   "notes": "Exports and builds StealthPresentationTimes.",
+   "verifier": {
+    "changed": [],
+    "why": ""
+   }
+  },
+  {
+   "file": "dom/media/platforms/ffmpeg/FFmpegDecoderModule.h",
+   "category": "spoof",
+   "feature": "media-presentation-times",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "FFmpegDecoderModule::CreateVideoDecoder",
+   "notes": "The decoder is handed its parameters; our file takes the rule only with the persona on, KeepOriginalPts and H.264.",
+   "verifier": {
+    "changed": [],
+    "why": ""
+   }
+  },
+  {
+   "file": "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp",
+   "category": "spoof",
+   "feature": "media-presentation-times",
+   "prefs": [],
+   "added": 5,
+   "removed": 0,
+   "hunks": 5,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "InitCodecContext, InitHWCodecContext, DoDecode, the output path and the flush",
+   "notes": "One call at each place: the depth before the codec opens, the time that enters, the time that leaves, the flush.",
+   "verifier": {
+    "changed": [],
+    "why": ""
+   }
+  },
+  {
+   "file": "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.h",
+   "category": "spoof",
+   "feature": "media-presentation-times",
+   "prefs": [],
+   "added": 4,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "class members",
+   "notes": "The member that holds the times, and its include.",
+   "verifier": {
+    "changed": [],
+    "why": ""
+   }
+  }
+ ]
+}

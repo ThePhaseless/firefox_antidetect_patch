@@ -2,7 +2,7 @@
 
 Category: juggler
 Prefs: none read directly
-Test: wrapper:tests/test_file_chooser.py::test_expect_file_chooser_receives_the_event (control: test_without_interception_the_file_inputs_remain_normal; also test_the_chosen_files_arrive_at_the_page, node:juggler/tests/docshell_settings_follow_every_local_docshell.test.mjs#a setting reaches the root and the local iframe at once, and a frame of another process is skipped)
+Test: wrapper:tests/test_file_chooser.py::test_the_same_input_opens_a_second_chooser (control: test_without_interception_the_file_inputs_remain_normal; also test_the_chosen_files_arrive_at_the_page, node:juggler/tests/docshell_settings_follow_every_local_docshell.test.mjs#a setting reaches the root and the local iframe at once, and a frame of another process is skipped)
 
 ## What it does
 
@@ -28,17 +28,26 @@ In `dom/html/HTMLInputElement.cpp`, one line each; the logic is in
   block and before the `!oldFiles.IsEmpty()` branch:
   `if (StealthFileChooserIntercepted(doc)) return NS_OK;`.
   `StealthFileChooserIntercepted` receives the `doc` local of Mozilla's
-  function and reads the flag from its docshell (false with no docshell). It is an anchor and not a guard at the
-  top of the function because a guard there would skip the notification the
-  automation listens to and the file picker setup before it; there is no value
-  to wrap.
+  function and reads the flag from its docshell (false with no docshell). It is
+  an anchor and not a guard at the top of the function because a guard there
+  would skip the notification the automation listens to and the file picker
+  setup before it; there is no value to wrap.
+
+## Shape
+
+chosen: hooks=2 files=1 removed=0 conflicts=0; a guard at the top of `HTMLInputElement.InitFilePicker`: hooks=2 files=1 removed=0 conflicts=0; why it gives a different result: a guard at the top skips the `file-input-picker-opening` notification, which is how the automation gets the element.
+
+The numbers of the other shape are an estimate, from the same include and one guard line; sending the notification from our side would add lines to them. At a port the anchor goes back below the notification. It falls if `InitFilePicker` no longer fires it or loses its `doc` local.
 
 ## Test
 
-`wrapper:tests/test_file_chooser.py::test_expect_file_chooser_receives_the_event`
-fails without the hook (the native dialog opens and `expect_file_chooser()`
-hangs) and `test_the_chosen_files_arrive_at_the_page` covers the files handed
-to the page. Negative control:
+The client gets its chooser from the notification, which is sent above the
+hook, so the event alone does not show that the hook is there.
+`wrapper:tests/test_file_chooser.py::test_the_same_input_opens_a_second_chooser`
+does: without the hook the native picker of the first click is running and
+Gecko refuses the second one on the same input. Without the include the file
+does not compile. `test_the_chosen_files_arrive_at_the_page` covers the files
+handed to the page. Negative control:
 `test_without_interception_the_file_inputs_remain_normal`: with the
 interception off the inputs keep their native behaviour. The node test
 `docshell_settings_follow_every_local_docshell.test.mjs` fixes that the flag

@@ -1,0 +1,31 @@
+# -*- Mode: python; indent-tabs-mode: nil; tab-width: 40 -*-
+# vim: set filetype=python:
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+# The service Juggler asks about the road it decides: the declaration of the road of a PeerConnection's UDP, whether a proxy is told
+# the name, the DoH of the road. Built with WebRTC only (juggler/moz.build). Without it Juggler declares no road of UDP, and a SOCKS
+# record cannot be set: the flag that hands its proxy a name is the service's answer (nameGoesToTheProxy), so the command is refused
+# (SessionRoute.js, nameFlagFor).
+
+XPIDL_SOURCES = [
+    "nsIJugglerExitReflex.idl",
+]
+
+XPIDL_MODULE = "jugglerexitreflex"
+
+SOURCES = [
+    "nsJugglerExitReflex.cpp",
+]
+
+# StealthRoute.h (the rule of how a destination is reached through a road) is not exported: it is read from where it is.
+LOCAL_INCLUDES += [
+    "/netwerk/base",
+]
+
+XPCOM_MANIFESTS = [
+    "components.conf",
+]
+
+FINAL_LIBRARY = "xul"

@@ -1,0 +1,32 @@
+{
+ "modified": [
+  "dom/webauthn/PublicKeyCredential.cpp"
+ ],
+ "added": {
+  "dom/webauthn/StealthWebAuthnCapabilities.h": "100644"
+ },
+ "sha256": {
+  "dom/webauthn/StealthWebAuthnCapabilities.h": "bb22edf4a89535125ab016b9091f394cb603b16be2031876861b456702f0ae7a"
+ },
+ "inventory": [
+  {
+   "file": "dom/webauthn/PublicKeyCredential.cpp",
+   "category": "spoof",
+   "feature": "webauthn-capabilities",
+   "prefs": [
+    "zoom.stealth.fpp.hw_seed"
+   ],
+   "added": 5,
+   "removed": 4,
+   "hunks": 5,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "GetClientCapabilities",
+   "notes": "Four client capabilities are constants of the Windows build (RetailCaptures notes/webauthn.md, 159.0); a Linux build answers false. A declared machine answers what the Windows build answers.",
+   "verifier": {
+    "changed": [],
+    "why": "Checked against the diff and tree: category, feature, prefs, anchor and counts hold."
+   }
+  }
+ ]
+}

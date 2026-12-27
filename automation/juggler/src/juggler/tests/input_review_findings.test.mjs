@@ -21,7 +21,7 @@ const read = rel => fs.readFileSync(path.join(JUGGLER, rel), 'utf8');
 const strip = text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 
 function methodText(source, name) {
-  const at = source.search(new RegExp('^  ' + name.replace(/[[\]'.]/g, '\\$&') + '\\(', 'm'));
+  const at = source.search(new RegExp('^  ' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\(', 'm'));
   assert.ok(at >= 0, name + ' is a method');
   const open = source.indexOf('{', source.indexOf(')', at));
   let depth = 0;
@@ -140,7 +140,7 @@ test('the mux keeps no armed landing of a command that ended on its bound, on a 
 
   // the command takes the landing it armed however it ends, also when nothing was sent
   const command = strip(methodText(handlerSource, "async ['Page.dispatchMouseEvent']"));
-  assert.match(command, /try \{\s*return await this\._dispatchMouseEvent\(options, armed, ticket\);\s*\} finally \{\s*if \(armed\)\s*this\._contentChannel\.takeArmed\(armed\.token\);/);
+  assert.match(command, /try \{\s*return await this\._dispatchMouseEvent\(options, armed, ticket, press\);\s*\} finally \{\s*if \(armed\)\s*this\._contentChannel\.takeArmed\(armed\.token\);/);
 });
 
 // ---- #5 ---------------------------------------------------------------------------------------------------------------

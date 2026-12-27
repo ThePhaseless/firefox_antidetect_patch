@@ -4,13 +4,19 @@
 
 # Read by gfx/thebes/moz.build (one include line).
 
+# The password character a page measures (every platform): widget/nsXPLookAndFeel.cpp
+# asks it.
+EXPORTS += [
+    "StealthPasswordCharacter.h",
+]
+
 # The hooks of the three font lists (every platform).
 SOURCES += [
     "StealthFontListHooks.cpp",
 ]
 
 if CONFIG["MOZ_WIDGET_TOOLKIT"] == "gtk":
-    # Exported: widget/gtk/nsLookAndFeel.cpp calls StealthFcEmptyConfig before
+    # Exported: widget/gtk/nsLookAndFeel.cpp calls StealthFcEmptyConfigForGtk before
     # its FcInit().
     EXPORTS += [
         "StealthFcEmptyConfig.h",

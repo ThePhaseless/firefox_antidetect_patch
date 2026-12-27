@@ -1,31 +1,3 @@
-diff --git a/docshell/base/CanonicalBrowsingContext.h b/docshell/base/CanonicalBrowsingContext.h
-index 01c2f59dd92f2fb36c258e878da4c88208566ced..3e3d50d3b8b07db98a6f27413cdd7cb8e6e44693 100644
---- a/docshell/base/CanonicalBrowsingContext.h
-+++ b/docshell/base/CanonicalBrowsingContext.h
-@@ -25,6 +25,7 @@
- #include "nsHashKeys.h"
- #include "nsISecureBrowserUI.h"
- 
-+#include "StealthDeclaredPopup.h"  // STEALTH-HOOK(fingerprint/screen-window/popup-position)
- class nsIBrowserDOMWindow;
- class nsISHistory;
- class nsIWidget;
-@@ -384,6 +385,7 @@ class CanonicalBrowsingContext final : public BrowsingContext {
-   void SynchronizeNavigationAPIState(nsIStructuredCloneContainer* aState);
- 
-   void ResetScalingZoom();
-+  gfx::StealthDeclaredPopup& StealthPopup() { return mStealthPopup; }  // STEALTH-HOOK(fingerprint/screen-window/popup-position)
- 
-   void SetContainerPermissionsPolicy(
-       Maybe<PermissionsPolicyInfo>&& aContainerPermissionsPolicyInfo);
-@@ -713,6 +715,7 @@ class CanonicalBrowsingContext final : public BrowsingContext {
-   RefPtr<PendingRemotenessChange> mPendingRemotenessChange;
- 
-   RefPtr<nsSHistory> mSessionHistory;
-+  gfx::StealthDeclaredPopup mStealthPopup;  // STEALTH-HOOK(fingerprint/screen-window/popup-position)
- 
-   // Tab media controller is used to control all media existing in the same
-   // browsing context tree, so it would only exist in the top level browsing
 diff --git a/dom/events/test/gtest/moz.build b/dom/events/test/gtest/moz.build
 index 41c8ef1419811b6556fdbb69f445f81435488b99..1dc0a93a917505d713e8ca8b01a472c9c39eaa4f 100644
 --- a/dom/events/test/gtest/moz.build
@@ -39,13 +11,13 @@ index 41c8ef1419811b6556fdbb69f445f81435488b99..1dc0a93a917505d713e8ca8b01a472c9
  LOCAL_INCLUDES += ["/dom/events"]
  
 diff --git a/toolkit/components/windowwatcher/moz.build b/toolkit/components/windowwatcher/moz.build
-index 54c299fef9cc6803792067c39a6ddf21b09773cb..13fa7db13d634947d4226ebdfa627b80257bd302 100644
+index 4d1326dbbb1367a7f721cb6e36fec5c34442a223..eb9e2445c4d0b1ac410111e555ab765911cb1ee3 100644
 --- a/toolkit/components/windowwatcher/moz.build
 +++ b/toolkit/components/windowwatcher/moz.build
-@@ -31,6 +31,7 @@ UNIFIED_SOURCES += [
+@@ -30,6 +30,7 @@ UNIFIED_SOURCES += [
+     "nsOpenWindowInfo.cpp",
      "nsWindowWatcher.cpp",
  ]
- UNIFIED_SOURCES += ["JugglerWindowSize.cpp"]  # STEALTH-HOOK(automation/window-size)
 +UNIFIED_SOURCES += ["StealthWindowPlacement.cpp"]  # STEALTH-HOOK(fingerprint/screen-window/popup-position)
  
  FINAL_LIBRARY = "xul"

@@ -98,10 +98,6 @@ export class JugglerFrameChild extends JSWindowActorChild {
   actorCreated() {
     this.actorName = `content::${this.browsingContext.browserId}/${this.browsingContext.id}/${++sameProcessInstanceNumber}`;
 
-    this._eventListeners.push(helper.addEventListener(this.contentWindow, 'load', event => {
-      this._agents()?.pageAgent.onWindowEvent(event);
-    }));
-
     if (this.document.documentURI.startsWith('moz-extension://'))
       return;
 

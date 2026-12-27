@@ -73,6 +73,22 @@ def test_a_red_of_a_names_up_to_three_paths():
     assert code == 1 and out.count("platform/ci/src/f") == 3 and "2 more" in out, out
 
 
+def test_a_capital_export_title_is_judged_as_an_export():
+    code, out = one("Export: y", "automation/x/src/a.js", "tools/foo.py")
+    assert code == 1 and out.count("FAIL ") == 1 and "tools/foo.py" in out, out
+    code, out = one("Export: only exported", "automation/x/src/a.js")
+    assert code == 1 and out.count("FAIL ") == 1 and "automation/x/src/a.js" in out, out
+
+
+def test_only_the_two_old_commits_are_left_out_and_only_by_their_full_sha():
+    paths = ["automation/x/src/a.js", "tools/churn.json"]
+    assert export_commit_names.OLD_EXCEPTIONS == ("cf17e67df490c3f5c7d503267d0b1086b6e6c7a3", "c909e311bde9813eaf2b6c15a7aca1d93702b815")
+    for sha in export_commit_names.OLD_EXCEPTIONS:
+        assert export_commit_names.judge([(sha, "Export: x", paths)]) == [], sha
+        other = sha[:-1] + ("0" if sha[-1] != "0" else "1")
+        assert len(export_commit_names.judge([(other, "Export: x", paths)])) == 1, other
+
+
 def test_an_export_commit_that_touches_a_series_own_path_is_red():
     code, out = one("export: y", "automation/x/src/a.js", "tools/foo.py")
     assert code == 1 and out.count("FAIL ") == 1 and "tools/foo.py" in out and "automation/x/src/a.js" not in out, out

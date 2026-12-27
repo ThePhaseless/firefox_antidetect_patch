@@ -1,0 +1,84 @@
+[
+ {
+  "file": "widget/gtk/moz.build",
+  "function": "SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"StealthHtmlClipboard.cpp\"]  # STEALTH-HOOK(fingerprint/js-surface/clipboard-html)",
+  "test": "wrapper:tests/test_copied_html_is_shaped_as_on_windows_e2e.py::test_copied_html_is_shaped_as_on_windows"
+ },
+ {
+  "file": "widget/gtk/moz.build",
+  "function": "SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "EXPORTS.mozilla.widget += [\"StealthHtmlClipboard.h\"]  # STEALTH-HOOK(fingerprint/js-surface/clipboard-html)",
+  "test": "wrapper:tests/test_copied_html_is_shaped_as_on_windows_e2e.py::test_copied_html_is_shaped_as_on_windows"
+ },
+ {
+  "file": "widget/gtk/nsClipboard.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"mozilla/widget/StealthHtmlClipboard.h\"  // STEALTH-HOOK(fingerprint/js-surface/clipboard-html)",
+  "test": "wrapper:tests/test_copied_html_is_shaped_as_on_windows_e2e.py::test_copied_html_is_shaped_as_on_windows",
+  "quiet_anchor_why": {
+   "kind": "only-place",
+   "why": "An include of ours goes in a block of ours right after the include block of Mozilla (rule C8); the file has no quieter place for it."
+  }
+ },
+ {
+  "file": "widget/gtk/nsClipboard.cpp",
+  "function": "nsClipboard::GetNativeClipboardData(const nsACString& aFlavor,",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (nsCOMPtr<nsISupports> rv; mozilla::widget::StealthReadNativeHTML(mContext.get(), aFlavor, aWhichClipboard, &rv)) return rv;  // STEALTH-HOOK(fingerprint/js-surface/clipboard-html)",
+  "test": "wrapper:tests/test_copied_html_is_shaped_as_on_windows_e2e.py::test_copied_html_is_shaped_as_on_windows",
+  "quiet_anchor_why": {
+   "kind": "only-place",
+   "why": "kNativeHTMLMime is answered from the text/html target, so it must be taken before the function filters the flavor against the clipboard TARGETS; the first statement of GetNativeClipboardData is the only place that needs no line of Mozilla changed."
+  }
+ },
+ {
+  "file": "widget/gtk/nsClipboard.cpp",
+  "function": "static bool FlavorMatchesTarget(const nsACString& aFlavor, GdkAtom aTarget) {",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (mozilla::widget::StealthTargetGivesNativeHTML(aFlavor, aTarget)) return true;  // STEALTH-HOOK(fingerprint/js-surface/clipboard-html)",
+  "test": "wrapper:tests/test_copied_html_is_shaped_as_on_windows_e2e.py::test_copied_html_is_shaped_as_on_windows"
+ },
+ {
+  "file": "widget/gtk/nsClipboard.cpp",
+  "function": "void nsClipboard::SelectionGetEvent(GtkClipboard* aClipboard,",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "    AppendUTF16toUTF8(mozilla::widget::StealthWrappedHTMLFragment(ucs2string), html);  // STEALTH-HOOK(fingerprint/js-surface/clipboard-html)",
+  "removed": "    AppendUTF16toUTF8(ucs2string, html);",
+  "test": "wrapper:tests/test_copied_html_is_shaped_as_on_windows_e2e.py::test_copied_html_is_shaped_as_on_windows"
+ },
+ {
+  "file": "widget/gtk/nsGtkHtmlUtils.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"mozilla/widget/StealthHtmlClipboard.h\"  // STEALTH-HOOK(fingerprint/js-surface/clipboard-html)",
+  "test": "wrapper:tests/test_copied_html_is_shaped_as_on_windows_e2e.py::test_copied_html_is_shaped_as_on_windows"
+ },
+ {
+  "file": "widget/gtk/nsGtkHtmlUtils.cpp",
+  "function": "bool DecodeHTMLData(Span<const char> aData, nsString& aOutDecoded) {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  return mozilla::widget::StealthCFHTMLLineBreaks(aOutDecoded, NS_SUCCEEDED(rv));  // STEALTH-HOOK(fingerprint/js-surface/clipboard-html)",
+  "removed": "  return NS_SUCCEEDED(rv);",
+  "test": "wrapper:tests/test_copied_html_is_shaped_as_on_windows_e2e.py::test_copied_html_is_shaped_as_on_windows"
+ },
+ {
+  "file": "widget/tests/gtest/moz.build",
+  "function": "if CONFIG[\"MOZ_WIDGET_TOOLKIT\"] == \"gtk\":",
+  "kind": "add",
+  "form": "registration",
+  "line": "    UNIFIED_SOURCES += [\"TestStealthHtmlClipboard.cpp\"]  # STEALTH-HOOK(fingerprint/js-surface/clipboard-html)",
+  "test": "gtest:StealthHtmlClipboard.WriteWrapsAsWindows"
+ }
+]

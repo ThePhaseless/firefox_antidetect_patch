@@ -40,6 +40,23 @@ const toAll = () => ({kind: 'broadcast'});
 // "Cannot find object" is the right answer for one that is gone.
 const retryingOnRootGone = route => Object.assign(params => route(params), {retryOnRootGone: true});
 
+// What is still heard from a process once another replaced it for a root (SimpleChannel.letPeerLeave): that a document
+// was there. Anything else it says from then on would arrive after what the new process announces.
+const DOCUMENT_COMMITS = new Set(['frameDocumentInserted', 'frameDocumentRestored']);
+const isDocumentCommit = (namespace, methodName) => namespace === 'frames' && DOCUMENT_COMMITS.has(methodName);
+
+// What tells that the document of a root is there, and the window global the root of `actor` has that to tell of: null
+// for the initial about:blank, which may never be told, and for an actor without one.
+const DOCUMENT_NEWS = new Set([...DOCUMENT_COMMITS, 'frameKnown']);
+const windowToTell = actor => {
+  const manager = actor && actor.manager;
+  return manager && !manager.isInitialDocument ? manager.innerWindowId ?? null : null;
+};
+
+// The message of a process that tells the client the document of the window global `innerWindowId` is there.
+const tellsDocumentOf = innerWindowId => (namespace, methodName, params) =>
+  namespace === 'frames' && DOCUMENT_NEWS.has(methodName) && params?.[0]?.innerWindowId === innerWindowId;
+
 // The same as RootTransport.sys.mjs:32 (MAX_RETRY_ATTEMPTS) in the BiDi transport.
 export const MAX_RETRY_ATTEMPTS = 10;
 
@@ -57,6 +74,7 @@ export const ROUTES = {
   disposeObject: byContext,
   // by frame
   describeNode: byFrame,
+  getContentSecurityPolicy: byFrame,
   elementAtom: byFrame,
   getFrameQuads: retryingOnRootGone(byFrame),
   frameViewport: retryingOnRootGone(byFrame),
@@ -70,15 +88,15 @@ export const ROUTES = {
   barrier: retryingOnRootGone(byFrame),
   // the frame's parent: the box of a child frame is measured where its element is
   frameBoxTransform: retryingOnRootGone(p => ({kind: 'parentOf', id: p.childFrameId})),
-  // the name of a child frame is read where its <iframe> is
-  frameName: p => ({kind: 'parentOf', id: p.childFrameId}),
   // without an object: the context the node is adopted into; with one: the frame of the object
   adoptNode: p => p.objectId ? {kind: 'frame', id: p.frameId} : {kind: 'ctx', id: p.executionContextId},
   // the main root, until the input steps route them by focus and by gesture
   dispatchKeyEvent: toMain,
   insertText: toMain,
-  dispatchTapEvent: toMain,
+  focusHere: toMain,
   effectiveZoom: toMain,
+  // the document of the top, which the first gesture on a frameLoader waits to be painted (PageHandler._awaitFirstPaint)
+  firstPaint: toMain,
   awaitViewportDimensions: toMain,
   // every root with an actor
   setInitScripts: toAll,
@@ -132,6 +150,12 @@ export class ContentMux {
   // The actor of a root is there (a process, or a new document in it): its channel is bound to it.
   bindRoot(rootId, actor, {isMain}) {
     const endpoint = this._ensureEndpoint(rootId, isMain);
+    if (endpoint.actor !== actor) {
+      // A process replaced before it told its document owes it: what the next one says waits for it (letPeerLeave).
+      if (endpoint.actor)
+        endpoint.channel.letPeerLeave(isDocumentCommit, {owes: endpoint.untold === null ? null : tellsDocumentOf(endpoint.untold)});
+      endpoint.untold = windowToTell(actor);
+    }
     endpoint.actor = actor;
     endpoint.isMain = isMain;
     traceMux('mux', 'bindRoot', {name: this._name, rootId, isMain, actor: actor && actor.actorName});
@@ -142,6 +166,10 @@ export class ContentMux {
   // The actor of a root is gone. Null when it is not the one bound any more (a new one came first: the
   // order of the two is not fixed), else the endpoint, `{rootId, isMain}`.
   unbindRoot(rootId, actor) {
+    // An actor that was leaving has left; what the bound one said and still waits keeps its place (`peerGone`). Every
+    // endpoint is asked: the main one changes id with the top.
+    for (const known of this._endpoints.values())
+      known.channel.peerGone(actor);
     const endpoint = this._endpoints.get(rootId);
     if (!endpoint || endpoint.actor !== actor) {
       traceMux('mux', 'unbindRoot: not the actor bound', {name: this._name, rootId, hasEndpoint: !!endpoint, boundActor: endpoint && endpoint.actor ? endpoint.actor.actorName : null});
@@ -156,16 +184,15 @@ export class ContentMux {
     // new actor answers to such a request is this very error. Nothing else would end it: the actor is gone, and
     // `Runtime.evaluate` is sent plainly. A replacement bound first never gets here (`endpoint.actor !== actor`), and a
     // document that goes into the back-forward cache keeps its actor: neither is touched.
-    // The same for what asks something of the document this actor was of: the name of an <iframe> (`frameName`) and the
-    // barrier a `load` waits behind (`barrier`). A new actor would answer the first "Failed to find frame" and the
-    // second at once; neither is answered by the one that is gone, and what waits for them (the commit that waits for a
-    // name, the `load` that waits for a barrier) would wait for good.
+    // The same for what asks something of the document this actor was of: the barrier a `load` waits behind
+    // (`barrier`). A new actor would answer it at once, the one that is gone never does, and the `load` that waits for it
+    // would wait for good.
     endpoint.channel.rejectPendingWhere(({methodName, namespace, params}) => {
       if (namespace !== '' && namespace !== 'page')
         return null;
-      if (methodName === 'frameName' || methodName === 'barrier') {
+      if (methodName === 'barrier') {
         const route = ROUTES[methodName](params[0] || {});
-        return new Error('Failed to find frame with id = ' + (route.kind === 'parentOf' ? params[0].childFrameId : route.id));
+        return new Error('Failed to find frame with id = ' + route.id);
       }
       const route = ROUTES[methodName] && ROUTES[methodName](params[0] || {});
       return route && route.kind === 'ctx' ? new Error('Failed to find execution context with id = ' + route.id) : null;
@@ -286,9 +313,13 @@ export class ContentMux {
       rootId,
       bc: null,
       actor: null,
+      // The window global of the bound actor whose document is not told yet (`windowToTell`).
+      untold: null,
       isMain: !!isMain,
       channel: this._createChannel(`${this._name}/root-${rootId}`, this._uid),
       contexts: new Set(),
+      // The contexts this root announced for a frame it no longer holds: they were never forwarded, so their end is not either.
+      staleContexts: new Set(),
       workers: new Set(),
       gone: false,
     };
@@ -327,6 +358,15 @@ export class ContentMux {
     return current.id;
   }
 
+  // No frame of the page is in a process of its own.
+  hasOnlyTheMainRoot() {
+    for (const endpoint of this._endpoints.values()) {
+      if (!endpoint.isMain)
+        return false;
+    }
+    return true;
+  }
+
   rootOf(frameId) {
     const browsingContext = this._pageTarget.frameIdToBrowsingContext(frameId);
     if (!browsingContext)
@@ -356,6 +396,18 @@ export class ContentMux {
     const armed = this._armed.get(muxToken);
     this._armed.delete(muxToken);
     return armed;
+  }
+
+  // Resolves when the processes that another replaced for the root of `frameId` have said all they had to
+  // (SimpleChannel.letPeerLeave); null when none is leaving. For a root that is not known, those of every root.
+  departed(frameId) {
+    let endpoint;
+    try {
+      endpoint = this._endpoints.get(this.rootOf(frameId));
+    } catch (e) {}
+    const endpoints = endpoint ? [endpoint] : [...this._endpoints.values()];
+    const waits = endpoints.map(known => known.channel.departed()).filter(Boolean);
+    return waits.length ? Promise.all(waits) : null;
   }
 
   // ---- sending --------------------------------------------------------------------------------
@@ -529,21 +581,58 @@ export class ContentMux {
     endpoint.channel.register(namespace, wrapped);
   }
 
+  // The root that holds a frame now, read from the parent: the window global of the frame's browsing context is the one
+  // the parent has committed, whatever order the channels of the roots delivered their messages in. Null while it is not
+  // known (no browsing context, no window global yet): the caller then goes by the order of arrival.
+  _trueRootOfFrame(frameId) {
+    try {
+      const browsingContext = this._pageTarget.frameIdToBrowsingContext(frameId);
+      return browsingContext ? this.frameRootOf(browsingContext) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // True when `rootId` says something about a frame that the parent has in another root: what a root announced between
+  // two actors stays in its buffer until the thread of that process takes READY, so an announcement of the process the
+  // frame left (the about:blank of an iframe that went to a site of its own) can come after the ones of the process that
+  // holds it now, and the order of arrival says the wrong root.
+  _isStaleFor(frameId, rootId) {
+    if (frameId === undefined)
+      return false;
+    const trueRoot = this._trueRootOfFrame(frameId);
+    return trueRoot !== null && trueRoot !== rootId;
+  }
+
   _onEvent(name, payload, rootId, handlers) {
     const endpoint = this._endpoints.get(rootId);
+    if (endpoint && DOCUMENT_NEWS.has(name) && payload?.innerWindowId === endpoint.untold)
+      endpoint.untold = null;
     if (endpoint && name === 'frameKnown') {
       // A root says a frame is here when it starts, before its contexts and before the commit of the frame's
       // document reaches the client: the contexts the frame has in the other roots are of the document it leaves, and
       // end first. The client keeps the context it was told of until it is told it ended, so one left alive here is
       // one it may evaluate in. They end through the handlers of the page, not through the ones of the frames.
+      // A root that does not hold the frame any more (its message came late) ends nothing: the contexts of the root that
+      // holds it are the live ones.
       const pageHandlers = this._registrations.get('page');
-      if (pageHandlers && payload && payload.frameId !== undefined)
+      if (pageHandlers && payload && payload.frameId !== undefined && !this._isStaleFor(payload.frameId, rootId))
         this._endContextsOfTheFrameInOtherRoots({auxData: {frameId: payload.frameId}}, rootId, pageHandlers);
     } else if (endpoint && name === 'runtimeExecutionContextCreated') {
+      // A context announced for a frame the parent has in another root is an old one: it is neither kept nor forwarded, and
+      // it does not end the contexts of the root that holds the frame.
+      if (this._isStaleFor(payload.auxData && payload.auxData.frameId, rootId)) {
+        endpoint.staleContexts.add(payload.executionContextId);
+        return undefined;
+      }
       this._endContextsOfTheFrameInOtherRoots(payload, rootId, handlers);
       this._contexts.set(payload.executionContextId, {id: payload.executionContextId, auxData: payload.auxData, rootId});
       endpoint.contexts.add(payload.executionContextId);
     } else if (endpoint && name === 'runtimeExecutionContextDestroyed') {
+      // The end of a context that was not forwarded is not forwarded. It is decided by what this root announced, never by
+      // the root of the frame at the moment of the end: that one can have changed again by then.
+      if (endpoint.staleContexts.delete(payload.executionContextId))
+        return undefined;
       this._forgetContext(payload.executionContextId);
     } else if (endpoint && name === 'runtimeExecutionContextsCleared') {
       return this._onContextsCleared(endpoint, payload, handlers);

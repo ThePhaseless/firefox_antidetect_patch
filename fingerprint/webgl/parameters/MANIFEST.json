@@ -1,22 +1,28 @@
 {
  "modified": [
   "dom/canvas/ClientWebGLContext.cpp",
+  "dom/canvas/WebGLContext.cpp",
+  "dom/canvas/WebGLContext.h",
   "dom/canvas/WebGLContextExtensions.cpp",
   "dom/canvas/WebGLContextFramebufferOperations.cpp",
   "dom/canvas/WebGLContextGL.cpp",
   "dom/canvas/WebGLContextValidate.cpp",
+  "dom/canvas/WebGLProgram.cpp",
+  "dom/canvas/WebGLTypes.h",
   "dom/canvas/gtest/moz.build",
   "dom/canvas/moz.build"
  ],
  "added": {
   "dom/canvas/StealthWebGLParams.cpp": "100644",
   "dom/canvas/StealthWebGLParams.h": "100644",
-  "dom/canvas/gtest/TestStealthWebGLParams.cpp": "100644"
+  "dom/canvas/gtest/TestStealthWebGLParams.cpp": "100644",
+  "gfx/thebes/StealthWebGLPersona.h": "100644"
  },
  "sha256": {
-  "dom/canvas/StealthWebGLParams.cpp": "8751c6f6c2867f2c44aa1edf532523ac032965b053ece7844767515a33d68526",
-  "dom/canvas/StealthWebGLParams.h": "6141e95bd4bf7c0da2542378b4942ebcd70aef2df6665f7bfe4eae50cc251336",
-  "dom/canvas/gtest/TestStealthWebGLParams.cpp": "21858774920670b3e6878765a28da79068052dc76fab94962b288e6044c4da56"
+  "dom/canvas/StealthWebGLParams.cpp": "902c56b00f03bba825de05cd6820af5053f0ad0aa2b01494cf1d6433dbb62915",
+  "dom/canvas/StealthWebGLParams.h": "98bacd210a3782a42b783607f4e4f1d615fe3205e022287954b44445c99cba00",
+  "dom/canvas/gtest/TestStealthWebGLParams.cpp": "705014fd6f3c1970207f5a8f55a71c9077041471187f45908fd9f87e9603309d",
+  "gfx/thebes/StealthWebGLPersona.h": "6e6db21eecc1d8d09f2bab75de0e31f74750f632b524628c2614ef22f6782fe8"
  },
  "inventory": [
   {
@@ -34,9 +40,9 @@
     "zoom.stealth.webgl2.extensions",
     "webgl.sanitize-unmasked-renderer"
    ],
-   "added": 4,
-   "removed": 0,
-   "hunks": 4,
+   "added": 5,
+   "removed": 1,
+   "hunks": 5,
    "inline_logic_lines": 0,
    "hookable": "movable",
    "anchor": "ClientWebGLContext::GetParameter, GetShaderPrecisionFormat, ReadPixels (both forms), DoReadPixels, DoReadPixelsAsync, IsSupported, GetSupportedExtensions, BufferParameter; static LookupStealthParamEntry and GetStealthExtensionWhitelist; GetImageBuffer and GetInputStream (toDataURL/toBlob projection); comment-only hunk in GetSurfaceSnapshot",
@@ -48,6 +54,36 @@
     ],
     "why": "Anchor missed the GetImageBuffer/GetInputStream/GetSurfaceSnapshot hunks; notes corrected on the number of extra reads and on the toDataURL/toBlob hooks."
    }
+  },
+  {
+   "file": "dom/canvas/WebGLContext.cpp",
+   "category": "spoof",
+   "feature": "webgl-parameters",
+   "prefs": [
+    "zoom.stealth.webgl.int_params"
+   ],
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "WebGLContext::WebGLContext, where the context takes the creation message",
+   "notes": "The context keeps the declared limits its creation message carries, once, for the checks at link time and for InitAndValidateGL."
+  },
+  {
+   "file": "dom/canvas/WebGLContext.h",
+   "category": "spoof",
+   "feature": "webgl-parameters",
+   "prefs": [
+    "zoom.stealth.webgl.int_params"
+   ],
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "hard",
+   "anchor": "class WebGLContext: the friend of StealthDeclareContextLimits and the array of the declared limits",
+   "notes": "A friend and a data member: no hook can add either from outside the class."
   },
   {
    "file": "dom/canvas/WebGLContextExtensions.cpp",
@@ -108,9 +144,9 @@
    "category": "spoof",
    "feature": "webgl-parameters",
    "prefs": [],
-   "added": 7,
+   "added": 8,
    "removed": 4,
-   "hunks": 3,
+   "hunks": 4,
    "inline_logic_lines": 4,
    "hookable": "already-hook",
    "anchor": "WebGLContext::InitAndValidateGL (the stencil masks' starting values)",
@@ -119,6 +155,36 @@
     "changed": [],
     "why": "Written with the hook, 2026-11-01."
    }
+  },
+  {
+   "file": "dom/canvas/WebGLProgram.cpp",
+   "category": "spoof",
+   "feature": "webgl-parameters",
+   "prefs": [
+    "zoom.stealth.webgl.int_params"
+   ],
+   "added": 5,
+   "removed": 0,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "WebGLProgram::LinkProgram (the sampler counts of the two shaders) and ValidateAfterTentativeLink (the transform feedback components)",
+   "notes": "A link over a declared limit fails as on ANGLE, only where the host has more than declared: a host at the declared number or under it refuses by itself, with its own checks in its own order."
+  },
+  {
+   "file": "dom/canvas/WebGLTypes.h",
+   "category": "spoof",
+   "feature": "webgl-parameters",
+   "prefs": [
+    "zoom.stealth.webgl.int_params"
+   ],
+   "added": 2,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "hard",
+   "anchor": "webgl::InitContextDesc (the field and MutTiedFields)",
+   "notes": "The declared limits travel with the context creation message: a field of the message and its entry in the tie are data members, which no hook can add from outside."
   },
   {
    "file": "dom/canvas/gtest/moz.build",

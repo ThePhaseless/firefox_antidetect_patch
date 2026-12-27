@@ -24,3 +24,10 @@ All in `gfx/wr/webrender/src/render_backend.rs`:
 - `stealth_shared_fonts::clear_when_window_left(self, &msg);` (notice, first statement of `RenderBackend::process_scene_builder_result`): for `ClearNamespace` with no window under that id, clears the shared fonts of the namespace. It runs before Mozilla's `match` instead of inside the arm: between the head of the function and the arm there is only `tracy_rs::profile_scope!`, and the arm's remaining work (`documents.retain`, `document_to_window.retain`) touches maps that are not the shared font maps, which have their own lock per call, so the order between the two is not observable.
 
 `render_backend_pool.rs`, `resource_cache.rs` and `rasterizer.rs` are Mozilla's text.
+
+## Shape
+
+chosen: hooks=5 files=1 removed=0 conflicts=0; keep the remembered fonts in a thread_local of our module: hooks=3 files=1 removed=0 conflicts=0; why it holds only while Mozilla keeps one render backend per thread.
+
+The other shape would drop the field of RenderBackend and its initialization in gfx/wr/webrender/src/render_backend.rs.
+RenderBackendPool::spawn_member (gfx/wr/webrender/src/render_backend_pool.rs) gives each backend its own thread today; two backends on one thread would share the state without a conflict.

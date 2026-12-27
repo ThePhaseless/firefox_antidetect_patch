@@ -1,3 +1,9 @@
 {
- "relation": "product"
+ "relation": "product",
+ "on": [
+  "pref:zoom.stealth.hw_concurrency",
+  "pref:zoom.stealth.media.decode_support",
+  "pref:zoom.stealth.media.decoding_info",
+  "pref:zoom.stealth.media.encode_support"
+ ]
 }

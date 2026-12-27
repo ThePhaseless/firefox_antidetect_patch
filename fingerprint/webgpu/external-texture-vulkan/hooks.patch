@@ -11,17 +11,17 @@ index e519ac213512690c337506d244ab0b1a304b8464..61afdb6b5420cad2766d9c879aec6ed1
   "indexmap",
   "rustc-hash 1.999.999",
 diff --git a/gfx/tests/gtest/moz.build b/gfx/tests/gtest/moz.build
-index 80cf1e9c355eed6ad6e07f622018318dc4be78a2..cf014f35e2dc36a01cf249cd59634226071b132f 100644
+index fb6af893e6dcf07dea16983a545af488dddae65d..aa940323091a45e51306956cfe6efbccb7b81a11 100644
 --- a/gfx/tests/gtest/moz.build
 +++ b/gfx/tests/gtest/moz.build
-@@ -34,6 +34,7 @@ UNIFIED_SOURCES += [
+@@ -33,6 +33,7 @@ UNIFIED_SOURCES += [
+     "TestYUVtoRGB32.cpp",
  ]
- UNIFIED_SOURCES += ["TestStealthCanvasProjection.cpp"]  # STEALTH-HOOK(fingerprint/canvas/noise-projection)
  UNIFIED_SOURCES += ["TestStealthWebGPUDeclaration.cpp"]  # STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)
 +UNIFIED_SOURCES += ["TestStealthWebGPUExternalTexture.cpp"]  # STEALTH-HOOK(fingerprint/webgpu/external-texture-vulkan)
+ SOURCES += ["TestStealthColorProfile.cpp"]  # STEALTH-HOOK(fingerprint/canvas/color-profile)
  
  SOURCES += [
-     "SwizzleGeneric.cpp",
 diff --git a/gfx/wgpu_bindings/src/lib.rs b/gfx/wgpu_bindings/src/lib.rs
 index 4a1fca82649d01062c83809a2673b38cd85f6f21..5a072f189aaf3ff726d2453b5141284de94940d6 100644
 --- a/gfx/wgpu_bindings/src/lib.rs

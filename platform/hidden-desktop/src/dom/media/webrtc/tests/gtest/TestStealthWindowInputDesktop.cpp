@@ -16,6 +16,8 @@
 #include "gtest/gtest.h"
 #include "modules/desktop_capture/win/StealthWindowInputDesktop.h"
 #include "modules/desktop_capture/win/desktop.h"
+#include "mozilla/Assertions.h"
+#include "nsThreadUtils.h"
 
 namespace {
 
@@ -30,6 +32,8 @@ class WindowOnItsOwnThread {
     std::future<void> release = mRelease.get_future();
     mThread = std::thread([aDesktopName, created = std::move(created),
                            release = std::move(release)]() mutable {
+      // The body of the thread made just above, never the main thread.
+      MOZ_RELEASE_ASSERT(!NS_IsMainThread());
       HDESK desktop = nullptr;
       if (aDesktopName) {
         desktop = ::CreateDesktopW(aDesktopName, nullptr, nullptr, 0,

@@ -8,8 +8,8 @@
 // content process of the TOP document and never reached an out-of-process frame.
 //
 // What this test reads, from the tree and without a browser:
-//   1. PageHandler sends every drag event through the door, at a point of the window that
-//      `page.inWindow` made; it has no request to a content process for a drag; its `_endGesture` ends
+//   1. PageHandler sends every drag event through the door, at a point relative to the <browser> that
+//      `page.inBrowser` made, with that <browser> (the door makes the point of the window); it has no request to a content process for a drag; its `_endGesture` ends
 //      a parent session the gesture left open, and only a gesture that was dragging;
 //   2. PageAgent and the mux have no drag door and no end of a session of their own;
 //   3. the content process sets `neverAllowSessionIsSynthesizedForTests` and the parent never does;
@@ -74,21 +74,21 @@ function sendsDragThroughTheParentDoor(source) {
   const code = strip(source);
   if (/dispatchDragEvent|_sendToCurrentDocument/.test(code))
     return 'the handler still asks a content process for a drag';
-  // The door is called in one place, and every caller gives it a point of the window.
+  // The door is called in one place, and every caller gives it a point of the page and the <browser> it is relative to.
   if (code.split('windowUtils.jugglerSendDragEvent(').length - 1 !== 1)
     return 'the door is not called in exactly one place';
   const sends = [...code.matchAll(/_sendDragEvent\(([^;]*?)\);/g)].map(m => m[1]);
   if (!sends.length)
     return 'nothing sends a drag event';
   const moves = [...code.matchAll(/_sendDragMove\(([^;]*?)\)/g)].map(m => m[1]);
-  if (!moves.some(m => /page\.inWindow\(x, y\)|\bpoint\b/.test(m)))
-    return 'a drag move is not at a point of the window';
-  if (!/const point = page\.inWindow\(x, y\);[\s\S]*?const overId = this\._sendDragMove\(win, point, modifiers, /.test(code))
-    return 'the release point is not page.inWindow';
+  if (!moves.some(m => /page\.inBrowser\(x, y\)|\bpoint\b/.test(m)))
+    return 'a drag move is not at a point of the page';
+  if (!/const point = page\.inBrowser\(x, y\);[\s\S]*?const overId = this\._sendDragMove\(win, page\.browser, point, modifiers, /.test(code))
+    return 'the release point is not page.inBrowser';
   return '';
 }
 
-test('every drag event of the handler goes through the parent door, at a point of the window', () => {
+test('every drag event of the handler goes through the parent door, at a point of the page', () => {
   assert.equal(sendsDragThroughTheParentDoor(handlerSource), '');
   // The three drag types the page needs are all sent this way.
   const code = strip(handlerSource);
@@ -98,7 +98,7 @@ test('every drag event of the handler goes through the parent door, at a point o
 
 test('negative control: a drag asked of a content process, or sent at a raw point, is found', () => {
   assert.notEqual(sendsDragThroughTheParentDoor(handlerSource + "\nthis._sendToCurrentDocument('dispatchDragEvent', {});"), '');
-  const releasePoint = /const point = page\.inWindow\(x, y\);[\s\S]*?const overId/;
+  const releasePoint = /const point = page\.inBrowser\(x, y\);[\s\S]*?const overId/;
   assert.match(handlerSource, releasePoint);
   assert.notEqual(sendsDragThroughTheParentDoor(handlerSource.replace(releasePoint, 'const point = {x, y}; const overId')), '');
   assert.notEqual(sendsDragThroughTheParentDoor(handlerSource + '\nwin.windowUtils.jugglerSendDragEvent("drop", 1, 2, 0);'), '');
@@ -162,7 +162,7 @@ test('a move after the content dragstart is a parent mousemove until the parent 
   const move = strip(handlerSource.slice(handlerSource.indexOf("if (type === 'mousemove') {")));
   const drag = move.slice(move.indexOf('if (this._isDragging) {'), move.indexOf('_stealthfoxHumanize.enabled()'));
   assert.match(drag, /if \(!this\._parentDragSession\(\)\)\s*await sendEvents\(\['mousemove'\]\)/);
-  assert.match(drag, /if \(this\._parentDragSession\(\)\) \{[\s\S]*?lastEventId = this\._sendDragMove\(win, page\.inWindow\(x, y\), modifiers, buttons\)/);
+  assert.match(drag, /if \(this\._parentDragSession\(\)\) \{[\s\S]*?lastEventId = this\._sendDragMove\(win, page\.browser, page\.inBrowser\(x, y\), modifiers, buttons\)/);
 });
 
 test('Escape cancels the session of the parent, marked as the user\'s, and ends the gesture', () => {
@@ -265,7 +265,7 @@ test('negative control: a door in the old form is found', () => {
 
 test('the idl declares the door with an id to return, and the drag service attribute exists', () => {
   assert.match(read('dom/interfaces/base/nsIDOMWindowUtils.idl'),
-      /\[can_run_script\] unsigned long jugglerSendDragEvent\(in AString aType, in float aX, in float aY, in long aModifiers, in long aButtons\);\s*\/\/ STEALTH-HOOK\(automation\/input\)/);
+      /\[can_run_script\] unsigned long jugglerSendDragEvent\(in AString aType, in Element aBrowser, in float aX, in float aY, in long aModifiers, in long aButtons\);\s*\/\/ STEALTH-HOOK\(automation\/input\)/);
   assert.match(read('widget/nsIDragService.idl'), /\[infallible\] attribute boolean neverAllowSessionIsSynthesizedForTests;/);
 });
 
@@ -329,7 +329,7 @@ test('Mozilla\'s premises of the route still hold in the tree', () => {
   assert.match(parent, /RecvInvokeDragSession/);
   assert.match(parent, /BeginTrackingRemoteDragGesture\(/);
   // The moves of the mouse door are DOM-synthesized, which is what makes the parent's session synthesized.
-  assert.match(handlerSource, /true \/\* isDOMEventSynthesized \*\/[\s\S]{0,40}false \/\* isWidgetEventSynthesized \*\//);
+  assert.match(strip(read(DOOR_FILE)), /options\.mIsDOMEventSynthesized = true;\s*options\.mIsWidgetEventSynthesized = false;/);
 });
 
 test('negative control: a tree without the early return before the native loop is found', () => {
@@ -383,13 +383,13 @@ test('negative control: an end point that is not set, or set after the end, or t
 // during the drag, none at the drop, which it dispatches after the release.
 function buttonsProblem(handler, door) {
   const code = strip(handler);
-  if (!/jugglerSendDragEvent\(type, x, y, modifiers, buttons\)/.test(code))
+  if (!/jugglerSendDragEvent\(type, browser, x, y, modifiers, buttons\)/.test(code))
     return 'the handler does not pass the buttons to the door';
-  if (!/_sendDragMove\(win, point, modifiers, \(buttons \|\| 0\) \| released\)/.test(code))
+  if (!/_sendDragMove\(win, page\.browser, point, modifiers, \(buttons \|\| 0\) \| released\)/.test(code))
     return 'the last dragover does not hold the button that is released';
   if (!/\(buttons \|\| 0\) & ~released\);/.test(code))
     return 'the drop holds the button that is released';
-  if (!/this\._dragButtons = buttons;/.test(code) || !/'dragcancel', point\.x, point\.y, 0, this\._dragButtons\)/.test(code))
+  if (!/this\._dragButtons = buttons;/.test(code) || !/'dragcancel', page\.browser, point\.x, point\.y, 0, this\._dragButtons\)/.test(code))
     return 'the cancel does not hold the gesture buttons';
   const body = strip(blockFrom(door, door.indexOf('nsDOMWindowUtils::JugglerSendDragEvent(')));
   if (!/int32_t aButtons,/.test(body) || !/event\.mButtons = static_cast<int16_t>\(aButtons\);/.test(body))

@@ -8,7 +8,7 @@
   "docshell/base/StealthDocShellAttrs.cpp": "100644"
  },
  "sha256": {
-  "docshell/base/StealthDocShellAttrs.cpp": "1ea869c1dcb1e4f6cca469fed28440e73e21ba66a915fdba124b2a7e75a8c12a"
+  "docshell/base/StealthDocShellAttrs.cpp": "91650225e3aabc8e5621f74f157ee1644697c5be83f32a580bdd4808ee947454"
  },
  "inventory": [
   {
@@ -33,7 +33,7 @@
    "category": "juggler",
    "feature": "juggler-docshell-attrs",
    "prefs": [],
-   "added": 2,
+   "added": 1,
    "removed": 0,
    "hunks": 1,
    "inline_logic_lines": 0,
@@ -50,9 +50,9 @@
    "category": "juggler",
    "feature": "juggler-docshell-attrs",
    "prefs": [],
-   "added": 2,
+   "added": 1,
    "removed": 0,
-   "hunks": 2,
+   "hunks": 1,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "interface nsIDocShell (after synchronizeLayoutHistoryState)",

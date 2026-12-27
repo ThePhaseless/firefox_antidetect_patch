@@ -1,29 +1,5 @@
 [
  {
-  "file": "docshell/base/CanonicalBrowsingContext.h",
-  "function": "",
-  "kind": "add",
-  "form": "registration",
-  "line": "#include \"StealthDeclaredPopup.h\"  // STEALTH-HOOK(fingerprint/screen-window/popup-position)",
-  "test": "wrapper:tests/test_the_maximized_window_frames_and_popups_read_retail_e2e.py::test_the_maximized_window_frames_and_popups_read_retail[1920x1080-dpr1.25]"
- },
- {
-  "file": "docshell/base/CanonicalBrowsingContext.h",
-  "function": "class CanonicalBrowsingContext final : public BrowsingContext {",
-  "kind": "add",
-  "form": "member",
-  "line": "  gfx::StealthDeclaredPopup& StealthPopup() { return mStealthPopup; }  // STEALTH-HOOK(fingerprint/screen-window/popup-position)",
-  "test": "wrapper:tests/test_a_popup_moves_and_resizes_as_declared_e2e.py::test_a_popup_moves_and_resizes_as_declared[1920x1080-dpr1.25]"
- },
- {
-  "file": "docshell/base/CanonicalBrowsingContext.h",
-  "function": "class CanonicalBrowsingContext final : public BrowsingContext {",
-  "kind": "add",
-  "form": "member",
-  "line": "  gfx::StealthDeclaredPopup mStealthPopup;  // STEALTH-HOOK(fingerprint/screen-window/popup-position)",
-  "test": "wrapper:tests/test_the_maximized_window_frames_and_popups_read_retail_e2e.py::test_the_maximized_window_frames_and_popups_read_retail[1920x1080-dpr1.25]"
- },
- {
   "file": "dom/events/test/gtest/moz.build",
   "function": "UNIFIED_SOURCES += [",
   "kind": "add",

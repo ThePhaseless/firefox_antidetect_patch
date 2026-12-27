@@ -45,10 +45,10 @@ struct StealthMouseRollup {
   bool mConsumed = false;
 };
 
-// STEALTH-MIRROR(popup-takes-part) nsXULPopupManager::ShouldRollupOnMouseWheelEvent and ShouldConsumeOnMouseWheelEvent, nsXULPopupManager.cpp:506-549 at FIREFOX_159_0_RELEASE
+// STEALTH-MIRROR(popup-takes-part) nsXULPopupManager::ShouldRollupOnMouseWheelEvent and ShouldConsumeOnMouseWheelEvent, nsXULPopupManager.cpp at FIREFOX_159_0_RELEASE
 // Whether a popup takes part in Juggler's input path, from the popup's own type
 // as Mozilla describes it (nsMenuPopupFrame::GetPopupType, set in
-// nsMenuPopupFrame::Init, nsMenuPopupFrame.cpp:176-185). Only a popup that the
+// nsMenuPopupFrame::Init, nsMenuPopupFrame.cpp). Only a popup that the
 // page itself opened takes part: a menu, which is the select dropdown
 // (ContentSelectDropdownPopup, opened for the page's <select>) and the page's
 // context menu. Every panel is the browser's own UI and takes no part, whatever
@@ -68,7 +68,7 @@ inline bool StealthPopupTakesPart(widget::PopupType aType) {
 // What the door reads of a popup widget: the screen rectangle of the widget,
 // whether its popup is open, and whether it takes part in Juggler's input path.
 //
-// STEALTH-MIRROR(getvisiblepopups) nsXULPopupManager::GetVisiblePopups, nsXULPopupManager.cpp:1971-1976 at FIREFOX_159_0_RELEASE
+// STEALTH-MIRROR(getvisiblepopups) nsXULPopupManager::GetVisiblePopups, nsXULPopupManager.cpp at FIREFOX_159_0_RELEASE
 // Mozilla's own hit test (nsLayoutUtils::GetPopupFrameForPoint, which
 // PresShell uses to route an event) counts only the popups that are open and
 // visible (nsMenuPopupFrame::IsVisible: ePopupVisible or ePopupShown).
@@ -90,7 +90,7 @@ struct StealthPopupGeometry {
   LayoutDeviceIntRect mBounds;
 };
 
-// STEALTH-MIRROR(eventisinsidewindow) nsWindow::EventIsInsideWindow, nsWindow.cpp:7584-7607 at FIREFOX_159_0_RELEASE
+// STEALTH-MIRROR(eventisinsidewindow) nsWindow::EventIsInsideWindow, nsWindow.cpp at FIREFOX_159_0_RELEASE
 // The window's rectangle in screen coordinates against the point, PtInRect's
 // half-open rectangle (left and top in, right and bottom out), which is
 // LayoutDeviceIntRect::Contains. The input region margin of the platform's
@@ -104,7 +104,7 @@ inline bool StealthPointInsidePopup(const StealthPopupGeometry& aPopup,
          aPopup.mBounds.Contains(aScreenPoint);
 }
 
-// STEALTH-MIRROR(getpopupstorollup) nsWindow::GetPopupsToRollup, nsWindow.cpp:7610-7635 at FIREFOX_159_0_RELEASE
+// STEALTH-MIRROR(getpopupstorollup) nsWindow::GetPopupsToRollup, nsWindow.cpp at FIREFOX_159_0_RELEASE
 // Menus have submenus, and a point in a menu of the chain must not roll up the
 // ones of its own type: false when the point is in a popup of the same type as
 // the topmost (nothing rolls up, and aPopupWidget is that popup); otherwise
@@ -133,7 +133,7 @@ inline bool StealthPopupsToRollup(nsIRollupListener* aListener,
   return true;
 }
 
-// STEALTH-MIRROR(dealwithpopups-press) nsWindow::DealWithPopups, nsWindow.cpp:7711-7733 at FIREFOX_159_0_RELEASE
+// STEALTH-MIRROR(dealwithpopups-press) nsWindow::DealWithPopups, nsWindow.cpp at FIREFOX_159_0_RELEASE
 // A mouse event at a screen point while a popup is open. The caller holds an
 // nsAutoRollup across the dispatch (the last rolled-up popup is cleared when
 // it goes out of scope), and has taken the event's input source as a mouse:
@@ -146,7 +146,7 @@ inline bool StealthPopupsToRollup(nsIRollupListener* aListener,
 // - a press outside, which includes a point that only the stale rectangle of a
 //   popup that is not open holds: the popups roll up, and the press is consumed
 //   or not as the popup says, never for the right button. DealWithPopups
-//   (nsWindow.cpp:7851-7896) rolls up whatever the listener answers and reads
+//   (nsWindow::DealWithPopups) rolls up whatever the listener answers and reads
 //   no popup state of its own, so neither does this: only the inside test
 //   above knows the open state;
 // - the consume of that rollup is the popup's (the one the listener names) only
@@ -188,7 +188,7 @@ inline StealthMouseRollup StealthJugglerMouseRollup(
     return result;
   }
 
-  // STEALTH-MIRROR(dealwithpopups-rollup) nsWindow::DealWithPopups, nsWindow.cpp:7851-7896 at FIREFOX_159_0_RELEASE
+  // STEALTH-MIRROR(dealwithpopups-rollup) nsWindow::DealWithPopups, nsWindow.cpp at FIREFOX_159_0_RELEASE
   // Only the left press carries its point (the anchor test of
   // nsXULPopupManager::Rollup reads it, and so does the reopening guard of the
   // last rollup); the others roll up without one. Animations are allowed, as
@@ -217,7 +217,7 @@ inline StealthMouseRollup StealthJugglerMouseRollup(
   return result;
 }
 
-// STEALTH-MIRROR(dealwithpopups-wheel) nsWindow::DealWithPopups, nsWindow.cpp:7761-7774 at FIREFOX_159_0_RELEASE
+// STEALTH-MIRROR(dealwithpopups-wheel) nsWindow::DealWithPopups, nsWindow.cpp at FIREFOX_159_0_RELEASE
 // A wheel at a screen point while a popup is open: true when the wheel is
 // consumed (the page gets no event and nothing scrolls). Outside the popup the
 // popup says whether it consumes the wheel and, apart, whether it rolls up on

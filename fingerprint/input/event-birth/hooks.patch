@@ -1,5 +1,5 @@
 diff --git a/dom/base/TextInputProcessor.cpp b/dom/base/TextInputProcessor.cpp
-index 929e614023a6c1c84fc2899425083180830b4727..fc74f23b08575b4f617f369c36dcc5e397ad2826 100644
+index 929e614023a6c1c84fc2899425083180830b4727..ea270cbeb236347b2cb2041771593e6f6ca4a3a9 100644
 --- a/dom/base/TextInputProcessor.cpp
 +++ b/dom/base/TextInputProcessor.cpp
 @@ -21,6 +21,8 @@
@@ -19,6 +19,15 @@ index 929e614023a6c1c84fc2899425083180830b4727..fc74f23b08575b4f617f369c36dcc5e3
    MOZ_RELEASE_ASSERT(aSucceeded, "aSucceeded must not be nullptr");
    MOZ_RELEASE_ASSERT(nsContentUtils::IsCallerChrome());
  
+@@ -800,7 +803,7 @@ nsresult TextInputProcessor::CommitCompositionInternal(
+       return NS_OK;
+     }
+     nsEventStatus status = nsEventStatus_eIgnore;
+-    rv = kungFuDeathGrip->CommitComposition(status, aCommitString);
++    rv = kungFuDeathGrip->CommitComposition(status, aCommitString, StealthKeyBirthScope::StealthEventTime());  // STEALTH-HOOK(fingerprint/input/event-birth)
+     if (aSucceeded) {
+       *aSucceeded = status != nsEventStatus_eConsumeNoDefault;
+     }
 @@ -1065,6 +1068,7 @@ nsresult TextInputProcessor::InitEditCommands(
  NS_IMETHODIMP
  TextInputProcessor::Keydown(Event* aDOMKeyEvent, uint32_t aKeyFlags,
@@ -52,14 +61,14 @@ index 929e614023a6c1c84fc2899425083180830b4727..fc74f23b08575b4f617f369c36dcc5e3
    if (NS_WARN_IF(NS_FAILED(rv))) {
      return rv;
 diff --git a/dom/base/TextInputProcessor.h b/dom/base/TextInputProcessor.h
-index 60bb55efedebd29c2944cbce2b44e5aed5d7fdbd..dc8a57d8adc7860c3a7ce13a556abf06e907ce8a 100644
+index 60bb55efedebd29c2944cbce2b44e5aed5d7fdbd..9a7544da3b1baa055905dc722c8b30f88300452d 100644
 --- a/dom/base/TextInputProcessor.h
 +++ b/dom/base/TextInputProcessor.h
 @@ -241,6 +241,7 @@ class TextInputProcessor final : public nsITextInputProcessor,
    TextEventDispatcher* mDispatcher;  // [Weak]
    nsCOMPtr<nsITextInputProcessorCallback> mCallback;
    RefPtr<ModifierKeyDataArray> mModifierKeyDataArray;
-+  struct { double mLatencyMs = 0; uint64_t mPageId = 0; } mStealthKeyBirth;  // STEALTH-HOOK(fingerprint/input/event-birth)
++  struct { double mBirthTicks = 0; uint64_t mPageId = 0; } mStealthKeyBirth;  // STEALTH-HOOK(fingerprint/input/event-birth)
  
    bool mForTests;
  };
@@ -76,7 +85,7 @@ index f94e5a88fcbd5d22d9cbce9d308c01bfadaa10f3..222e26b30adee294e42d6bcabff2268b
  if CONFIG["FUZZING"]:
      UNIFIED_SOURCES += [
 diff --git a/dom/base/nsContentUtils.cpp b/dom/base/nsContentUtils.cpp
-index fca6a70aa2d18b644ca4c2c11154d7b2c95bfec7..ff2d17735369d2b63043b28430e6a99519a3cd0b 100644
+index 76da0a77241f8e1257b6d6d8dabaf0caf55a548f..08d32283a38388dc780952563841b487a4396488 100644
 --- a/dom/base/nsContentUtils.cpp
 +++ b/dom/base/nsContentUtils.cpp
 @@ -425,6 +425,7 @@
@@ -91,12 +100,12 @@ index fca6a70aa2d18b644ca4c2c11154d7b2c95bfec7..ff2d17735369d2b63043b28430e6a995
                                            aMouseEventData.mMovementY.Value());
    }
  
-+  StealthSetMouseEventBirth(mouseOrPointerEvent, aMouseEventData, aPresShell);  // STEALTH-HOOK(fingerprint/input/event-birth)
++  StealthSetMouseEventBirth(mouseOrPointerEvent, aPresShell);  // STEALTH-HOOK(fingerprint/input/event-birth)
    nsEventStatus status = nsEventStatus_eIgnore;
    if (aOptions.mToWindow) {
      nsresult rv = aPresShell->HandleEvent(aPresShell->GetRootFrame(),
 diff --git a/dom/base/nsDOMWindowUtils.cpp b/dom/base/nsDOMWindowUtils.cpp
-index d58f8b12906fa67390dce28178e8dc50c1f2f5f8..d315ffa27c8bc083972ad7651ab69977d1c4c79e 100644
+index d58f8b12906fa67390dce28178e8dc50c1f2f5f8..8d3ee8f35c5d78c20ce4a8243602ebbb0ca3901f 100644
 --- a/dom/base/nsDOMWindowUtils.cpp
 +++ b/dom/base/nsDOMWindowUtils.cpp
 @@ -145,6 +145,7 @@
@@ -107,21 +116,11 @@ index d58f8b12906fa67390dce28178e8dc50c1f2f5f8..d315ffa27c8bc083972ad7651ab69977
  #include "StealthJugglerInput.h"  // STEALTH-HOOK(automation/input)
  
  using namespace mozilla;
-@@ -725,7 +726,8 @@ nsDOMWindowUtils::SendWheelEvent(float aX, float aY, double aDeltaX,
-                                  uint32_t aDeltaMode, int32_t aModifiers,
-                                  int32_t aLineOrPageDeltaX,
-                                  int32_t aLineOrPageDeltaY, uint32_t aOptions,
--                                 nsISynthesizedEventCallback* aCallback) {
-+                                 nsISynthesizedEventCallback* aCallback,
-+                                 double aLatency) {  // STEALTH-HOOK(fingerprint/input/event-birth)
-   if (XRE_IsContentProcess() && aCallback &&
-       ((aOptions & WHEEL_EVENT_ASYNC_ENABLED) ||
-        StaticPrefs::test_events_async_enabled())) {
-@@ -760,6 +762,7 @@ nsDOMWindowUtils::SendWheelEvent(float aX, float aY, double aDeltaX,
+@@ -760,6 +761,7 @@ nsDOMWindowUtils::SendWheelEvent(float aX, float aY, double aDeltaX,
    wheelEvent.mCallbackId = notifier.SaveCallback();
    wheelEvent.mFlags.mIsSynthesizedForTests = true;
  
-+  StealthSetInputEventBirth(wheelEvent, aLatency, GetDocument());  // STEALTH-HOOK(fingerprint/input/event-birth)
++  StealthSetWheelEventBirth(wheelEvent, GetDocument());  // STEALTH-HOOK(fingerprint/input/event-birth)
    nsPresContext* presContext = GetPresContext();
    NS_ENSURE_TRUE(presContext, NS_ERROR_FAILURE);
  
@@ -137,29 +136,15 @@ index e7ac04c0f33740eb0098ba3c6260892871bcb2e1..15bb65ac3eceedeb2b763592afefca7e
  
  LOCAL_INCLUDES += ["/dom/base"]
  
-diff --git a/dom/interfaces/base/nsIDOMWindowUtils.idl b/dom/interfaces/base/nsIDOMWindowUtils.idl
-index f756ba24095c2700c97192beb46eee90bd71d122..a1749c92a23d57cdddec483e875c8bbbd82651e2 100644
---- a/dom/interfaces/base/nsIDOMWindowUtils.idl
-+++ b/dom/interfaces/base/nsIDOMWindowUtils.idl
-@@ -383,7 +383,8 @@ interface nsIDOMWindowUtils : nsISupports {
-                       in long aLineOrPageDeltaX,
-                       in long aLineOrPageDeltaY,
-                       in unsigned long aOptions,
--                      [optional] in nsISynthesizedEventCallback aCallback);
-+                      [optional] in nsISynthesizedEventCallback aCallback,
-+                      [optional] in double aLatency);  // STEALTH-HOOK(fingerprint/input/event-birth)
- 
-   /**
-    * Native modifiers for sendNativeKeyEvent and sendNativeMouseEvent.
 diff --git a/dom/interfaces/base/nsITextInputProcessor.idl b/dom/interfaces/base/nsITextInputProcessor.idl
-index 3ca850fa757d21e31d7a2addb1983ec2c6d3323a..d755dfcc15240810323b9e7f08731ad601cd53b9 100644
+index 3ca850fa757d21e31d7a2addb1983ec2c6d3323a..c4be2a8bfd32e77c5cc2a06ceb6d51a4de6a12a8 100644
 --- a/dom/interfaces/base/nsITextInputProcessor.idl
 +++ b/dom/interfaces/base/nsITextInputProcessor.idl
 @@ -583,6 +583,7 @@ interface nsITextInputProcessor : nsISupports
    [optional_argc]
      boolean keyup(in Event aKeyboardEvent,
                    [optional] in unsigned long aKeyFlags);
-+  void setNextKeyLatency(in double aLatencyMs, [optional] in unsigned long long aPageId);  // STEALTH-HOOK(fingerprint/input/event-birth)
++  void setNextKeyBirth(in double aBirthTicks, [optional] in unsigned long long aPageId);  // STEALTH-HOOK(fingerprint/input/event-birth)
  
    /**
     * insertTextWithKeyPress() is designed for automated tests.  This dispatches

@@ -9,6 +9,15 @@
  },
  {
   "file": "dom/canvas/ClientWebGLContext.cpp",
+  "function": "bool ClientWebGLContext::CreateHostContext(const uvec2& requestedSize) {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "    if (!outOfProcess->SendInitialize(StealthWithDeclaredLimits(initDesc), &notLost.info)) {  // STEALTH-HOOK(fingerprint/webgl/parameters)",
+  "removed": "    if (!outOfProcess->SendInitialize(initDesc, &notLost.info)) {",
+  "test": "wrapper:tests/test_webgl_declared_limits_e2e.py::test_the_declared_webgl_limits_are_the_ones_the_context_enforces"
+ },
+ {
+  "file": "dom/canvas/ClientWebGLContext.cpp",
   "function": "void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,",
   "kind": "add",
   "form": "guard",
@@ -34,6 +43,47 @@
   "test": "wrapper:tests/test_webgl_declared_parameters_e2e.py::test_declared_shader_precision_replaces_the_hosts_and_a_bad_pair_still_errors",
   "anchor": "the lost-context check `if (!notLost) { return nullptr; }` of ClientWebGLContext::GetShaderPrecisionFormat",
   "why": "G49: the baseline hook answered before Mozilla reads the precisions the host reported (`*notLost->info.shaderPrecisions`); a wrap of MaybeFind would read them and then replace; the guard must sit before that read, after the lost check"
+ },
+ {
+  "file": "dom/canvas/WebGLContext.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthWebGLParams.h\"  // STEALTH-HOOK(fingerprint/webgl/parameters)",
+  "test": "wrapper:tests/test_webgl_declared_limits_e2e.py::test_the_declared_webgl_limits_are_the_ones_the_context_enforces"
+ },
+ {
+  "file": "dom/canvas/WebGLContext.cpp",
+  "function": "WebGLContext::WebGLContext(HostWebGLContext* host,",
+  "kind": "add",
+  "form": "notice",
+  "line": "  StealthAdoptDeclaredLimits(mStealthDeclared, desc);  // STEALTH-HOOK(fingerprint/webgl/parameters)",
+  "test": "wrapper:tests/test_webgl_declared_limits_e2e.py::test_the_declared_webgl_limits_are_the_ones_the_context_enforces"
+ },
+ {
+  "file": "dom/canvas/WebGLContext.h",
+  "function": "class WebGLContext : public VRefCounted, public SupportsWeakPtr {",
+  "kind": "add",
+  "form": "member",
+  "line": "  friend void StealthDeclareContextLimits(WebGLContext&);  // STEALTH-HOOK(fingerprint/webgl/parameters)",
+  "test": "wrapper:tests/test_webgl_declared_limits_e2e.py::test_the_declared_webgl_limits_are_the_ones_the_context_enforces"
+ },
+ {
+  "file": "dom/canvas/WebGLContext.h",
+  "function": "class WebGLContext : public VRefCounted, public SupportsWeakPtr {",
+  "kind": "add",
+  "form": "member",
+  "line": "  friend void StealthDeclareLimits(const WebGLContext&, webgl::Limits*);  // STEALTH-HOOK(fingerprint/webgl/parameters)",
+  "test": "wrapper:tests/test_webgl_declared_limits_e2e.py::test_the_declared_webgl_limits_are_the_ones_the_context_enforces",
+  "why": "the narrowing of the nine limits runs inside the existing MakeLimits hook and reads private members of the context"
+ },
+ {
+  "file": "dom/canvas/WebGLContext.h",
+  "function": "class WebGLContext : public VRefCounted, public SupportsWeakPtr {",
+  "kind": "add",
+  "form": "member",
+  "line": "  std::array<uint32_t, 22> mStealthDeclared = {};  // STEALTH-HOOK(fingerprint/webgl/parameters)",
+  "test": "wrapper:tests/test_webgl_declared_limits_e2e.py::test_the_declared_webgl_limits_are_the_ones_the_context_enforces"
  },
  {
   "file": "dom/canvas/WebGLContextExtensions.cpp",
@@ -204,6 +254,61 @@
   "exception": "the value is the GL ES 3.0 initial value (a spec constant), so the host GL must not be asked; the receiver gl moves to the first argument because no hook form replaces a member call without keeping its receiver",
   "reason_kind": "expression",
   "pm": "approvato"
+ },
+ {
+  "file": "dom/canvas/WebGLContextValidate.cpp",
+  "function": "bool WebGLContext::InitAndValidateGL(FailureReason* const out_failReason) {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  StealthDeclareContextLimits(*this);  // STEALTH-HOOK(fingerprint/webgl/parameters)",
+  "test": "wrapper:tests/test_webgl_declared_limits_e2e.py::test_the_declared_webgl_limits_are_the_ones_the_context_enforces",
+  "anchor": "the last limit InitAndValidateGL reads from the driver",
+  "why": "the call needs the context's limits already filled and before Mozilla returns them; it stands in the middle of the function, where neither a guard nor a wrapped call can be"
+ },
+ {
+  "file": "dom/canvas/WebGLProgram.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthWebGLParams.h\"  // STEALTH-HOOK(fingerprint/webgl/parameters)",
+  "test": "wrapper:tests/test_webgl_declared_limits_e2e.py::test_the_declared_webgl_limits_are_the_ones_the_context_enforces"
+ },
+ {
+  "file": "dom/canvas/WebGLProgram.cpp",
+  "function": "bool WebGLProgram::ValidateForLink() {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  if (StealthWebGLSamplerLimitExceeded(*mContext, *mVertShader, *mFragShader, mLinkLog, SamplerBaseType)) return false;  // STEALTH-HOOK(fingerprint/webgl/parameters)",
+  "test": "wrapper:tests/test_webgl_declared_limits_e2e.py::test_the_declared_webgl_limits_are_the_ones_the_context_enforces",
+  "anchor": "the Mesa attribute-count block `if (gl->WorkAroundDriverBugs() && mContext->mIsMesa)`, the last check before `return true;` of ValidateForLink",
+  "why": "it runs only after Mozilla's own link checks, so their messages come first as in stock; a guard at the top would answer before them, a wrapper would have to tell their failure from success, and SamplerBaseType is static in this file",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51525311144"
+ },
+ {
+  "file": "dom/canvas/WebGLProgram.cpp",
+  "function": "bool WebGLProgram::ValidateAfterTentativeLink(",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    StealthDeclareTfComponents(*mContext, linkInfo->transformFeedbackBufferMode, maxComponentsPerIndex);  // STEALTH-HOOK(fingerprint/webgl/parameters)",
+  "test": "wrapper:tests/test_webgl_declared_limits_e2e.py::test_the_declared_webgl_limits_are_the_ones_the_context_enforces",
+  "anchor": "the switch that reads the driver's maxComponentsPerIndex",
+  "why": "it narrows a local the function computed; the two GetUIntegerv calls are in a switch, so wrapping them would take two hooks"
+ },
+ {
+  "file": "dom/canvas/WebGLTypes.h",
+  "function": "struct InitContextDesc final {",
+  "kind": "add",
+  "form": "member",
+  "line": "  std::array<uint32_t, 22> stealthDeclared = {};  // STEALTH-HOOK(fingerprint/webgl/parameters)",
+  "test": "wrapper:tests/test_webgl_declared_limits_e2e.py::test_the_declared_webgl_limits_are_the_ones_the_context_enforces"
+ },
+ {
+  "file": "dom/canvas/WebGLTypes.h",
+  "function": "struct InitContextDesc final {",
+  "kind": "add",
+  "form": "member",
+  "line": "                    stealthDeclared,  // STEALTH-HOOK(fingerprint/webgl/parameters)",
+  "test": "wrapper:tests/test_webgl_declared_limits_e2e.py::test_the_declared_webgl_limits_are_the_ones_the_context_enforces"
  },
  {
   "file": "dom/canvas/gtest/moz.build",

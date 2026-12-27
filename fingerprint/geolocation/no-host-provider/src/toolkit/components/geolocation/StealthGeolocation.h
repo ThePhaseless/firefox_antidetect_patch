@@ -20,10 +20,9 @@ enum class PermissionName : uint8_t;
  * The position a page reads comes only from the core's declaration (the
  * geolocation override of Browser.setGeolocationOverride). The engine never
  * asks the host for a location, so no provider that reads the host is ever
- * created. The Windows provider's files no longer exist (it started the
- * WINDOWS_UTILS utility process and loaded the WinRT geolocation modules), so on
- * Windows there is nothing to select away; this hook only keeps Portal, GeoClue,
- * CoreLocation and Android out, and the MLS provider that a pref could ask for.
+ * created: Portal, GeoClue, CoreLocation, Android, the Windows provider (which
+ * would start the WINDOWS_UTILS utility process and load the WinRT geolocation
+ * modules) and the MLS provider that a pref could ask for.
  *
  * StealthGeolocationProviderContract is the contract of the provider every
  * process uses: the network provider (NetworkGeolocationProvider.sys.mjs).

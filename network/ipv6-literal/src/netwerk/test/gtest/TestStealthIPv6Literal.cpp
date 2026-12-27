@@ -2,14 +2,26 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-// With IPv6 declared off, a literal IPv6 destination fails the way connect()
-// fails on a Windows machine with the IPv6 stack and no IPv6 route. The table
-// is the predicate's: which NSPR error (0 = connect as usual) each address gets.
-// The suite is StealthDeclaredNetwork, which the candidate's gtest filter runs.
+// When the exit of a context has no IPv6, a literal IPv6 destination fails the
+// way connect() fails on a Windows machine with the IPv6 stack and no IPv6
+// route, and so does the UDP socket of HTTP/3 to an IPv6 peer. The table is the
+// predicate's: which NSPR error (0 = connect as usual) each address gets. The
+// exit is a fact of the context (StealthExitHasIPv6ForTests), never a pref the DNS code
+// shares. The suite is StealthDeclaredNetwork, which the candidate's gtest
+// filter runs.
+//
+// A destination behind a SOCKS proxy is judged like a direct one: the exit of
+// the context is the proxy's, and it has no IPv6 when the context says so. The
+// connect fails the way the SOCKS layer of Mozilla reports a destination its
+// proxy rejects (PR_UNKNOWN_ERROR, the real error in the OS error), and an
+// HTTP/3 peer behind a SOCKS5 proxy is refused like a direct one.
+//
+// The road to the user's own proxy is not a destination: the address of an HTTP
+// or HTTPS proxy is not judged, whatever the exit has.
 
+#include "../../base/StealthExitFamily.h"
 #include "../../base/StealthIPv6Literal.h"
 #include "gtest/gtest.h"
-#include "mozilla/Preferences.h"
 #include "mozilla/net/DNS.h"
 #include "nsString.h"
 #include "prerr.h"
@@ -74,21 +86,6 @@ NetAddr Parse(const char* aText) {
   return addr;
 }
 
-// The declaration the engine derives, restored as it was.
-struct DisableIPv6Pref {
-  static constexpr const char* kName = "network.dns.disableIPv6";
-  bool mHadUser = mozilla::Preferences::HasUserValue(kName);
-  bool mUser = mozilla::Preferences::GetBool(kName, false,
-                                             mozilla::PrefValueKind::User);
-  ~DisableIPv6Pref() {
-    if (mHadUser) {
-      mozilla::Preferences::SetBool(kName, mUser);
-    } else {
-      mozilla::Preferences::ClearUser(kName);
-    }
-  }
-};
-
 }  // namespace
 
 TEST(StealthDeclaredNetwork, AnIPv6LiteralFailsLikeAHostWithNoIPv6Route)
@@ -117,9 +114,11 @@ TEST(StealthDeclaredNetwork, AnAddressThatIsNotIPv6OrIPIsLeftAlone)
 
 TEST(StealthDeclaredNetwork, TheConnectFailsWithTheRealErrorAndSendsNothing)
 {
-  DisableIPv6Pref restore;
-  ASSERT_TRUE(NS_SUCCEEDED(
-      mozilla::Preferences::SetBool("network.dns.disableIPv6", true)));
+  // The exit of context 7 has no IPv6: it has a proxy of its own, and its entry
+  // in the roads has no token v6.
+  const bool exitHasIPv6 =
+      StealthExitHasIPv6ForTests(7, "7=socks5,name,address,v4"_ns, true);
+  ASSERT_FALSE(exitHasIPv6);
   NetAddr addr = Parse("2001:db8::1");
   PRNetAddr prAddr;
   NetAddrToPRNetAddr(&addr, &prAddr);
@@ -127,13 +126,33 @@ TEST(StealthDeclaredNetwork, TheConnectFailsWithTheRealErrorAndSendsNothing)
   ASSERT_TRUE(fd);
   PR_SetError(0, 0);
   // Refused before the system is asked: the socket is never connected, so no
-  // SYN leaves for the documentation prefix. (The exemption of a destination
-  // behind a proxy would be a real connect(): the source test guards it.)
-  EXPECT_EQ(StealthConnect(fd, addr, StealthConnectTarget::kDirect, &prAddr,
-                           PR_INTERVAL_NO_WAIT),
+  // SYN leaves for the documentation prefix.
+  EXPECT_EQ(StealthConnect(fd, addr, StealthConnectTarget::kDirect,
+                           exitHasIPv6, &prAddr, PR_INTERVAL_NO_WAIT),
             PR_FAILURE);
   EXPECT_EQ(PR_GetError(), PR_NETWORK_UNREACHABLE_ERROR);
   PR_Close(fd);
+}
+
+// The negative control of the one above: the same addresses, for a context
+// whose exit has IPv6, are not refused by us (the system is asked, as in
+// retail). It would be red without the hook's fact being the context's: a
+// refusal that ignored the exit would fail every row here.
+TEST(StealthDeclaredNetwork, TheSameConnectIsNotRefusedWhileTheExitHasIPv6)
+{
+  for (const Row& row : kRows) {
+    NetAddr addr = Parse(row.text);
+    if (addr.raw.family != AF_INET6 || addr.IsIPAddrV4Mapped()) {
+      continue;
+    }
+    const bool exitHasIPv6 =
+        StealthExitHasIPv6ForTests(7, "7=socks5,name,address,v4,v6:2001:db8::1"_ns, false);
+    ASSERT_TRUE(exitHasIPv6);
+    EXPECT_EQ(StealthConnectError(addr, StealthConnectTarget::kDirect,
+                                  !exitHasIPv6),
+              0)
+        << row.text;
+  }
 }
 
 TEST(StealthDeclaredNetwork, AnIPv4MappedLiteralFailsLikeWindowsWhateverTheDeclaration)
@@ -174,7 +193,7 @@ TEST(StealthDeclaredNetwork, AnIPv4MappedLiteralFailsLikeWindowsWhateverTheDecla
   }
 }
 
-TEST(StealthDeclaredNetwork, AnIPv4MappedAddressIsLeftAloneBehindAProxyAndOnTheProxyHop)
+TEST(StealthDeclaredNetwork, AnIPv4MappedAddressIsLeftAloneBehindASocksProxy)
 {
   for (const char* text : kMapped) {
     NetAddr addr = Parse(text);
@@ -187,21 +206,7 @@ TEST(StealthDeclaredNetwork, AnIPv4MappedAddressIsLeftAloneBehindAProxyAndOnTheP
                                   false),
               0)
         << text;
-    // The mapped address the SOCKS layer builds for its own IPv4 proxy.
-    EXPECT_EQ(StealthConnectError(addr, StealthConnectTarget::kSocksProxyHop, true),
-              0)
-        << text;
-    EXPECT_EQ(
-        StealthConnectError(addr, StealthConnectTarget::kSocksProxyHop, false), 0)
-        << text;
   }
-  // The proxy hop keeps the IPv6 route rule; behind a proxy neither rule applies.
-  NetAddr global = Parse("2001:db8::1");
-  EXPECT_EQ(StealthConnectError(global, StealthConnectTarget::kSocksProxyHop, true),
-            PR_NETWORK_UNREACHABLE_ERROR);
-  EXPECT_EQ(
-      StealthConnectError(global, StealthConnectTarget::kBehindSocksProxy, true),
-      0);
   // IPv4 is never judged.
   NetAddr v4 = Parse("192.0.2.4");
   EXPECT_EQ(StealthConnectError(v4, StealthConnectTarget::kDirect, true), 0);
@@ -210,19 +215,141 @@ TEST(StealthDeclaredNetwork, AnIPv4MappedAddressIsLeftAloneBehindAProxyAndOnTheP
 
 TEST(StealthDeclaredNetwork, ADirectConnectToAMappedLiteralFailsAndSendsNothing)
 {
-  DisableIPv6Pref restore;
-  // IPv6 not declared off: the mapped literal is refused all the same.
-  ASSERT_TRUE(NS_SUCCEEDED(
-      mozilla::Preferences::SetBool("network.dns.disableIPv6", false)));
+  // The exit has IPv6: the mapped literal is refused all the same.
   NetAddr addr = Parse("::ffff:127.0.0.1");
   PRNetAddr prAddr;
   NetAddrToPRNetAddr(&addr, &prAddr);
   PRFileDesc* fd = PR_OpenTCPSocket(PR_AF_INET6);
   ASSERT_TRUE(fd);
   PR_SetError(0, 0);
-  EXPECT_EQ(StealthConnect(fd, addr, StealthConnectTarget::kDirect, &prAddr,
-                           PR_INTERVAL_NO_WAIT),
+  EXPECT_EQ(StealthConnect(fd, addr, StealthConnectTarget::kDirect, true,
+                           &prAddr, PR_INTERVAL_NO_WAIT),
             PR_FAILURE);
   EXPECT_EQ(PR_GetError(), PR_ADDRESS_NOT_AVAILABLE_ERROR);
+  PR_Close(fd);
+}
+
+// The UDP socket of HTTP/3. A direct socket to an IPv6 peer that has a route
+// question (the rows that are PR_NETWORK_UNREACHABLE_ERROR above) is refused
+// when the exit has no IPv6; the class the bind does not ask about (loopback,
+// link-local, IPv4-mapped, multicast, the unspecified address) and IPv4 are
+// not. The connection behind a SOCKS5 proxy and the one inside a tunnel are
+// the tests below.
+TEST(StealthDeclaredNetwork, AnHttp3PeerOnIPv6IsRefusedWhenTheExitHasNoIPv6)
+{
+  for (const Row& row : kRows) {
+    NetAddr peer = Parse(row.text);
+    const bool refused = row.ifDisabled == PR_NETWORK_UNREACHABLE_ERROR;
+    // No IPv6 at the exit: refused for a routable IPv6 peer.
+    EXPECT_EQ(StealthUdpPeerIsUnreachable(peer, false), refused) << row.text;
+    // The negative control: the same peer, the exit has IPv6.
+    EXPECT_FALSE(StealthUdpPeerIsUnreachable(peer, true)) << row.text;
+  }
+  // The classes that stay out, spelled: they are the ones the TCP rule
+  // answers with something else than "no route".
+  for (const char* text : {"::1", "fe80::1", "ff02::1", "::",
+                           "::ffff:192.0.2.4", "192.0.2.4", "127.0.0.1"}) {
+    EXPECT_FALSE(StealthUdpPeerIsUnreachable(Parse(text), false)) << text;
+  }
+  // A routable one is the case the pref could not catch.
+  EXPECT_TRUE(
+      StealthUdpPeerIsUnreachable(Parse("2606:4700:4700::1111"), false));
+}
+
+TEST(StealthDeclaredNetwork, AnIPv6DestinationBehindASocksProxyIsUnreachableWhenTheExitHasNoIPv6)
+{
+  // The exit of the context is the proxy's and it has no IPv6: the destination
+  // the proxy would reach is judged as a direct one is, by the route rule.
+  for (const Row& row : kRows) {
+    NetAddr addr = Parse(row.text);
+    // The IPv4-mapped rows are 0 in the table: that rule is the direct
+    // connection's alone.
+    EXPECT_EQ(StealthConnectError(
+                  addr, StealthConnectTarget::kBehindSocksProxy, true),
+              row.ifDisabled)
+        << row.text;
+    // The negative control: the exit has IPv6, nothing is refused.
+    EXPECT_EQ(StealthConnectError(
+                  addr, StealthConnectTarget::kBehindSocksProxy, false),
+              0)
+        << row.text;
+  }
+  NetAddr global = Parse("2606:4700:4700::1111");
+  EXPECT_EQ(StealthConnectError(
+                global, StealthConnectTarget::kBehindSocksProxy, true),
+            PR_NETWORK_UNREACHABLE_ERROR);
+}
+
+TEST(StealthDeclaredNetwork, ARefusedDestinationBehindASocksProxyFailsAsWhenTheProxyRefusesIt)
+{
+  NetAddr addr = Parse("2606:4700:4700::1111");
+  PRNetAddr prAddr;
+  NetAddrToPRNetAddr(&addr, &prAddr);
+  // A socket of the other family: were PR_Connect called, it would fail at once
+  // with an address-family error, so the test needs no network and no wait, and
+  // the error it leaves is not the one asserted.
+  PRFileDesc* fd = PR_OpenTCPSocket(PR_AF_INET);
+  ASSERT_TRUE(fd);
+
+  // Behind a SOCKS proxy: the rejection of the proxy, PR_UNKNOWN_ERROR with the
+  // real error in the OS error, which nsSocketTransport::InitiateSocket reads
+  // as NS_ERROR_CONNECTION_REFUSED (no proxy failover).
+  PR_SetError(0, 0);
+  EXPECT_EQ(StealthConnect(fd, addr, StealthConnectTarget::kBehindSocksProxy,
+                           false, &prAddr, PR_INTERVAL_NO_WAIT),
+            PR_FAILURE);
+  EXPECT_EQ(PR_GetError(), PR_UNKNOWN_ERROR);
+  EXPECT_EQ(PR_GetOSError(), PR_NETWORK_UNREACHABLE_ERROR);
+
+  // The control: a direct connection keeps the error as the code of the call.
+  PR_SetError(0, 0);
+  EXPECT_EQ(StealthConnect(fd, addr, StealthConnectTarget::kDirect, false,
+                           &prAddr, PR_INTERVAL_NO_WAIT),
+            PR_FAILURE);
+  EXPECT_EQ(PR_GetError(), PR_NETWORK_UNREACHABLE_ERROR);
+  EXPECT_EQ(PR_GetOSError(), 0);
+  PR_Close(fd);
+}
+
+// A proxy the user reaches over IPv6, with an exit that has no IPv6: the
+// connect goes to the system as Mozilla makes it. The exit's families say what
+// the destinations can be, not how the proxy is reached.
+TEST(StealthDeclaredNetwork, TheAddressOfAnHttpProxyIsNotJudged)
+{
+  NetAddr addr = Parse("2606:4700:4700::1111");
+  PRNetAddr prAddr;
+  NetAddrToPRNetAddr(&addr, &prAddr);
+  // A socket of the other family, as above: the system's own answer to this
+  // connect is an address-family error, at once and with nothing sent.
+  PRFileDesc* bare = PR_OpenTCPSocket(PR_AF_INET);
+  ASSERT_TRUE(bare);
+  PR_SetError(0, 0);
+  ASSERT_EQ(PR_Connect(bare, &prAddr, PR_INTERVAL_NO_WAIT), PR_FAILURE);
+  const PRErrorCode system = PR_GetError();
+  PR_Close(bare);
+  ASSERT_NE(system, PR_NETWORK_UNREACHABLE_ERROR);
+
+  PRFileDesc* fd = PR_OpenTCPSocket(PR_AF_INET);
+  ASSERT_TRUE(fd);
+  // An HTTP or HTTPS proxy: a proxy host, a transport that is not transparent.
+  PR_SetError(0, 0);
+  EXPECT_EQ(StealthConnect(addr, false, "proxy.example"_ns, false, fd, &prAddr,
+                           PR_INTERVAL_NO_WAIT),
+            PR_FAILURE);
+  EXPECT_EQ(PR_GetError(), system);
+
+  // The controls: the same address as a destination is judged, with no proxy
+  // and behind a SOCKS proxy.
+  PR_SetError(0, 0);
+  EXPECT_EQ(StealthConnect(addr, false, ""_ns, false, fd, &prAddr,
+                           PR_INTERVAL_NO_WAIT),
+            PR_FAILURE);
+  EXPECT_EQ(PR_GetError(), PR_NETWORK_UNREACHABLE_ERROR);
+  PR_SetError(0, 0);
+  EXPECT_EQ(StealthConnect(addr, true, "proxy.example"_ns, false, fd, &prAddr,
+                           PR_INTERVAL_NO_WAIT),
+            PR_FAILURE);
+  EXPECT_EQ(PR_GetError(), PR_UNKNOWN_ERROR);
+  EXPECT_EQ(PR_GetOSError(), PR_NETWORK_UNREACHABLE_ERROR);
   PR_Close(fd);
 }

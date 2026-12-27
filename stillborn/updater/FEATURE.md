@@ -25,7 +25,7 @@ without installing").
     whatever the answer offered (every consumer then takes Mozilla's own no-update path: no prompt, no badge, no download). The
     parse is Mozilla's call, with its argument; a parse error skips the wrap as it skips the assignment and goes to Mozilla's
     `catch` as always; the request has already gone out unchanged.
-  - `refusesDownload()` is the guard in `#downloadUpdate`, the one door of every download (a fresh offer, a download resumed
+  - `stealthRefusesDownload()` is the guard in `#downloadUpdate`, the one door of every download (a fresh offer, a download resumed
     from an earlier session, the fallback to a complete update; backstop for a download another build left half done at the
     same install path; an update it already staged is applied by the C++ driver at startup, not covered). It stands after
     Mozilla's own `if (!update) throw NS_ERROR_NULL_POINTER`: no update still throws, and any real download gets
@@ -44,13 +44,13 @@ without installing").
 Gate: `scripts/validate_release.py` `assert_updater_is_retails` refuses a
 package without the updater binary, without the retail's MAR channel in
 `update-settings.ini`, or whose `UpdateService.sys.mjs` lacks our refusals
-(it looks for the bytes `StealthNoneOffered(` and `StealthUpdate.refusesDownload(`, which the hooks contain).
+(it looks for the bytes `StealthNoneOffered(` and `stealthRefusesDownload(`, which the hooks contain).
 
 ## Hooks in Mozilla files
 
-- `toolkit/mozapps/update/UpdateService.sys.mjs`: the two imports, `import * as StealthUpdate ...` and
-  `import { StealthNoneOffered } ...`, in a block of ours after Mozilla's imports (registration, one line each);
-  `if (StealthUpdate.refusesDownload()) return Ci.nsIApplicationUpdateService.DOWNLOAD_FAILURE_GENERIC;` in `#downloadUpdate`,
+- `toolkit/mozapps/update/UpdateService.sys.mjs`: `import { StealthNoneOffered, stealthRefusesDownload } ...` in a block of ours after Mozilla's imports
+  (registration, one line);
+  `if (stealthRefusesDownload()) return Ci.nsIApplicationUpdateService.DOWNLOAD_FAILURE_GENERIC;` in `#downloadUpdate`,
   right after Mozilla's `if (!update) throw` (one line);
   `updates = StealthNoneOffered(this.#parseUpdates(request));` in the `try` of `#updateCheck`, Mozilla's line
   `updates = this.#parseUpdates(request);` with its call wrapped (wrap-expression).
@@ -62,5 +62,12 @@ package without the updater binary, without the retail's MAR channel in
 
 ## Our own files
 
-- `toolkit/mozapps/update/StealthUpdate.sys.mjs` (`StealthNoneOffered`, `refusesDownload`, `refusesHostTask`).
+- `toolkit/mozapps/update/StealthUpdate.sys.mjs` (`StealthNoneOffered`, `stealthRefusesDownload`, `refusesHostTask`).
 - Test: `juggler/tests/updater_refuses_what_follows_the_check.test.mjs`.
+
+## Shape
+
+chosen: hooks=12 files=4 removed=7 conflicts=0; the app.update preferences in a preference file of ours: hooks=8 files=5 removed=1 conflicts=0; why our value would win only by the alphabetical order of the preference file names, which no file of the tree states.
+
+The other shape would set the six preferences in browser/branding/unofficial/pref/firefox-branding-stealth.js, listed in browser/branding/unofficial/moz.build and browser/installer/package-manifest.in.
+modules/libpref/Preferences.cpp loads the files of a directory in the order pref_CompareFileNames gives their names, so another name, ours or one of Mozilla's, would decide the value without a conflict.

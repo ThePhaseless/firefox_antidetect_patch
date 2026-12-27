@@ -1,5 +1,5 @@
 diff --git a/gfx/wr/webrender/src/render_backend.rs b/gfx/wr/webrender/src/render_backend.rs
-index a056988c9f85bba60153ee5ce3846bd4941300a1..bd3796fb53255af10118268c49a18ae60d9d5953 100644
+index a056988c9f85bba60153ee5ce3846bd4941300a1..d44fa4fae0dc7e1b50f393fc0945154be1903571 100644
 --- a/gfx/wr/webrender/src/render_backend.rs
 +++ b/gfx/wr/webrender/src/render_backend.rs
 @@ -85,6 +85,8 @@ use crate::util::{MaxRect, Recycler, VecHelper, drain_filter};
@@ -11,22 +11,22 @@ index a056988c9f85bba60153ee5ce3846bd4941300a1..bd3796fb53255af10118268c49a18ae6
  #[cfg_attr(feature = "capture", derive(Serialize))]
  #[cfg_attr(feature = "replay", derive(Deserialize))]
  #[derive(Copy, Clone)]
-@@ -993,6 +995,7 @@ pub struct RenderBackend {
-     /// from several pipelines - and so several documents and windows - live
-     /// in one store and can be batched together.
-     dl_stores: DlStores,
+@@ -979,6 +981,7 @@ pub struct RenderBackend {
+ 
+     /// Reverse lookup from a document to the window that owns it.
+     document_to_window: FastHashMap<DocumentId, RenderBackendId>,
 +    stealth_fonts: stealth_shared_fonts::RememberedFonts,  // STEALTH-HOOK(platform/webrender-memory)
-     /// Ops for `dl_stores` from transactions that built no scene, per
-     /// document, waiting for that document's next scene swap. The store may
-     /// only advance together with a swap: the scene being drawn in the
-@@ -1069,6 +1072,7 @@ impl RenderBackend {
-             document_to_window: FastHashMap::default(),
-             last_touched_window: None,
-             dl_stores: DlStores::default(),
+ 
+     /// The most recently touched window. Used to spread the per-message
+     /// `chunk_pool.purge_chunks` work across windows: each api-message
+@@ -1064,6 +1067,7 @@ impl RenderBackend {
+         RenderBackend {
+             api_rx,
+             scene_tx,
 +            stealth_fonts: stealth_shared_fonts::RememberedFonts::empty(),  // STEALTH-HOOK(platform/webrender-memory)
-             held_dl_updates: FastHashMap::default(),
-             size_of_ops,
-             namespace_alloc_by_client,
+             documents: FastHashMap::default(),
+             windows: FastHashMap::default(),
+             document_to_window: FastHashMap::default(),
 @@ -1082,6 +1086,7 @@ impl RenderBackend {
      /// the thread that ultimately owns them. The caller ships only
      /// [`ResourceCacheInit`] params across the api channel.

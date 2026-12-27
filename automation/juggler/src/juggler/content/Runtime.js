@@ -323,6 +323,10 @@ function errorDetails(thrown) {
 // installed AFTER does not intercept them. Declared residue: a page that
 // hooks `Object.defineProperty` BEFORE would still see us - it is a much
 // more invasive hook, which breaks real sites, and it has not been measured.
+// Every script Juggler runs through the debugger is named as ordinary eval code. Without a url of its own Mozilla names it
+// "debugger eval code", and a page reads that name through Error.stack. A sourceURL the script carries still wins.
+const _STEALTH_EVAL_OPTIONS = {url: 'eval code'};
+
 const _STEALTH_JSON_STRINGIFY_SRC = `((stringify, getDesc, defProp, object) => {
   const EMPTY_DESC = {value: undefined, writable: true, enumerable: false, configurable: true};
   const dDate = getDesc(Date.prototype, 'toJSON');
@@ -658,9 +662,10 @@ class Runtime {
     return await promise;
   }
 
-  createExecutionContext(domWindow, contextGlobal, auxData, serializationGlobal) {
+  // completeWorld adds to the context's global what it needs before the client's first code: ExecutionContext._completeWorld.
+  createExecutionContext(domWindow, contextGlobal, auxData, serializationGlobal, completeWorld) {
     // Note: domWindow is null for workers.
-    const context = new ExecutionContext(this, domWindow, contextGlobal, auxData, serializationGlobal);
+    const context = new ExecutionContext(this, domWindow, contextGlobal, auxData, serializationGlobal, completeWorld);
     this._executionContexts.set(context._id, context);
     if (domWindow)
       this._windowToExecutionContext.set(domWindow, context);
@@ -700,8 +705,9 @@ class Runtime {
 }
 
 class ExecutionContext {
-  constructor(runtime, domWindow, contextGlobal, auxData, serializationGlobal) {
+  constructor(runtime, domWindow, contextGlobal, auxData, serializationGlobal, completeWorld) {
     this._runtime = runtime;
+    this._pendingCompletion = completeWorld || null;
     this._domWindow = domWindow;
     this._contextGlobal = contextGlobal;
     this._debuggee = runtime._debugger.addDebuggee(contextGlobal);
@@ -761,6 +767,11 @@ class ExecutionContext {
     this._jsonStringifyObject = null;
   }
 
+  // The global this context runs in: the page's window for the main world, a sandbox for every other.
+  contextGlobal() {
+    return this._contextGlobal;
+  }
+
   // The debuggee of the serialization, resolved at first use. In the workers there is
   // no factory and we fall back on the global of the context, which there is the only
   // one that exists.
@@ -788,7 +799,7 @@ class ExecutionContext {
     if (!this._serializationGlobalFactory)
       throw new Error('a worker does not serialize in the page');
     if (!this._jsonStringifyObject)
-      this._jsonStringifyObject = this._serializer().executeInGlobal(_STEALTH_JSON_STRINGIFY_SRC).return;
+      this._jsonStringifyObject = this._serializer().executeInGlobal(_STEALTH_JSON_STRINGIFY_SRC, _STEALTH_EVAL_OPTIONS).return;
     return this._jsonStringifyObject;
   }
 
@@ -828,7 +839,23 @@ class ExecutionContext {
     }
   }
 
+  // What the world's global still lacks is added here, once, right before the first code of the client in it: a page
+  // reads the time between the response and DOMContentLoaded, and nothing of the client runs at the birth of a document
+  // nobody asks about. A step that raises in a world whose window has left is that context destroyed, as an evaluation.
+  _completeWorld() {
+    if (!this._pendingCompletion)
+      return;
+    try {
+      this._pendingCompletion();
+    } catch (e) {
+      this.throwIfItsWindowLeft();
+      throw e;
+    }
+    this._pendingCompletion = null;
+  }
+
   async evaluateScript(script, exceptionDetails = {}) {
+    this._completeWorld();
 
     // Stealth: skip user gesture activation so content can't detect automation
     // via navigator.userActivation.isActive/hasBeenActive after evaluate.
@@ -840,7 +867,7 @@ class ExecutionContext {
     if (allowUserGesture && this._domWindow && this._domWindow.document)
       this._domWindow.document.notifyUserGestureActivation();
 
-    let {success, obj} = this._getResult(this._debuggee.executeInGlobal(script), exceptionDetails);
+    let {success, obj} = this._getResult(this._debuggee.executeInGlobal(script, _STEALTH_EVAL_OPTIONS), exceptionDetails);
     userInputHelper && userInputHelper.destruct();
     if (!success)
       return null;
@@ -854,17 +881,20 @@ class ExecutionContext {
   }
 
   evaluateScriptSafely(script) {
-
+    // A client declares a world with an empty init script, on every document: there is nothing of it to run.
+    if (!script)
+      return;
     try {
-      this._debuggee.executeInGlobal(script);
+      this._completeWorld();
+      this._debuggee.executeInGlobal(script, _STEALTH_EVAL_OPTIONS);
     } catch (e) {
       dump(`WARNING: ${e.message}\n${e.stack}\n`);
     }
   }
 
   async evaluateFunction(functionText, args, exceptionDetails = {}) {
-
-    const funEvaluation = this._getResult(this._debuggee.executeInGlobal('(' + functionText + ')'), exceptionDetails);
+    this._completeWorld();
+    const funEvaluation = this._getResult(this._debuggee.executeInGlobal('(' + functionText + ')', _STEALTH_EVAL_OPTIONS), exceptionDetails);
     if (!funEvaluation.success)
       return null;
     if (!funEvaluation.obj.callable)
@@ -903,6 +933,8 @@ class ExecutionContext {
   }
 
   addBinding(name, script) {
+    // Before the binding's own name, so that the global's names keep their order.
+    this._completeWorld();
     Cu.exportFunction((...args) => {
       let payload = args[0];
       // A FUNCTION IS NOT A MESSAGE: it is the page-side end of the binding, which the script of the binding hands over so
@@ -1019,7 +1051,7 @@ class ExecutionContext {
       };
     }
     const baseObject = Array.isArray(obj) ? '([])' : '({})';
-    const debuggerObj = this._debuggee.executeInGlobal(baseObject).return;
+    const debuggerObj = this._debuggee.executeInGlobal(baseObject, _STEALTH_EVAL_OPTIONS).return;
     debuggerObj.defineProperties(properties);
     return debuggerObj;
   }
@@ -1028,7 +1060,7 @@ class ExecutionContext {
     // A worker: no JSON.stringify on the live object, no evaluation in the page worker; see describeDebuggerValue.
     if (!this._serializationGlobalFactory)
       return describeDebuggerValue(obj);
-    const result = this._serializer().executeInGlobalWithBindings('stringify(e)', {e: obj, stringify: this._ensureJsonStringify()}, {useInnerBindings: true});
+    const result = this._serializer().executeInGlobalWithBindings('stringify(e)', {e: obj, stringify: this._ensureJsonStringify()}, {..._STEALTH_EVAL_OPTIONS, useInnerBindings: true});
     if (result.throw)
       throw new Error('Object is not serializable');
     return result.return === undefined ? undefined : JSON.parse(result.return);

@@ -14,7 +14,7 @@ this.addEventListener('message', eventListener);
 channel.setTransport({
   sendMessage: msg => postMessage(JSON.stringify(msg)),
   dispose: () => this.removeEventListener('message', eventListener),
-});
+}, {announce: false});
 
 const runtime = new Runtime(true /* isWorker */);
 
@@ -37,12 +37,15 @@ class RuntimeAgent {
   constructor(runtime, channel) {
     this._runtime = runtime;
     this._browserRuntime = channel.connect('runtime');
+    // The worker's events go to the page as one-way messages. An answer from the page is a debugger runnable that the
+    // worker loop runs ahead of the page's own tasks (dom/workers/WorkerPrivate.cpp drains the debugger queue first):
+    // a page that read a worker's OffscreenCanvas placeholder then saw it upside down more often than Firefox does.
 
     for (const context of this._runtime.executionContexts())
       this._onExecutionContextCreated(context);
 
     this._eventListeners = [
-      this._runtime.events.onConsoleMessage(msg => this._browserRuntime.emit('runtimeConsole', msg)),
+      this._runtime.events.onConsoleMessage(msg => this._browserRuntime.notify('runtimeConsole', msg)),
       this._runtime.events.onExecutionContextCreated(this._onExecutionContextCreated.bind(this)),
       this._runtime.events.onExecutionContextDestroyed(this._onExecutionContextDestroyed.bind(this)),
       channel.register('runtime', {
@@ -55,14 +58,14 @@ class RuntimeAgent {
   }
 
   _onExecutionContextCreated(executionContext) {
-    this._browserRuntime.emit('runtimeExecutionContextCreated', {
+    this._browserRuntime.notify('runtimeExecutionContextCreated', {
       executionContextId: executionContext.id(),
       auxData: executionContext.auxData(),
     });
   }
 
   _onExecutionContextDestroyed(executionContext) {
-    this._browserRuntime.emit('runtimeExecutionContextDestroyed', {
+    this._browserRuntime.notify('runtimeExecutionContextDestroyed', {
       executionContextId: executionContext.id(),
     });
   }

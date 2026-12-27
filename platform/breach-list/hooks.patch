@@ -1,0 +1,10 @@
+diff --git a/toolkit/components/passwordmgr/BreachAlertsData.sys.mjs b/toolkit/components/passwordmgr/BreachAlertsData.sys.mjs
+index f5e5e326ef45601e4a4d9568c8c39606f402e180..465c3bea2c12c95f97f66ae7197643a6eeb2d88f 100644
+--- a/toolkit/components/passwordmgr/BreachAlertsData.sys.mjs
++++ b/toolkit/components/passwordmgr/BreachAlertsData.sys.mjs
+@@ -124,3 +124,5 @@ export class BreachAlertsData {
+     });
+   }
+ }
++
++ChromeUtils.importESModule("resource://gre/modules/juggler/StealthBreachList.sys.mjs").stealthShareBreachList(BreachAlertsData);  // STEALTH-HOOK(platform/breach-list)

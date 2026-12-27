@@ -112,8 +112,8 @@ test('Browser.setJavaScriptDisabled reaches the page without a message to the co
 
 test('the other settings still go to the content processes', async () => {
   const t = target();
-  await t.applyContextSetting('bypassCSP', true);
-  assert.deepEqual(t.sent, [['applyContextSetting', { name: 'bypassCSP', value: true }]]);
+  await t.applyContextSetting('geolocation', null);
+  assert.deepEqual(t.sent, [['applyContextSetting', { name: 'geolocation', value: null }]]);
 });
 
 test('an actor that binds finds the setting in place (a page restored from the back-forward cache)', () => {

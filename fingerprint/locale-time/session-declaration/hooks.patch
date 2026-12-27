@@ -54,7 +54,7 @@ index 63914adb00c8f52a91ee0a7e07d64a7ea86701da..784cb675a30d1552276f5f2f7a9aae0c
  UNIFIED_SOURCES += ["TestStealthInputEventBirth.cpp"]  # STEALTH-HOOK(fingerprint/input/event-birth)
  UNIFIED_SOURCES += ["TestStealthStackFrames.cpp"]  # STEALTH-HOOK(fingerprint/js-surface/stack-frames)
 diff --git a/intl/locale/OSPreferences.cpp b/intl/locale/OSPreferences.cpp
-index b185d97c87a71fec3d9736d429d9bd1c2d73760e..a2eebb50fd64fe9efb6cc86184ecc6fba81fff98 100644
+index 454dee6bd05290b25c5d1032858e1e543301b7cc..15a29097995401b427fba54876906457839cfb1d 100644
 --- a/intl/locale/OSPreferences.cpp
 +++ b/intl/locale/OSPreferences.cpp
 @@ -18,6 +18,8 @@

@@ -7,23 +7,61 @@
 #include <cmath>
 
 #include "StealthDeclarationGate.h"
+#include "mozilla/AppShutdown.h"
 #include "mozilla/Assertions.h"
+#include "mozilla/ClearOnShutdown.h"
 #include "mozilla/Maybe.h"
+#include "mozilla/Services.h"
 #include "mozilla/StaticPrefs_layout.h"
+#include "mozilla/StaticPtr.h"
 #include "mozilla/dom/BrowsingContext.h"
 #include "mozilla/dom/CanonicalBrowsingContext.h"
+#include "mozilla/widget/StealthDeclaredFrame.h"
 #include "nsCOMPtr.h"
 #include "nsIAppWindow.h"
 #include "nsIBaseWindow.h"
 #include "nsIDocShellTreeOwner.h"
+#include "nsIObserver.h"
+#include "nsIObserverService.h"
 #include "nsISimpleEnumerator.h"
+#include "nsIWidget.h"
 #include "nsIWindowMediator.h"
 #include "nsServiceManagerUtils.h"
 #include "nsTArray.h"
+#include "nsTHashMap.h"
 
 namespace mozilla {
 
 namespace {
+
+using PopupTable = nsTHashMap<nsUint64HashKey, gfx::StealthDeclaredPopup>;
+StaticAutoPtr<PopupTable> sPopups;
+
+// Drops what was kept for a context that has ended. A context is marked
+// discarded before "browsing-context-discarded" is sent for it.
+class PopupDiscardObserver final : public nsIObserver {
+ public:
+  NS_DECL_ISUPPORTS
+
+  NS_IMETHOD Observe(nsISupports*, const char*, const char16_t*) override {
+    if (!sPopups) {
+      return NS_OK;
+    }
+    for (auto iter = sPopups->Iter(); !iter.Done(); iter.Next()) {
+      RefPtr<dom::BrowsingContext> context =
+          dom::BrowsingContext::Get(iter.Key());
+      if (!context || context->IsDiscarded()) {
+        iter.Remove();
+      }
+    }
+    return NS_OK;
+  }
+
+ private:
+  ~PopupDiscardObserver() = default;
+};
+
+NS_IMPL_ISUPPORTS(PopupDiscardObserver, nsIObserver)
 
 // What the page asked for, as the declaration's request: CalcSizeSpec's desktop
 // pixels are device pixels on Windows (the desktop-to-device scale is 1); the
@@ -103,7 +141,7 @@ Maybe<LayoutDeviceIntPoint> DeclarePopupPosition(nsIBaseWindow* aTreeOwnerAsWin,
       }
       Maybe<LayoutDeviceIntPoint> declared;
       if (bc) {
-        declared = bc->Top()->Canonical()->StealthPopup().mPosition;
+        declared = gfx::StealthPopupOfContext(bc->Top()->Id()).mPosition;
       }
       others.AppendElement(declared ? *declared
                                     : LayoutDeviceIntPoint(-aFrame.mBorder,
@@ -121,11 +159,39 @@ Maybe<LayoutDeviceIntPoint> DeclarePopupPosition(nsIBaseWindow* aTreeOwnerAsWin,
   popup.mPosition = Some(declared);
   popup.mOuterSize =
       Some(gfx::StealthDeclaredPopupOuterSize(aRequest, aFrame, *avail, scale));
-  own->Top()->Canonical()->StealthPopup() = popup;
+  gfx::StealthKeepPopup(own->Top()->Id(), popup);
   return Some(declared);
 }
 
 }  // namespace
+
+namespace gfx {
+
+StealthDeclaredPopup StealthPopupOfContext(uint64_t aContextId) {
+  return sPopups ? sPopups->Get(aContextId) : StealthDeclaredPopup();
+}
+
+void StealthKeepPopup(uint64_t aContextId,
+                      const StealthDeclaredPopup& aPopup) {
+  RefPtr<dom::BrowsingContext> context = dom::BrowsingContext::Get(aContextId);
+  if ((context && context->IsDiscarded()) ||
+      AppShutdown::IsInOrBeyond(ShutdownPhase::XPCOMShutdownFinal)) {
+    return;
+  }
+  if (!sPopups) {
+    nsCOMPtr<nsIObserverService> observers = services::GetObserverService();
+    if (!observers) {
+      return;
+    }
+    RefPtr<PopupDiscardObserver> observer = new PopupDiscardObserver();
+    observers->AddObserver(observer, "browsing-context-discarded", false);
+    sPopups = new PopupTable();
+    ClearOnShutdown(&sPopups);
+  }
+  sPopups->InsertOrUpdate(aContextId, aPopup);
+}
+
+}  // namespace gfx
 
 void StealthPlacePopup(bool aIsCallerChrome, nsIBaseWindow* aTreeOwnerAsWin,
                        const StealthPopupFeatures& aFeatures,
@@ -182,7 +248,9 @@ void StealthPlacePopup(bool aIsCallerChrome, nsIBaseWindow* aTreeOwnerAsWin,
       DeclarePopupPosition(aTreeOwnerAsWin, request, *stealthFrame)
           .valueOr(LayoutDeviceIntPoint(gfx::kStealthPopupXulPosition,
                                         gfx::kStealthPopupXulPosition));
-  const DesktopIntPoint real = gfx::StealthRealPopupPosition(at);
+  const nsCOMPtr<nsIWidget> mainWidget = aTreeOwnerAsWin->GetMainWidget();
+  const DesktopIntPoint real = gfx::StealthRealPopupPosition(
+      widget::StealthRealWindowOrigin(mainWidget, at, true));
   aLeft = real.x;
   aTop = real.y;
   aPositionSpecified = true;

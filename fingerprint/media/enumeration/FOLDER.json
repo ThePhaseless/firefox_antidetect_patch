@@ -1,3 +1,4 @@
 {
- "relation": "product"
+ "relation": "product",
+ "on": "pref:zoom.stealth.media.enumeration_ms"
 }

@@ -129,5 +129,984 @@
   },
   "lines_at_tag": "30-39",
   "sha": "b593255cc6fc"
+ },
+ {
+  "id": "httpsrr-off-in-a-tunnel",
+  "folder": "network/doh",
+  "ours": {
+   "file": "netwerk/protocol/http/StealthConnectTarget.cpp",
+   "marker": "STEALTH-MIRROR(httpsrr-off-in-a-tunnel)"
+  },
+  "mozilla": {
+   "file": "netwerk/protocol/http/nsHttpChannel.cpp",
+   "function": "nsresult nsHttpChannel::BeginConnect(",
+   "from": "bool httpsRRAllowed =",
+   "to": "if (!httpsRRAllowed) {"
+  },
+  "lines_at_tag": "8335-8342",
+  "sha": "61f1ac019186"
+ },
+ {
+  "id": "speculative-httpsrr-when-ech",
+  "folder": "network/doh",
+  "ours": {
+   "file": "netwerk/protocol/http/StealthConnectTarget.cpp",
+   "marker": "STEALTH-MIRROR(speculative-httpsrr-when-ech)"
+  },
+  "mozilla": {
+   "file": "netwerk/protocol/http/nsHttpHandler.cpp",
+   "function": "nsresult nsHttpHandler::SpeculativeConnectInternal(",
+   "from": "bool fetchHTTPSRR = EchConfigEnabled();",
+   "to": null
+  },
+  "lines_at_tag": "2595-2606",
+  "sha": "854e26f154d6"
+ },
+ {
+  "id": "interim-1xx-dropped",
+  "folder": "network/doh",
+  "ours": {
+   "file": "netwerk/protocol/http/StealthTunnelSpeculation.cpp",
+   "marker": "STEALTH-MIRROR(interim-1xx-dropped)"
+  },
+  "mozilla": {
+   "file": "netwerk/protocol/http/nsHttpTransaction.cpp",
+   "function": "nsresult nsHttpTransaction::ParseLineSegment(",
+   "from": "if ((status != 101) && (status / 100 == 1)) {",
+   "to": "if (!mConnection->IsProxyConnectInProgress()) {"
+  },
+  "lines_at_tag": "2406-2413",
+  "sha": "30c7ef5fa226"
+ },
+ {
+  "id": "popup-takes-part",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthJugglerRollup.h",
+   "marker": "STEALTH-MIRROR(popup-takes-part)"
+  },
+  "mozilla": {
+   "file": "layout/xul/nsXULPopupManager.cpp",
+   "function": "bool nsXULPopupManager::ShouldRollupOnMouseWheelEvent(",
+   "from": null,
+   "to": null,
+   "through": "bool nsXULPopupManager::ShouldConsumeOnMouseWheelEvent("
+  },
+  "lines_at_tag": "506-549",
+  "sha": "d424e816b235"
+ },
+ {
+  "id": "getvisiblepopups",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthJugglerRollup.h",
+   "marker": "STEALTH-MIRROR(getvisiblepopups)"
+  },
+  "mozilla": {
+   "file": "layout/xul/nsXULPopupManager.cpp",
+   "function": "void nsXULPopupManager::GetVisiblePopups(",
+   "from": "for (nsMenuChainItem* item = mPopups.get();",
+   "to": null,
+   "to_close": true
+  },
+  "lines_at_tag": "1971-1976",
+  "sha": "29f845f932f1"
+ },
+ {
+  "id": "click-count",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthClickCount.h",
+   "marker": "STEALTH-MIRROR(click-count)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsWindow.cpp",
+   "function": "bool nsWindow::DispatchMouseEvent",
+   "from": "static POINT sLastMousePoint",
+   "to": "#ifdef NS_DEBUG_XX"
+  },
+  "lines_at_tag": "4281-4351",
+  "sha": "fbb727c740c3"
+ },
+ {
+  "id": "dragtarget-effect",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthJugglerInput.h",
+   "marker": "STEALTH-MIRROR(dragtarget-effect)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsNativeDragTarget.cpp",
+   "function": "void nsNativeDragTarget::GetGeckoDragAction",
+   "from": "DWORD desiredEffect = DROPEFFECT_NONE;",
+   "to": "if (!(desiredEffect &= mEffectsAllowed))"
+  },
+  "lines_at_tag": "102-109",
+  "sha": "a2bcc9dbd5a1"
+ },
+ {
+  "id": "dragtarget-dispatch",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthJugglerInput.h",
+   "marker": "STEALTH-MIRROR(dragtarget-dispatch)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsNativeDragTarget.cpp",
+   "function": "void nsNativeDragTarget::DispatchDragDropEvent",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "147-181",
+  "sha": "8e9323cfea64"
+ },
+ {
+  "id": "dragtarget-action",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthJugglerInput.h",
+   "marker": "STEALTH-MIRROR(dragtarget-action)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsNativeDragTarget.cpp",
+   "function": "void nsNativeDragTarget::ProcessDrag",
+   "from": "GetGeckoDragAction(grfKeyState, pdwEffect, &geckoAction);",
+   "to": "currSession->GetDragAction(&geckoAction);"
+  },
+  "lines_at_tag": "188-201",
+  "sha": "af91d26631c8"
+ },
+ {
+  "id": "dragtarget-over",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthJugglerInput.h",
+   "marker": "STEALTH-MIRROR(dragtarget-over)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsNativeDragTarget.cpp",
+   "function": "nsNativeDragTarget::DragOver",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "320-376",
+  "sha": "89e29b55bdb9"
+ },
+ {
+  "id": "dragtarget-drop",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthJugglerInput.h",
+   "marker": "STEALTH-MIRROR(dragtarget-drop)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsNativeDragTarget.cpp",
+   "function": "nsNativeDragTarget::Drop",
+   "from": "DWORD pos = ::GetMessagePos();",
+   "to": "NS_ASSERTION(mTookOwnRef"
+  },
+  "lines_at_tag": "499-509",
+  "sha": "740ea966eb0b"
+ },
+ {
+  "id": "dragsource-end",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthJugglerInput.h",
+   "marker": "STEALTH-MIRROR(dragsource-end)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsDragService.cpp",
+   "function": "nsresult nsDragSession::StartInvokingDragSession",
+   "from": "DWORD pos = ::GetMessagePos();",
+   "to": null
+  },
+  "lines_at_tag": "340-364",
+  "sha": "82b0ee2ae9a4"
+ },
+ {
+  "id": "designmetrics-vmetrics",
+  "folder": "fingerprint/fonts/bundle",
+  "ours": {
+   "file": "gfx/thebes/StealthBundleFontList.cpp",
+   "marker": "STEALTH-MIRROR(designmetrics-vmetrics)"
+  },
+  "mozilla": {
+   "file": "gfx/thebes/gfxDWriteFonts.cpp",
+   "function": "void gfxDWriteFont::ComputeMetrics",
+   "from": "mMetrics.maxAscent = round(fontMetrics.ascent",
+   "to": "UINT32 ucs = L' ';"
+  },
+  "lines_at_tag": "399-424",
+  "sha": "a8b61fdd4677"
+ },
+ {
+  "id": "fallback-colour-emoji",
+  "folder": "fingerprint/fonts/bundle",
+  "ours": {
+   "file": "gfx/thebes/StealthBundleFontList.cpp",
+   "marker": "STEALTH-MIRROR(fallback-colour-emoji)"
+  },
+  "mozilla": {
+   "file": "gfx/thebes/gfxWindowsPlatform.cpp",
+   "function": "void gfxWindowsPlatform::GetCommonFallbackFonts",
+   "from": "if (PrefersColor(aPresentation)) {",
+   "to": "switch (aRunScript) {"
+  },
+  "lines_at_tag": "524-527",
+  "sha": "e448e3ad012e"
+ },
+ {
+  "id": "fallback-common-tail",
+  "folder": "fingerprint/fonts/bundle",
+  "ours": {
+   "file": "gfx/thebes/StealthBundleFontList.cpp",
+   "marker": "STEALTH-MIRROR(fallback-common-tail)"
+  },
+  "mozilla": {
+   "file": "gfx/thebes/gfxWindowsPlatform.cpp",
+   "function": "void gfxWindowsPlatform::GetCommonFallbackFonts",
+   "from": "aFontList.AppendElement(\"Arial\");",
+   "to": "aFontList.AppendElement(\"Arial Unicode MS\");"
+  },
+  "lines_at_tag": "1000-1015",
+  "sha": "6902163affdb"
+ },
+ {
+  "id": "glyph-bounds-design",
+  "folder": "fingerprint/fonts/metrics",
+  "ours": {
+   "file": "gfx/thebes/StealthDesignMetrics.h",
+   "marker": "STEALTH-MIRROR(glyph-bounds-design)"
+  },
+  "mozilla": {
+   "file": "gfx/thebes/gfxDWriteFonts.cpp",
+   "function": "bool gfxDWriteFont::GetGlyphBounds",
+   "from": "gfxRect bounds(m.leftSideBearing",
+   "to": "*aBounds = bounds;"
+  },
+  "lines_at_tag": "763-771",
+  "sha": "1ce4b5eb0f09"
+ },
+ {
+  "id": "glyph-advance-design",
+  "folder": "fingerprint/fonts/metrics",
+  "ours": {
+   "file": "gfx/thebes/StealthDesignMetrics.h",
+   "marker": "STEALTH-MIRROR(glyph-advance-design)"
+  },
+  "mozilla": {
+   "file": "gfx/thebes/gfxDWriteFonts.cpp",
+   "function": "gfxFloat gfxDWriteFont::MeasureGlyphWidth",
+   "from": "int32_t advance;",
+   "to": "return advance * mFUnitsConvFactor;"
+  },
+  "lines_at_tag": "708-711",
+  "sha": "317399d8d426"
+ },
+ {
+  "id": "popup-clamp-axis",
+  "folder": "fingerprint/screen-window/popup-position",
+  "ours": {
+   "files": [
+    "gfx/thebes/StealthPopupArithmetic.cpp",
+    "gfx/thebes/StealthPopupArithmetic.h"
+   ],
+   "marker": "STEALTH-MIRROR(popup-clamp-axis)"
+  },
+  "mozilla": {
+   "file": "toolkit/components/windowwatcher/nsWindowWatcher.cpp",
+   "function": "static void SizeOpenedWindow",
+   "from": "CheckedInt<int32_t> leftPlusWinWidth",
+   "to": "if (top != oldTop || left != oldLeft)"
+  },
+  "lines_at_tag": "2430-2448",
+  "sha": "138b6bf57c0b"
+ },
+ {
+  "id": "synthetic-bold-rule",
+  "folder": "fingerprint/fonts/synthetic-bold",
+  "ours": {
+   "file": "gfx/thebes/StealthSyntheticBold.cpp",
+   "marker": "STEALTH-MIRROR(synthetic-bold-rule)"
+  },
+  "mozilla": {
+   "file": "gfx/thebes/gfxDWriteFonts.cpp",
+   "function": "gfxDWriteFont::gfxDWriteFont(",
+   "from": "if (aFontStyle->NeedsSyntheticBold(aFontEntry)) {",
+   "to": "ComputeMetrics(anAAOption);"
+  },
+  "lines_at_tag": "92-108",
+  "sha": "8f2642c9120e"
+ },
+ {
+  "id": "synthetic-bold-metrics",
+  "folder": "fingerprint/fonts/synthetic-bold",
+  "ours": {
+   "file": "gfx/thebes/StealthSyntheticBold.cpp",
+   "marker": "STEALTH-MIRROR(synthetic-bold-metrics)"
+  },
+  "mozilla": {
+   "file": "gfx/thebes/gfxDWriteFonts.cpp",
+   "function": "void gfxDWriteFont::ComputeMetrics(",
+   "from": "if (ApplySyntheticBold()) {",
+   "to": "#if 0"
+  },
+  "lines_at_tag": "475-486",
+  "sha": "ca6fd6ac41e9"
+ },
+ {
+  "id": "scriptcache-initcache",
+  "folder": "platform/script-cache",
+  "ours": {
+   "file": "js/xpconnect/loader/StealthScriptCache-inl.h",
+   "marker": "STEALTH-MIRROR(scriptcache-initcache)"
+  },
+  "mozilla": {
+   "file": "js/xpconnect/loader/ScriptPreloader.cpp",
+   "function": "Result<Ok, nsresult> ScriptPreloader::InitCacheInternal(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "592-685",
+  "sha": "03efa5961cda"
+ },
+ {
+  "id": "widget-css-to-device-scale",
+  "folder": "fingerprint/screen-window/popup-position",
+  "ours": {
+   "file": "gfx/thebes/StealthPopupArithmetic.cpp",
+   "marker": "STEALTH-MIRROR(widget-css-to-device-scale)"
+  },
+  "mozilla": {
+   "file": "widget/nsIBaseWindow.cpp",
+   "function": "CSSToLayoutDeviceScale nsIBaseWindow::UnscaledDevicePixelsPerCSSPixel(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "12-19",
+  "sha": "626033eff262"
+ },
+ {
+  "id": "appwindow-size-shell",
+  "folder": "fingerprint/screen-window/popup-position",
+  "ours": {
+   "file": "gfx/thebes/StealthPopupArithmetic.cpp",
+   "marker": "STEALTH-MIRROR(appwindow-size-shell)"
+  },
+  "mozilla": {
+   "file": "xpfe/appshell/AppWindow.cpp",
+   "function": "void AppWindow::SizeShell(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "2403-2467",
+  "sha": "28bec5eb9775"
+ },
+ {
+  "id": "sizeopenedwindow-size",
+  "folder": "fingerprint/screen-window/popup-position",
+  "ours": {
+   "files": [
+    "gfx/thebes/StealthPopupArithmetic.cpp",
+    "gfx/thebes/StealthPopupArithmetic.h"
+   ],
+   "marker": "STEALTH-MIRROR(sizeopenedwindow-size)"
+  },
+  "mozilla": {
+   "file": "toolkit/components/windowwatcher/nsWindowWatcher.cpp",
+   "function": "static void SizeOpenedWindow(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "2259-2498",
+  "sha": "ab826958be55"
+ },
+ {
+  "id": "appwindow-stagger-position",
+  "folder": "fingerprint/screen-window/popup-position",
+  "ours": {
+   "files": [
+    "gfx/thebes/StealthPopupArithmetic.cpp",
+    "gfx/thebes/StealthPopupArithmetic.h"
+   ],
+   "marker": "STEALTH-MIRROR(appwindow-stagger-position)"
+  },
+  "mozilla": {
+   "file": "xpfe/appshell/AppWindow.cpp",
+   "function": "void AppWindow::StaggerPosition(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "1345-1467",
+  "sha": "d7366a1b85de"
+ },
+ {
+  "id": "nswindow-constrain-position",
+  "folder": "fingerprint/screen-window/popup-position",
+  "ours": {
+   "file": "gfx/thebes/StealthPopupArithmetic.cpp",
+   "marker": "STEALTH-MIRROR(nswindow-constrain-position)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsWindow.cpp",
+   "function": "void nsWindow::ConstrainPosition(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "2316-2380",
+  "sha": "e253ada72ab4"
+ },
+ {
+  "id": "nsiwidget-constrain-to-bounds",
+  "folder": "fingerprint/screen-window/popup-position",
+  "ours": {
+   "file": "gfx/thebes/StealthPopupArithmetic.cpp",
+   "marker": "STEALTH-MIRROR(nsiwidget-constrain-to-bounds)"
+  },
+  "mozilla": {
+   "file": "widget/nsIWidget.cpp",
+   "function": "DesktopIntPoint nsIWidget::ConstrainPositionToBounds(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "1722-1753",
+  "sha": "d7bd0067f352"
+ },
+ {
+  "id": "appwindow-saved-size",
+  "folder": "fingerprint/screen-window/popup-position",
+  "ours": {
+   "file": "gfx/thebes/StealthPopupArithmetic.cpp",
+   "marker": "STEALTH-MIRROR(appwindow-saved-size)"
+  },
+  "mozilla": {
+   "file": "xpfe/appshell/AppWindow.cpp",
+   "function": "void AppWindow::MaybeSavePersistentPositionAndSize(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "1897-1962",
+  "sha": "000cd6f35875"
+ },
+ {
+  "id": "appwindow-specified-size",
+  "folder": "fingerprint/screen-window/popup-position",
+  "ours": {
+   "file": "gfx/thebes/StealthPopupArithmetic.cpp",
+   "marker": "STEALTH-MIRROR(appwindow-specified-size)"
+  },
+  "mozilla": {
+   "file": "xpfe/appshell/AppWindow.cpp",
+   "function": "void AppWindow::SetSpecifiedSize(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "1245-1276",
+  "sha": "5fb41bad8dfe"
+ },
+ {
+  "id": "filepicker-done",
+  "folder": "automation/juggler",
+  "ours": {
+   "file": "juggler/content/PageAgent.js",
+   "marker": "STEALTH-MIRROR(filepicker-done)"
+  },
+  "mozilla": {
+   "file": "dom/html/HTMLInputElement.cpp",
+   "function": "HTMLInputElement::nsFilePickerShownCallback::Done(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "450-614",
+  "sha": "5a7db992abfb"
+ },
+ {
+  "id": "initializefamily-cmaps",
+  "folder": "fingerprint/fonts/bundle",
+  "ours": {
+   "file": "gfx/thebes/StealthBundleFontList.cpp",
+   "marker": "STEALTH-MIRROR(initializefamily-cmaps)"
+  },
+  "mozilla": {
+   "file": "gfx/thebes/gfxPlatformFontList.cpp",
+   "function": "bool gfxPlatformFontList::InitializeFamily(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "1953-2009",
+  "sha": "05abcd5677f1"
+ },
+ {
+  "id": "point-rounding-from-app-units",
+  "folder": "fingerprint/screen-window/geometry",
+  "ours": {
+   "file": "layout/generic/StealthSnapOffset.h",
+   "marker": "STEALTH-MIRROR(point-rounding-from-app-units)"
+  },
+  "mozilla": {
+   "file": "layout/base/Units.h",
+   "function": "static LayoutDeviceIntPoint FromAppUnitsRounded(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "489-494",
+  "sha": "cf31c3e27289"
+ },
+ {
+  "id": "gfxinfo-display-connection",
+  "folder": "fingerprint/webgl/graphics-status",
+  "ours": {
+   "file": "gfx/thebes/StealthGfxFeatureStatus.cpp",
+   "marker": "STEALTH-MIRROR(gfxinfo-display-connection)"
+  },
+  "mozilla": {
+   "file": "widget/gtk/GfxInfo.cpp",
+   "function": "void GfxInfo::GetData(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "243-644",
+  "sha": "5cdf83f12041"
+ },
+ {
+  "id": "resourcecache-clear-namespace",
+  "folder": "platform/webrender-memory",
+  "ours": {
+   "file": "gfx/wr/webrender/src/render_backend/stealth_shared_fonts.rs",
+   "marker": "STEALTH-MIRROR(resourcecache-clear-namespace)"
+  },
+  "mozilla": {
+   "file": "gfx/wr/webrender/src/resource_cache.rs",
+   "function": "pub fn clear_namespace(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "1920-1953",
+  "sha": "08aad1c3ceff"
+ },
+ {
+  "id": "speculative-connect-attributes",
+  "folder": "network/doh",
+  "ours": {
+   "file": "netwerk/protocol/http/StealthConnectTarget.cpp",
+   "marker": "STEALTH-MIRROR(speculative-connect-attributes)"
+  },
+  "mozilla": {
+   "file": "netwerk/protocol/http/nsHttpHandler.cpp",
+   "function": "nsresult nsHttpHandler::SpeculativeConnectInternal(",
+   "from": "nsCOMPtr<nsILoadContext> loadContext = do_GetInterface(aCallbacks); OriginAttributes originAttributes;",
+   "to": "nsAutoCString scheme;"
+  },
+  "lines_at_tag": "2494-2523",
+  "sha": "c98371d7b045"
+ },
+ {
+  "id": "speculative-connect-info",
+  "folder": "network/doh",
+  "ours": {
+   "file": "netwerk/protocol/http/StealthConnectTarget.cpp",
+   "marker": "STEALTH-MIRROR(speculative-connect-info)"
+  },
+  "mozilla": {
+   "file": "netwerk/protocol/http/nsHttpHandler.cpp",
+   "function": "nsresult nsHttpHandler::SpeculativeConnectInternal(",
+   "from": "nsAutoCString host;",
+   "to": "if (mDebugObservations) {"
+  },
+  "lines_at_tag": "2542-2570",
+  "sha": "e5799db3ce07"
+ },
+ {
+  "id": "beginconnect-altsvc-conditions",
+  "folder": "network/doh",
+  "ours": {
+   "file": "netwerk/protocol/http/StealthConnectTarget.cpp",
+   "marker": "STEALTH-MIRROR(beginconnect-altsvc-conditions)"
+  },
+  "mozilla": {
+   "file": "netwerk/protocol/http/nsHttpChannel.cpp",
+   "function": "nsresult nsHttpChannel::BeginConnect(",
+   "from": "bool http2Allowed = !gHttpHandler->IsHttp2Excluded(connInfo);",
+   "to": "if (!(mLoadFlags & LOAD_ANONYMOUS) && !mPrivateBrowsing) {"
+  },
+  "lines_at_tag": "8251-8269",
+  "sha": "a19518ce4d12"
+ },
+ {
+  "id": "ice-proxy-config",
+  "folder": "network/doh",
+  "ours": {
+   "file": "dom/media/webrtc/transport/StealthIceResolverContext.cpp",
+   "marker": "STEALTH-MIRROR(ice-proxy-config)"
+  },
+  "mozilla": {
+   "file": "dom/media/webrtc/jsapi/PeerConnectionImpl.cpp",
+   "function": "std::unique_ptr<NrSocketProxyConfig> PeerConnectionImpl::GetProxyConfig(",
+   "from": "TabId id = browserChild->GetTabId();",
+   "to": null
+  },
+  "lines_at_tag": "4911-4926",
+  "sha": "ec228d4179c3"
+ },
+ {
+  "id": "download-saver-setup",
+  "folder": "automation/downloads",
+  "ours": {
+   "file": "uriloader/exthandler/StealthDownloadIntercept.cpp",
+   "marker": "STEALTH-MIRROR(download-saver-setup)"
+  },
+  "mozilla": {
+   "file": "uriloader/exthandler/nsExternalHelperAppService.cpp",
+   "function": "nsresult nsExternalAppHandler::SetUpTempFile(",
+   "from": "MOZ_ASSERT(!mSaver,",
+   "to": null
+  },
+  "lines_at_tag": "1572-1594",
+  "sha": "bbb33b208cc7"
+ },
+ {
+  "id": "download-channel-prep",
+  "folder": "automation/downloads",
+  "ours": {
+   "file": "uriloader/exthandler/StealthDownloadIntercept.cpp",
+   "marker": "STEALTH-MIRROR(download-channel-prep)"
+  },
+  "mozilla": {
+   "file": "uriloader/exthandler/nsExternalHelperAppService.cpp",
+   "function": "NS_IMETHODIMP nsExternalAppHandler::OnStartRequest(",
+   "from": "nsCOMPtr<nsIHttpChannelInternal> httpInternal = do_QueryInterface(aChannel);",
+   "to": "bool alwaysAsk = true;"
+  },
+  "lines_at_tag": "1789-1800",
+  "sha": "4ebcd894951e"
+ },
+ {
+  "id": "proxy-get-tail",
+  "folder": "automation/hybrid-xrays",
+  "ours": {
+   "file": "js/xpconnect/wrappers/StealthHybridXray.cpp",
+   "marker": "STEALTH-MIRROR(proxy-get-tail)"
+  },
+  "mozilla": {
+   "file": "js/xpconnect/src/Sandbox.cpp",
+   "function": "bool SandboxProxyHandler::get(",
+   "from": "desc->assertComplete();",
+   "to": null
+  },
+  "lines_at_tag": "905-923",
+  "sha": "8c9a02e81790"
+ },
+ {
+  "id": "buildplatformhtml",
+  "folder": "fingerprint/js-surface/clipboard-html",
+  "ours": {
+   "file": "widget/gtk/StealthHtmlClipboard.cpp",
+   "marker": "STEALTH-MIRROR(buildplatformhtml)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsDataObj.cpp",
+   "function": "nsresult nsDataObj ::BuildPlatformHTML(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "2127-2229",
+  "sha": "e7513aa09cff"
+ },
+ {
+  "id": "readfacenames-table",
+  "folder": "fingerprint/fonts/bundle",
+  "ours": {
+   "file": "gfx/thebes/StealthBundleFontList.cpp",
+   "marker": "STEALTH-MIRROR(readfacenames-table)"
+  },
+  "mozilla": {
+   "file": "gfx/thebes/gfxDWriteFontList.cpp",
+   "function": "void gfxDWriteFontList::ReadFaceNamesForFamily(",
+   "from": "AutoTArray<nsCString, 4> otherFamilyNames;",
+   "to": "dwFontFace->ReleaseFontTable(context);"
+  },
+  "why": "lines_at_tag e sha li scrive tools/mirrors.py --accept",
+  "lines_at_tag": "1611-1643",
+  "sha": "21349393d30a"
+ },
+ {
+  "id": "designmetrics-subpixel",
+  "folder": "fingerprint/fonts/metrics",
+  "ours": {
+   "file": "gfx/thebes/StealthDesignMetrics.h",
+   "marker": "STEALTH-MIRROR(designmetrics-subpixel)"
+  },
+  "mozilla": {
+   "file": "gfx/thebes/gfxDWriteFonts.cpp",
+   "function": "void gfxDWriteFont::ComputeMetrics",
+   "from": "if ((anAAOption == gfxFont::kAntialiasDefault && UsingClearType() &&",
+   "to": "gfxDWriteFontEntry* fe = static_cast<gfxDWriteFontEntry*>(mFontEntry.get());"
+  },
+  "lines_at_tag": "374-382",
+  "sha": "4bd8fb77ace6",
+  "why": "sha calcolato con tools/mirrors.py di e78-gruppo-3"
+ },
+ {
+  "id": "designmetrics-avecharwidth",
+  "folder": "fingerprint/fonts/metrics",
+  "ours": {
+   "file": "gfx/thebes/StealthDesignMetrics.h",
+   "marker": "STEALTH-MIRROR(designmetrics-avecharwidth)"
+  },
+  "mozilla": {
+   "file": "gfx/thebes/gfxDWriteFonts.cpp",
+   "function": "void gfxDWriteFont::ComputeMetrics",
+   "from": "if (mUseSubpixelPositions) {",
+   "to": "mMetrics.zeroWidth = GetCharAdvance('0');"
+  },
+  "lines_at_tag": "437-460",
+  "sha": "f501615cbd1c",
+  "why": "sha calcolato con tools/mirrors.py di e78-gruppo-3"
+ },
+ {
+  "id": "debugger-track-debuggee",
+  "folder": "fingerprint/js-surface/debugger",
+  "ours": {
+   "file": "js/src/debugger/StealthDebugger.h",
+   "marker": "STEALTH-MIRROR(debugger-track-debuggee)"
+  },
+  "mozilla": {
+   "file": "js/src/debugger/Debugger.cpp",
+   "function": "bool Debugger::addDebuggeeGlobal(",
+   "from": "if (!debuggees.put(global))",
+   "to": "if (trackingAllocationSites) { Debugger::addAllocationsTracking(cx, global);"
+  },
+  "lines_at_tag": "5108-5125",
+  "sha": "c392c9b0519e"
+ },
+ {
+  "id": "stack-frame-subsumes",
+  "folder": "fingerprint/js-surface/stack-frames",
+  "ours": {
+   "file": "js/src/vm/StealthStackPrincipal.h",
+   "marker": "STEALTH-MIRROR(stack-frame-subsumes)"
+  },
+  "mozilla": {
+   "file": "js/src/vm/SavedStacks.cpp",
+   "function": "static bool SavedFrameSubsumedByPrincipals(",
+   "from": "auto subsumes = cx->runtime()->securityCallbacks->subsumes;",
+   "to": "MOZ_ASSERT(!ReconstructedSavedFramePrincipals::is(principals));"
+  },
+  "lines_at_tag": "621-624",
+  "sha": "5ef8b26ed872"
+ },
+ {
+  "id": "webrtc-tcp-proxy-channel",
+  "folder": "network/proxy-udp",
+  "ours": {
+   "file": "netwerk/ipc/StealthDocumentChannel.cpp",
+   "marker": "STEALTH-MIRROR(webrtc-tcp-proxy-channel)"
+  },
+  "mozilla": {
+   "file": "dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp",
+   "function": "nsresult WebrtcTCPSocket::OpenWithHttpProxy(",
+   "from": "rv = ipc::LoadInfoArgsToLoadInfo(",
+   "to": "nsIContentPolicy::TYPE_PROXIED_WEBRTC_MEDIA"
+  },
+  "lines_at_tag": "409-431",
+  "sha": "72a0feba5eb2"
+ },
+ {
+  "id": "hybrid-content-lookup",
+  "folder": "automation/hybrid-xrays",
+  "ours": {
+   "file": "js/xpconnect/wrappers/StealthHybridXray.cpp",
+   "marker": "STEALTH-MIRROR(hybrid-content-lookup)"
+  },
+  "mozilla": {
+   "file": "js/xpconnect/wrappers/XrayWrapper.cpp",
+   "function": "bool JSXrayTraits::getOwnPropertyFromWrapperIfSafe(",
+   "from": "JSAutoRealm ar(cx, target);",
+   "to": "if (!getOwnPropertyFromTargetIfSafe("
+  },
+  "lines_at_tag": "294-298",
+  "sha": "e5cf61c9b05d"
+ },
+ {
+  "id": "hybrid-xray-overrides",
+  "folder": "automation/hybrid-xrays",
+  "ours": {
+   "file": "js/xpconnect/wrappers/StealthHybridXray.h",
+   "marker": "STEALTH-MIRROR(hybrid-xray-overrides)"
+  },
+  "mozilla": {
+   "file": "js/xpconnect/wrappers/XrayWrapper.h",
+   "function": "constexpr explicit XrayWrapper(",
+   "from": null,
+   "to": null,
+   "through": "void ForEachXrayExpandoObject("
+  },
+  "lines_at_tag": "382-496",
+  "sha": "56d795ac4370"
+ },
+ {
+  "id": "juggler-input-widget",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthJugglerInput.h",
+   "marker": "STEALTH-MIRROR(juggler-input-widget)"
+  },
+  "mozilla": {
+   "file": "dom/base/nsDOMWindowUtils.cpp",
+   "function": "nsDOMWindowUtils::SendWheelEvent(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "721-829",
+  "sha": "f16efa52613a"
+ },
+ {
+  "id": "gfx-feature-table",
+  "folder": "fingerprint/webgl/graphics-status",
+  "ours": {
+   "file": "gfx/thebes/StealthGfxFeatureStatus.cpp",
+   "marker": "STEALTH-MIRROR(gfx-feature-table)"
+  },
+  "mozilla": {
+   "file": "widget/GfxInfoBase.cpp",
+   "function": "static const char* GetPrefNameForFeature(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "136-157",
+  "sha": "2618c8113d91"
+ },
+ {
+  "id": "bundle-table-blob",
+  "folder": "fingerprint/fonts/bundle",
+  "ours": {
+   "file": "gfx/thebes/StealthBundleFontList.cpp",
+   "marker": "STEALTH-MIRROR(bundle-table-blob)"
+  },
+  "mozilla": {
+   "file": "gfx/thebes/gfxFontUtils.cpp",
+   "function": "hb_blob_t* gfxFontUtils::GetTableFromFontData(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "1099-1108",
+  "sha": "872adf67a11b"
+ },
+ {
+  "id": "bundle-face-names",
+  "folder": "fingerprint/fonts/bundle",
+  "ours": {
+   "file": "gfx/thebes/StealthBundleFontList.cpp",
+   "marker": "STEALTH-MIRROR(bundle-face-names)"
+  },
+  "mozilla": {
+   "file": "gfx/thebes/gfxDWriteFontList.cpp",
+   "function": "void gfxDWriteFontList::ReadFaceNamesForFamily(",
+   "from": "fontlist::FontList* list = SharedFontList();",
+   "to": "MOZ_SEH_TRY"
+  },
+  "lines_at_tag": "1578-1581",
+  "sha": "42fc1032f7c2"
+ },
+ {
+  "id": "security-state-classes",
+  "folder": "stillborn/security-state",
+  "ours": {
+   "file": "security/manager/ssl/stealth/StealthSecurityState.sys.mjs",
+   "marker": "STEALTH-MIRROR(security-state-classes)"
+  },
+  "mozilla": {
+   "file": "security/manager/ssl/RemoteSecuritySettings.sys.mjs",
+   "function": "function bytesToString(",
+   "from": null,
+   "to": null,
+   "through": "function setRevocations("
+  },
+  "lines_at_tag": "61-107",
+  "sha": "221621908fb5"
+ },
+ {
+  "id": "playready-key-systems",
+  "folder": "fingerprint/media/key-systems",
+  "ours": {
+   "file": "dom/media/eme/StealthPlayReadyNames.h",
+   "marker": "STEALTH-MIRROR(playready-key-systems)"
+  },
+  "mozilla": {
+   "file": "dom/media/eme/EMEUtils.cpp",
+   "function": "bool IsPlayReadyKeySystemAndSupported(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "64-71",
+  "sha": "039fabb4f59d"
+ },
+ {
+  "id": "windows-font-prefs",
+  "folder": "fingerprint/fonts/font-list",
+  "ours": {
+   "file": "modules/libpref/init/StealthWindowsFontPrefs.js",
+   "marker": "STEALTH-MIRROR(windows-font-prefs)",
+   "regenerate": "python -I scripts/gen_windows_font_prefs.py <retail install dir> <source tree>"
+  },
+  "mozilla": {
+   "file": "modules/libpref/init/all.js",
+   "data": [
+    {
+     "from": "// All prefs of default font should be \"auto\".",
+     "to": "// Some CJK fonts have bad underline offset"
+    },
+    {
+     "from": "// Default font types and sizes by locale",
+     "to": "// ClearType tuning parameters for directwrite."
+    }
+   ],
+   "linux": {
+    "from": "#if !defined(ANDROID) && !defined(XP_MACOSX) && defined(XP_UNIX)",
+    "to": "#endif // !ANDROID && !XP_MACOSX && XP_UNIX"
+   },
+   "prefs": [
+    "font.name.",
+    "font.name-list.",
+    "font.default.",
+    "font.size.",
+    "font.minimum-size."
+   ]
+  },
+  "lines_at_tag": "1573-1721,1906-2194",
+  "sha": "5602c3d15f0c"
+ },
+ {
+  "id": "webgpu-stage-limits",
+  "folder": "fingerprint/webgpu/adapter-declaration",
+  "ours": {
+   "file": "gfx/wgpu_bindings/src/stealth_webgpu_adapter.rs",
+   "marker": "STEALTH-MIRROR(webgpu-stage-limits)"
+  },
+  "mozilla": {
+   "file": "third_party/rust/wgpu-core/src/instance.rs",
+   "function": "fn normalize_max_resource_per_shader_stage_limits(",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "1437-1482",
+  "sha": "035630059d7d"
+ },
+ {
+  "id": "lastmousemove",
+  "folder": "automation/input",
+  "ours": {
+   "file": "dom/base/StealthLastMouseMove.h",
+   "marker": "STEALTH-MIRROR(lastmousemove)"
+  },
+  "mozilla": {
+   "file": "widget/windows/nsWindow.cpp",
+   "function": "class nsWindow::LastMouseMoveData {",
+   "from": null,
+   "to": null
+  },
+  "lines_at_tag": "436-456",
+  "sha": "596385b7a80b"
  }
 ]

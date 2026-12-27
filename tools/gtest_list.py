@@ -4,6 +4,14 @@ tools/gtest-suites.json lists the suites, sorted, one record each:
 
     {"suite": "StealthGLMultisample", "windows_only": false, "linux_only": false}
 
+and, for a suite built on both platforms in which some test is built on one only, the two optional keys that name those tests (their names without the suite,
+sorted, a name in one list only, a key only when its list is not empty):
+
+    {"suite": "StealthWebGPUInstanceEnv", "windows_only": false, "linux_only": false, "windows_only_tests": ["TheHostsVariablesDoNotReachTheInstance"]}
+
+`windows_only_tests` are the tests no Linux leg has, `linux_only_tests` the tests no Windows leg has. They come from `built_platforms`, over every test of
+the series (not only the ones a HOOKS.json names), and gtest_run.py serves them as its NOT_ON_TESTS: no table is written by hand.
+
 A suite is ours when one of its tests is written by the series: a TEST, TEST_F or TEST_P in a file under a SERIES folder's src/ (a file the series
 adds), or in a line a folder's hooks.patch adds to a Mozilla file. No name prefix is looked at. The list does not depend on the HOOKS.json files.
 
@@ -16,7 +24,7 @@ unless one of these keeps it out; a condition this file cannot read keeps the te
   * the directories above it: the moz.build of each parent lists the directory in a DIRS or TEST_DIRS, and that line is under a platform condition
     of its own (toolkit/xre/moz.build builds dllservices, hence its gtests, on Windows only). Those moz.build files are Mozilla's: they are read from
     the tree the series writes (`tree`, a reader of the Firefox source at UPSTREAM.json's exported_tree, see `git_tree`). Without a tree only the
-    first two are read, and `problems` then accepts a record that is narrower than they say.
+    first two are read, and `problems` then accepts a record that is narrower than they say: a suite or a test it marks as built on fewer platforms.
 
 A folder may hold a CLOSED.json instead of its src/ files (tools/closed.py): its `gtest_suites` rows are the suites of a directory whose files are
 private, derived from them by `closed_rows` when the directory was pinned. `suites` lists those rows, so the file keeps a suite whose sources are
@@ -24,14 +32,15 @@ closed. `problems` derives them again from the directory of every entry it is gi
 saying once per entry that it did not verify them.
 
     built_platforms(root, tree) -> dict       (suite, name) -> the platforms that build the test, the one formula `suites` applies
-    suites(root, tree)    -> list[dict]       the records, from the series at `root`
+    suites(root, tree)    -> list[dict]       the records, from the series at `root`, with `windows_only_tests` and `linux_only_tests` where a suite needs them
     render(rows)          -> str              the bytes of the file
     write(root, tree)     -> str              writes tools/gtest-suites.json, returns one line saying what it holds
     closed_rows(dest, directory) -> list[dict] the rows of the suites the files of a closed directory define, as if they were src/<dest> of a folder
     problems(root, tree, closed_dirs) -> list[Failure]
                                               what `check` reports: a suite defined in the source and missing from the file, a suite the file lists
-                                              that no source defines, a platform the moz.build files contradict, a file that is not what `write`
-                                              writes, pinned rows that differ from the rows of the closed directory given in `closed_dirs`
+                                              that no source defines, a platform or a one-platform test list the sources contradict, a record that is
+                                              not of the shape above, a file that is not what `write` writes, pinned rows that differ from the rows of
+                                              the closed directory given in `closed_dirs`
     git_tree(source, tree) -> reader | None   `read(path)` is the text of `path` in `tree` of the Firefox repository at `source`, None if it has none
 """
 from __future__ import annotations
@@ -81,6 +90,9 @@ PATCH_FILE = re.compile(r"^diff --git a/(\S+) b/")
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@ ?(.*)$")
 CLOSED_TEST = "*"       # the test name of a suite a CLOSED.json lists: its tests are not read here, only the suite and its platforms
 CLOSED_FOLDER = "closed"
+ROW_KEYS = {"suite", "windows_only", "linux_only"}
+#: The platform that builds a test and no other -> the key of the record that lists it. The tests of the other platform's list are the ones this one lacks.
+ONLY_KEYS = {"windows": "windows_only_tests", "linux": "linux_only_tests"}
 
 
 def _not(v):
@@ -333,6 +345,16 @@ def _lists_dir(lines: list, n: int) -> bool:
     return False
 
 
+def _listed_by_toolkit(lines: list, name: str):
+    """widget/moz.build lists the directory of each toolkit as `DIRS += [toolkit]`: the platforms whose toolkit is `name` when such a statement
+    lists it, None when `name` is no toolkit or the file has no such statement."""
+    built = {p for p, toolkit in CONFIG_VALUES["MOZ_WIDGET_TOOLKIT"].items() if toolkit == name}
+    if not built or 'toolkit = CONFIG["MOZ_WIDGET_TOOLKIT"]' not in "\n".join(lines):
+        return None
+    places = [n for n, line in enumerate(lines) if re.search(r"\[\s*toolkit\s*\]", line) and _lists_dir(lines, n)]
+    return built & set().union(*[_moz_platforms(lines, n) for n in places]) if places else None
+
+
 def git_tree(source, tree: str):
     """A reader over `tree` (a tree id) of the Firefox repository at `source`: read(path) is the text of the file, None when the tree has none.
     None when `source` does not hold the tree. Read only: `git show`."""
@@ -379,6 +401,10 @@ def directory_platforms(read, directory: str) -> set:
                       if re.search(r"""["']/?(?:%s)["']""" % re.escape(name if above else here), line) and _lists_dir(lines, n)]
             if places:
                 hit = (above, set().union(*[_moz_platforms(lines, n) for n in places]))
+                break
+            built = _listed_by_toolkit(lines, name)
+            if built is not None:
+                hit = (above, built)
                 break
         if hit is None:
             here = posixpath.dirname(here)       # not listed from above: the directory may be listed one level up
@@ -463,12 +489,24 @@ def built_platforms(root: Path, tree=None) -> dict:
 
 def suites(root: Path, tree=None) -> list:
     """The records of tools/gtest-suites.json: one per suite the series defines, sorted by suite name, each on the platforms where some test of it
-    is built (`built_platforms`). `tree` is a reader of the Firefox tree the series writes (`git_tree`); without it the moz.build files above a
-    directory are not seen."""
+    is built (`built_platforms`). A suite built on both platforms lists, under `windows_only_tests` and `linux_only_tests`, the tests built on one
+    of them only (from the same `built_platforms`, over every test of the series; a suite a CLOSED.json lists has none: its tests are not read here).
+    `tree` is a reader of the Firefox tree the series writes (`git_tree`); without it the moz.build files above a directory are not seen."""
     built = {}                    # suite -> platforms where some test of it is built
-    for (suite, _), platforms in built_platforms(root, tree).items():
+    only = {platform: {} for platform in PLATFORMS}      # platform -> suite -> the tests built on that platform and no other
+    for (suite, name), platforms in built_platforms(root, tree).items():
         built.setdefault(suite, set()).update(platforms)
-    return [{"suite": suite, "windows_only": built[suite] == {"windows"}, "linux_only": built[suite] == {"linux"}} for suite in sorted(built)]
+        if name != CLOSED_TEST and len(platforms) == 1:
+            only[next(iter(platforms))].setdefault(suite, set()).add(name)
+    rows = []
+    for suite in sorted(built):
+        row = {"suite": suite, "windows_only": built[suite] == {"windows"}, "linux_only": built[suite] == {"linux"}}
+        if not row["windows_only"] and not row["linux_only"]:
+            for platform in PLATFORMS:
+                if only[platform].get(suite):
+                    row[ONLY_KEYS[platform]] = sorted(only[platform][suite])
+        rows.append(row)
+    return rows
 
 
 def closed_rows(dest: str, directory) -> list:
@@ -493,11 +531,43 @@ def write(root: Path, tree=None) -> str:
     path = Path(root) / FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(render(rows).encode("utf-8"))
-    return "%s: %d suites (%d windows only, %d linux only)" % (FILE, len(rows), sum(r["windows_only"] for r in rows), sum(r["linux_only"] for r in rows))
+    return "%s: %d suites (%d windows only, %d linux only), %d tests built on one platform in a suite of both" % (
+        FILE, len(rows), sum(r["windows_only"] for r in rows), sum(r["linux_only"] for r in rows), sum(len(r.get(k, ())) for r in rows for k in ONLY_KEYS.values()))
 
 
 def _where(row: dict) -> set:
     return {"windows"} if row["windows_only"] else {"linux"} if row["linux_only"] else set(PLATFORMS)
+
+
+def _shaped(row) -> bool:
+    """A record of the file: the three keys, and the lists of the tests built on one platform only as the rule says (sorted, no duplicate, a name in one
+    list only, the lists only in a suite on both platforms, never empty)."""
+    if not isinstance(row, dict) or not ROW_KEYS <= set(row) or not set(row) <= ROW_KEYS | set(ONLY_KEYS.values()):
+        return False
+    if not isinstance(row["suite"], str) or not all(isinstance(row[k], bool) for k in ("windows_only", "linux_only")):
+        return False
+    lists = [row[k] for k in ONLY_KEYS.values() if k in row]
+    if lists and (row["windows_only"] or row["linux_only"]):
+        return False
+    for names in lists:
+        if not (isinstance(names, list) and names and all(isinstance(n, str) and n for n in names) and names == sorted(set(names))):
+            return False
+    return not (len(lists) == 2 and set(lists[0]) & set(lists[1]))
+
+
+def _tests_wrong(have: dict, want: dict, tests: dict, exact: bool) -> str:
+    """What is wrong with the one-platform test lists of a record of a suite built on both platforms, "" when nothing is. `want` is the record derived
+    from the sources, `tests` its test -> platforms. With the tree (`exact`) the lists are the derived ones. Without it a test may be listed as built on
+    fewer platforms than the sources say, never on more: a listed test must be built on its platform and defined in the suite, and a test the sources
+    build on one platform only cannot be left out of the lists (the record would say both)."""
+    if exact:
+        return "; ".join("%s lists %s, the sources say %s" % (key, have.get(key, []), want.get(key, [])) for key in ONLY_KEYS.values() if have.get(key, []) != want.get(key, []))
+    unknown = {platform: sorted(n for n in have.get(ONLY_KEYS[platform], ()) if platform not in tests.get(n, ())) for platform in PLATFORMS}
+    listed = {n for key in ONLY_KEYS.values() for n in have.get(key, ())}
+    unlisted = sorted(n for n, platforms in tests.items() if n != CLOSED_TEST and len(platforms) == 1 and n not in listed)
+    return "; ".join(
+        ["%s lists %s, which the sources do not build on %s" % (ONLY_KEYS[platform], names, platform) for platform, names in unknown.items() if names]
+        + (["%s are built on one platform only and no list of the record names them" % unlisted] if unlisted else []))
 
 
 def _name(platforms: set) -> str:
@@ -540,17 +610,21 @@ def problems(root: Path, tree=None, closed_dirs: dict | None = None) -> list:
     raw = path.read_bytes()
     try:
         rows = json.loads(raw.decode("utf-8"))
-        shaped = isinstance(rows, list) and all(isinstance(r, dict) and set(r) == {"suite", "windows_only", "linux_only"} for r in rows)
+        shaped = isinstance(rows, list) and all(_shaped(r) for r in rows)
     except ValueError:
         shaped = False
     if not shaped:
-        return [fail(FILE, "it is not a list of {suite, windows_only, linux_only} records", "do not edit it: " + again, RULE)]
+        return [fail(FILE, "it is not a list of {suite, windows_only, linux_only} records, each with at most the sorted lists windows_only_tests and linux_only_tests "
+                           "(a name in one list only, a list only in a suite on both platforms, and only when it is not empty)", "do not edit it: " + again, RULE)]
     rows_now = suites(root, tree)
     expected = {r["suite"]: r for r in rows_now}
     where = {}
     for (suite, _), places in sorted(definitions(root).items()):
         where.setdefault(suite, places[0][3])
     listed = {r["suite"]: r for r in rows}
+    built_tests = {}
+    for (suite, name), platforms in built_platforms(root, tree).items():
+        built_tests.setdefault(suite, {})[name] = platforms
     found = _closed_problems(root, closed_dirs)
     for suite in sorted(set(expected) - set(listed)):
         found.append(fail(FILE, "the suite %s is defined in %s and is not in the file" % (suite, where[suite]), again, RULE))
@@ -562,6 +636,10 @@ def problems(root: Path, tree=None, closed_dirs: dict | None = None) -> list:
         if wrong:
             found.append(fail(FILE, "the suite %s (%s) is marked %s and moz.build builds it on %s" % (suite, where[suite], _name(have), _name(want)),
                               "do not edit it: " + again, RULE))
+            continue
+        what = _tests_wrong(listed[suite], expected[suite], built_tests.get(suite, {}), tree is not None) if have == set(PLATFORMS) else ""
+        if what:
+            found.append(fail(FILE, "the suite %s (%s): %s" % (suite, where[suite], what), "do not edit it: " + again, RULE))
     if not found and raw != render(rows).encode("utf-8"):
         found.append(fail(FILE, "it is not laid out as `gtest-list --write` writes it (sorted, one record per suite, indent 1)", "do not edit it: " + again, RULE))
     if not found and tree is not None and rows != rows_now:

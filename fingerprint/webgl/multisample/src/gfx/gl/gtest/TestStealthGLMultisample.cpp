@@ -21,17 +21,25 @@ namespace mozilla::gl {
 
 constexpr char kSamplesPref[] = "webgl.msaa-samples";
 
-// The declaration decides, whatever renderer the host has.
+// The declaration decides, on the renderer Mozilla drops multisampling for.
 TEST(StealthGLMultisample, TheDeclaredSampleCountDecides)
 {
   auto restore = MakeScopeExit([] { Preferences::ClearUser(kSamplesPref); });
   Preferences::SetUint(kSamplesPref, 4);
-  EXPECT_TRUE(StealthDeclaredMultisample(true));
-  // Never more than the driver reports.
-  EXPECT_FALSE(StealthDeclaredMultisample(false));
+  EXPECT_TRUE(
+      StealthDeclaredMultisample(GLRenderer::MicrosoftBasicRenderDriver));
+  // Another renderer keeps what its driver reports: never more.
+  EXPECT_FALSE(StealthDeclaredMultisample(GLRenderer::Other));
+  std::bitset<size_t(GLFeature::EnumMax)> features;
+  StealthRestoreMultisample(features, GLRenderer::Other);
+  EXPECT_TRUE(features.none());
+  StealthRestoreMultisample(features, GLRenderer::MicrosoftBasicRenderDriver);
+  EXPECT_TRUE(features[size_t(GLFeature::framebuffer_multisample)]);
+  EXPECT_EQ(features.count(), 1u);
   // A declared 0: nothing to put back, Mozilla turns antialias off itself.
   Preferences::SetUint(kSamplesPref, 0);
-  EXPECT_FALSE(StealthDeclaredMultisample(true));
+  EXPECT_FALSE(
+      StealthDeclaredMultisample(GLRenderer::MicrosoftBasicRenderDriver));
 }
 
 #ifdef XP_WIN

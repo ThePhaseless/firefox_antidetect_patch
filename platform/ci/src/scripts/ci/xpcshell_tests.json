@@ -3,10 +3,13 @@
   "browser/components/tests/unit/test_stealth_launch_counter.js",
   "chrome/test/unit/test_stealth_branding_chrome_registry.js",
   "js/xpconnect/tests/unit/test_stealth_hybrid_xrays_options.js",
+  "netwerk/test/unit/test_stealth_speculative_connect_dns_strategy.js",
+  "netwerk/test/unit/test_stealth_system_proxy_is_off.js",
+  "netwerk/test/unit/test_stealth_tunnel_timings.js",
   "security/manager/ssl/stealth/test/test_stealth_generate_no_glean_init.js",
   "toolkit/components/url-classifier/tests/unit/test_stealth_hashcompleter_context.js",
   "toolkit/components/urlformatter/tests/unit/test_stealth_apikeys.js",
   "toolkit/components/urlformatter/tests/unit/test_stealth_apikeys_observer.js"
  ],
- "min_tests": 13
+ "min_tests": 19
 }

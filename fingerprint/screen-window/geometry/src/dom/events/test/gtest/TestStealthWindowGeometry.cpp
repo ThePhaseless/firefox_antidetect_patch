@@ -4,7 +4,7 @@
 
 // The declared window: its outer rect, client offset and chrome offset, and the
 // request that a declared-space moveTo/resizeTo stands for. Pure functions of
-// the gate (gfx/thebes/StealthDeclarationGate), fed the DECLARED values of the
+// the window arithmetic (gfx/thebes/StealthWindowArithmetic), fed the DECLARED values of the
 // window frame as inputs, with the retail measurements of Firefox 159.0 on
 // Windows 11 build 26100 as expected values (RetailCaptures,
 // WINDOW_GEOMETRY_POPUP_FRAME.csv and WINDOW_GEOMETRY_FRAME_EARLY.csv, run
@@ -14,12 +14,14 @@
 #include <iterator>
 
 #include "StealthDeclarationGate.h"
+#include "StealthTestWholeDeclaration.h"
 #include "Units.h"
 #include "gtest/gtest.h"
 #include "mozilla/Preferences.h"
 #include "mozilla/ScopeExit.h"
 #include "mozilla/widget/InitData.h"
 #include "nsCOMPtr.h"
+#include "nsTArray.h"
 #include "nsIWidget.h"
 
 using namespace mozilla;
@@ -29,7 +31,9 @@ namespace {
 const char* const kPrefs[] = {
     "zoom.stealth.fpp.hw_seed",           "zoom.stealth.screen.frame_border",
     "zoom.stealth.screen.maximized_ui",   "zoom.stealth.screen.popup_ui",
-    "zoom.stealth.screen.popup_client_top",
+    "zoom.stealth.screen.normal_ui",      "zoom.stealth.screen.compact_ui",
+    "zoom.stealth.screen.popup_client_top", "zoom.stealth.screen.min_track_width",
+    "zoom.stealth.screen.min_track_height",
 };
 
 }  // namespace
@@ -48,9 +52,7 @@ TEST(StealthWindowGeometry, TheEngineOffDeclaresNothing)
   }
   gfx::StealthDeclaredWindowState state;
   state.mRealOuter = LayoutDeviceIntSize(1280, 1024);
-  EXPECT_TRUE(gfx::StealthDeclaredWindowDimensionsNow(
-                  CSSToLayoutDeviceScale(1.0f), state)
-                  .isNothing());
+  EXPECT_TRUE(gfx::StealthDeclaredWindowDimensionsNow(state).isNothing());
 }
 
 // An out-of-process iframe that starts before the parent sent its dimensions
@@ -107,6 +109,38 @@ gfx::StealthWindowFrame FrameOf(const RetailFrame& aRetail) {
 }
 
 }  // namespace
+
+// A GTK window under the declared frame has no non-client border: the real
+// window goes to the declared client origin (StealthRealWindowOrigin), which
+// is the declared outer top-left plus the declared margin, (0, 0) for the
+// maximized window. At the 4 retail scales.
+TEST(StealthWindowGeometry, TheFramelessRealWindowGoesToTheDeclaredInnerOrigin)
+{
+  for (const RetailFrame& retail : kRetailFrames) {
+    SCOPED_TRACE(retail.mScale);
+    const gfx::StealthWindowFrame frame = FrameOf(retail);
+    const auto inner = [](const LayoutDeviceIntPoint& aOuter,
+                          const LayoutDeviceIntMargin& aMargin) {
+      return aOuter + LayoutDeviceIntPoint(aMargin.left, aMargin.top);
+    };
+    const LayoutDeviceIntPoint maximized =
+        gfx::StealthMaximizedWindowTopLeft(frame);
+    EXPECT_EQ(inner(maximized,
+                    gfx::StealthDeclaredMaximizedClientToWindowMargin(frame,
+                                                                      true)),
+              gfx::StealthDeclaredClientOrigin(frame, Nothing(), false));
+    EXPECT_EQ(gfx::StealthDeclaredClientOrigin(frame, Nothing(), false),
+              LayoutDeviceIntPoint(0, 0));
+    const LayoutDeviceIntPoint popup(100, 80);
+    EXPECT_EQ(
+        inner(popup, gfx::StealthDeclaredClientToWindowMargin(frame, false)),
+        gfx::StealthDeclaredClientOrigin(frame, Some(popup), false));
+    EXPECT_EQ(inner(maximized,
+                    gfx::StealthDeclaredMaximizedClientToWindowMargin(frame,
+                                                                      false)),
+              gfx::StealthDeclaredClientOrigin(frame, Some(maximized), false));
+  }
+}
 
 // The declared client origin of the top-level window, at the 4 scales: (0, 0)
 // for the maximized window, the popup's position plus (border, client top) for
@@ -209,7 +243,7 @@ struct RetailScale {
 
 const RetailScale kRetail[] = {
     {1.0f,
-     {8, 85, 72, 31},
+     {8, 85, 72, 31, 0, 0, 85, 73},
      LayoutDeviceIntRect(-8, -8, 1936, 1048),
      LayoutDeviceIntSize(500, 400),
      LayoutDeviceIntRect(4, 4, 516, 480),
@@ -217,7 +251,7 @@ const RetailScale kRetail[] = {
      LayoutDeviceIntRect(100, 80, 516, 480),
      LayoutDeviceIntPoint(108, 111)},
     {1.25f,
-     {9, 106, 89, 38},
+     {9, 106, 89, 38, 0, 0, 106, 91},
      LayoutDeviceIntRect(-9, -9, 1938, 1038),
      LayoutDeviceIntSize(625, 500),
      LayoutDeviceIntRect(4, 4, 643, 598),
@@ -225,7 +259,7 @@ const RetailScale kRetail[] = {
      LayoutDeviceIntRect(125, 100, 643, 598),
      LayoutDeviceIntPoint(134, 138)},
     {1.5f,
-     {11, 109, 106, 45},
+     {11, 109, 106, 45, 0, 0, 127, 109},
      LayoutDeviceIntRect(-11, -11, 1942, 1030),
      LayoutDeviceIntSize(750, 600),
      LayoutDeviceIntRect(4, 4, 772, 717),
@@ -233,7 +267,7 @@ const RetailScale kRetail[] = {
      LayoutDeviceIntRect(150, 120, 772, 717),
      LayoutDeviceIntPoint(161, 165)},
     {2.0f,
-     {13, 146, 140, 58},
+     {13, 146, 140, 58, 0, 0, 170, 146},
      LayoutDeviceIntRect(-13, -13, 1626, 1130),
      LayoutDeviceIntSize(1000, 799),
      LayoutDeviceIntRect(4, 4, 1026, 952),
@@ -426,6 +460,39 @@ TEST(StealthWindowGeometry, FullscreenIsTheDeclaredScreen)
       EXPECT_EQ(d.mChromeOffset, LayoutDeviceIntPoint(0, 0));
     }
   }
+}
+
+// Fullscreen at 175% of a 1600x1200 screen: the window is the declared device
+// screen, 1600x1200 (RetailCaptures r14 dpr1.75/1600x1200/a, fullscreen_max_in:
+// window_rect [0, 0, 1600, 1200]; the page reads 907x680). This is the function
+// StealthDeclaredWindowDimensionsNow hands the declared screen to
+// (StealthDeclaredScreenValues.cpp, StealthDeclaredScreenDeviceRect()->Size()).
+// The old Now passed it the CSS screen times the nominal scale, 907 x 1.75 =
+// 1587 and 680 x 1.75 = 1190, so a window declared 1587x1190. This function
+// itself was not wrong and its signature is the same on the old code, so this
+// test holds the contract Now now feeds (a device screen, never CSS x scale)
+// and does not fail on the old code. The two tests at the end of this file
+// read Now on the whole declaration (Gate StealthAssertDeclarationsComplete).
+// The 1587x1190 is not reachable through Now on the old code: its gate asks
+// the CSS screen times the nominal scale to be the work area (907 x 1.75 is
+// 1587, not 1600) and refuses that declaration, so the 175% test stops there
+// (run 50696491381, crash in StealthAssertDeclarationsComplete); the 150% test
+// is red on the old code by the value of the rect (2561).
+// The frame is the one of the 175% stagger cell (r14 a); the maximized rect is
+// not read in fullscreen.
+TEST(StealthWindowGeometry, FullscreenAt175IsTheDeclaredDeviceScreenNot1587x1190)
+{
+  const gfx::StealthWindowFrame frame{12, 1, 124, 52};
+  const LayoutDeviceIntRect maximized(-12, -12, 1624, 1140);
+  gfx::StealthDeclaredWindowState state;
+  state.mFullscreen = true;
+  state.mTopInner = LayoutDeviceIntSize(1600, 1200);
+  state.mRealOuter = LayoutDeviceIntSize(1280, 1024);
+  const gfx::StealthDeclaredDimensions d = gfx::StealthDeclaredWindowDimensions(
+      frame, maximized, LayoutDeviceIntSize(1600, 1200), state);
+  EXPECT_EQ(d.mRect, LayoutDeviceIntRect(0, 0, 1600, 1200));
+  EXPECT_EQ(d.mClientOffset, LayoutDeviceIntPoint(0, 0));
+  EXPECT_EQ(d.mChromeOffset, LayoutDeviceIntPoint(0, 0));
 }
 
 // An out-of-process frame: the rect and the client offset are the top's, and
@@ -651,7 +718,11 @@ TEST(StealthWindowGeometry, TheStoredMainWindowIsTheMeasuredStoreAtTheFourScales
       "zoom.stealth.screen.frame_border",
       "zoom.stealth.screen.maximized_ui",
       "zoom.stealth.screen.popup_ui",
+      "zoom.stealth.screen.normal_ui",
+      "zoom.stealth.screen.compact_ui",
       "zoom.stealth.screen.popup_client_top",
+      "zoom.stealth.screen.min_track_width",
+      "zoom.stealth.screen.min_track_height",
       "zoom.stealth.screen.avail_device_width",
       "zoom.stealth.screen.avail_device_height",
       "layout.css.devPixelsPerPx",
@@ -678,8 +749,12 @@ TEST(StealthWindowGeometry, TheStoredMainWindowIsTheMeasuredStoreAtTheFourScales
     Preferences::SetInt("zoom.stealth.screen.frame_border", f.mBorder);
     Preferences::SetInt("zoom.stealth.screen.maximized_ui", f.mMaximizedUi);
     Preferences::SetInt("zoom.stealth.screen.popup_ui", f.mPopupUi);
+    Preferences::SetInt("zoom.stealth.screen.normal_ui", f.mNormalUi);
+    Preferences::SetInt("zoom.stealth.screen.compact_ui", f.mCompactUi);
     Preferences::SetInt("zoom.stealth.screen.popup_client_top",
                         f.mPopupClientTop);
+    Preferences::SetInt("zoom.stealth.screen.min_track_width", 136);
+    Preferences::SetInt("zoom.stealth.screen.min_track_height", 39);
     Preferences::SetInt("zoom.stealth.screen.avail_device_width",
                         availDevice[i].width);
     Preferences::SetInt("zoom.stealth.screen.avail_device_height",
@@ -692,6 +767,53 @@ TEST(StealthWindowGeometry, TheStoredMainWindowIsTheMeasuredStoreAtTheFourScales
     EXPECT_EQ(stored->mScreenX, 4);
     EXPECT_EQ(stored->mScreenY, 4);
   }
+}
+
+// The same store at 175%, on the 1600x1200 device screen of capture r14 with a
+// work area of 1600x1116 (a page reads 907x632 CSS pixels of it, not the
+// 914x638 of a division by 1.75): the attribute is 0.9 x that, the window is
+// sized and stored at the scale the page lives at (60 / 34), and the store
+// reads 831x575, the window that every popup of the capture is born with
+// (1466x1015 device pixels, RetailCaptures r14 dpr1.75/1600x1200/a, popup_sizes
+// height=400 and left=100,top=100).
+TEST(StealthWindowGeometry, TheStoredMainWindowAtScale175IsThePopupsBornWindow)
+{
+  const char* const prefs[] = {
+      "zoom.stealth.fpp.hw_seed",
+      "zoom.stealth.screen.frame_border",
+      "zoom.stealth.screen.maximized_ui",
+      "zoom.stealth.screen.popup_ui",
+      "zoom.stealth.screen.normal_ui",
+      "zoom.stealth.screen.compact_ui",
+      "zoom.stealth.screen.popup_client_top",
+      "zoom.stealth.screen.min_track_width",
+      "zoom.stealth.screen.min_track_height",
+      "zoom.stealth.screen.avail_device_width",
+      "zoom.stealth.screen.avail_device_height",
+      "layout.css.devPixelsPerPx",
+  };
+  auto restore = MakeScopeExit([&] {
+    for (const char* pref : prefs) {
+      Preferences::ClearUser(pref);
+    }
+  });
+  Preferences::SetInt("zoom.stealth.fpp.hw_seed", 7);
+  Preferences::SetInt("zoom.stealth.screen.frame_border", 12);
+  Preferences::SetInt("zoom.stealth.screen.maximized_ui", 128);
+  Preferences::SetInt("zoom.stealth.screen.popup_ui", 124);
+  Preferences::SetInt("zoom.stealth.screen.normal_ui", 149);
+  Preferences::SetInt("zoom.stealth.screen.compact_ui", 128);
+  Preferences::SetInt("zoom.stealth.screen.popup_client_top", 52);
+  Preferences::SetInt("zoom.stealth.screen.min_track_width", 232);
+  Preferences::SetInt("zoom.stealth.screen.min_track_height", 64);
+  Preferences::SetInt("zoom.stealth.screen.avail_device_width", 1600);
+  Preferences::SetInt("zoom.stealth.screen.avail_device_height", 1116);
+  Preferences::SetFloat("layout.css.devPixelsPerPx", 1.75f);
+  const Maybe<gfx::StealthStoredWindow> stored = gfx::StealthStoredMainWindow();
+  ASSERT_TRUE(stored.isSome());
+  EXPECT_EQ(stored->mOuter, CSSIntSize(831, 575));
+  EXPECT_EQ(stored->mScreenX, 4);
+  EXPECT_EQ(stored->mScreenY, 4);
 }
 
 TEST(StealthWindowGeometry, PopupWithLeftAndTopIsClampedIntoTheWorkArea)
@@ -991,20 +1113,253 @@ TEST(StealthWindowGeometry, PopupOuterSizeIsBornFromTheSizingArithmeticAtTheFour
   }
 }
 
-// A scale outside the four measured: the arithmetic's value, not a measurement
-// (the frame is the declared one at 175%: border 12, client top 52, popup UI
-// 124; a 1920x1000 device work area is 1097x571 CSS).
-TEST(StealthWindowGeometry, PopupOuterSizeAtScale175IsTheArithmeticsValue)
+// 175%, a scale whose app units per device pixel are rounded (60 / 1.75 = 34.3,
+// so apd is 34 and a window is sized at 60 / 34 = 1.7647, never at 1.75): the
+// windows that retail Firefox 159 on Windows 11 makes of window.open at a
+// 1600x1200 device screen with a 1600x1116 work area (RetailCaptures, branch
+// capture/window-geometry-r14-20261220, captures/firefox-159.0/github-runner/
+// 2026-12-20-window-geometry-r14/dpr1.75/1600x1200/a/raw.json: popup_sizes,
+// popup_pos, popup_second). The frame is the one the same cells show: border
+// 12 (window_rect left -12 when maximized, client_origin x 16 at x 4), client
+// top 52 (client_origin y 56 at y 4) and popup UI 124 (mozInnerScreenY 72.53
+// CSS pixels x 1.7647 = 128, less the 4 of the window's top). The expected
+// values are the native window_rect (device pixels) of each cell, and the
+// outerWidth x outerHeight the page reads of it.
+namespace {
+
+struct Cell175 {
+  const char* mFeatures;
+  Maybe<int32_t> mWidth;   // inner, CSS pixels
+  Maybe<int32_t> mHeight;
+  Maybe<int32_t> mLeft;    // device pixels, as CalcSizeSpec made them
+  Maybe<int32_t> mTop;
+  LayoutDeviceIntRect mWindow;  // window_rect of the cell: x, y, width, height
+  CSSIntSize mOuterCss;         // outerWidth, outerHeight
+};
+
+const Cell175 kCells175[] = {
+    {"width=500,height=400", Some(500), Some(400), Nothing(), Nothing(),
+     LayoutDeviceIntRect(4, 4, 906, 842), CSSIntSize(513, 477)},
+    {"width=300,height=200", Some(300), Some(200), Nothing(), Nothing(),
+     LayoutDeviceIntRect(4, 4, 553, 489), CSSIntSize(313, 277)},
+    {"width=500", Some(500), Nothing(), Nothing(), Nothing(),
+     LayoutDeviceIntRect(4, 4, 907, 1015), CSSIntSize(514, 575)},
+    {"height=400", Nothing(), Some(400), Nothing(), Nothing(),
+     LayoutDeviceIntRect(4, 4, 1466, 842), CSSIntSize(831, 477)},
+    // 600 + the chrome of 77 is more than the work area, 637.7 CSS pixels
+    // (1116 / 1.75, not the 632 a page reads): the content is cut to the 560
+    // that is left, the window is 1124 tall and, as asked for 677 CSS pixels
+    // (1185 device pixels), it is put at the top of the work area.
+    {"width=800,height=600", Some(800), Some(600), Nothing(), Nothing(),
+     LayoutDeviceIntRect(4, 0, 1436, 1124), CSSIntSize(814, 637)},
+    // left=100,top=100 are 176 device pixels (100 x 1.7647); the stored window
+    // (831x575 CSS pixels) is clamped as 1454x1006 (x 1.75): 1600 - 1454 = 146
+    // and 1116 - 1006 = 110, although the window is 1466x1015.
+    {"left=100,top=100", Nothing(), Nothing(), Some(176), Some(176),
+     LayoutDeviceIntRect(146, 110, 1466, 1015), CSSIntSize(831, 575)},
+    {"left=5000,top=5000", Nothing(), Nothing(), Some(8824), Some(8824),
+     LayoutDeviceIntRect(146, 110, 1466, 1015), CSSIntSize(831, 575)},
+    {"left=100,top=80,width=500,height=400", Some(500), Some(400), Some(176),
+     Some(141), LayoutDeviceIntRect(176, 141, 906, 842), CSSIntSize(513, 477)},
+};
+
+}  // namespace
+
+TEST(StealthWindowGeometry, PopupsAtScale175AreTheWindowsOfCaptureR14)
 {
-  const LayoutDeviceIntRect avail(0, 0, 1920, 1000);
+  const LayoutDeviceIntRect avail(0, 0, 1600, 1116);
   const gfx::StealthWindowFrame frame{12, 1, 124, 52};
+  const LayoutDeviceIntPoint maximizedOpener(-12, -12);
+  for (const Cell175& cell : kCells175) {
+    SCOPED_TRACE(cell.mFeatures);
+    gfx::StealthPopupRequest request;
+    request.mLeft = cell.mLeft;
+    request.mTop = cell.mTop;
+    request.mWidth = cell.mWidth;
+    request.mHeight = cell.mHeight;
+    request.mWidthIsInner = cell.mWidth.isSome();
+    request.mHeightIsInner = cell.mHeight.isSome();
+    const LayoutDeviceIntSize outer =
+        gfx::StealthDeclaredPopupOuterSize(request, frame, avail, 1.75f);
+    const LayoutDeviceIntPoint position = gfx::StealthDeclaredPopupPosition(
+        request, frame, avail, 1.75f,
+        Span<const LayoutDeviceIntPoint>(&maximizedOpener, 1));
+    EXPECT_EQ(LayoutDeviceIntRect(position, outer), cell.mWindow);
+    EXPECT_EQ(CSSIntSize(gfx::StealthCssOfDevice(outer.width, 1.75f),
+                         gfx::StealthCssOfDevice(outer.height, 1.75f)),
+              cell.mOuterCss);
+  }
+}
+
+// The scales that divide 60 (1.25: apd 48, 1.5: apd 40): the page's scale 60 /
+// apd is the nominal scale there, and three readings changed when the window
+// arithmetic took the scale Mozilla's own window code uses at each site
+// (nsWindowWatcher::SizeOpenedWindow). All three move toward Mozilla's rows.
+// No capture holds these cases: the expected values are Gecko's formulas worked
+// by hand on the declared inputs, never read back from the code under test,
+// and each comment gives the value the code before the change gave (the
+// position clamp read the sized window, and the cut read the work area
+// rounded to whole CSS pixels).
+//
+// Mozilla's rows: the content is cut to the work area over the screen's scale,
+// a float, truncated (nsWindowWatcher.cpp:2377-2382, :2399-2407); the clamp
+// reads the window as asked, before that cut (winWidth/winHeight are not
+// updated, :2430-2452), in desktop pixels, (CSSCoord(win) * scale).Rounded().
+//
+// 1920x1080 at 125%: work area 1920x1020 device pixels (1536x816 CSS), frame
+// {9, 106, 89, 38} (the retail frame of the scale, kRetail above).
+//
+// B. A request larger than the work area: width=5000,height=5000. The window
+// is 1921x1019 either way (the content is cut to 1522x737 CSS pixels, and
+// 737 + 79 = 816 is the work area). The clamp reads the window as asked, 5014 x
+// 5079 CSS pixels, 6268 x 6349 desktop pixels, which no position fits: the
+// top is 1020 - 6349 < 0, so 0. The code before read the sized window instead,
+// 1019 tall: 1020 - 1019 = 1, one pixel below the top where Mozilla's window is
+// at the top (screenY read 1, Mozilla 0).
+TEST(StealthWindowGeometry, ARequestLargerThanTheWorkAreaAt125IsAtTheTopOfTheWorkArea)
+{
+  const LayoutDeviceIntRect avail(0, 0, 1920, 1020);
+  const gfx::StealthWindowFrame frame{9, 106, 89, 38};
+  const LayoutDeviceIntPoint maximizedOpener(-9, -9);
+  gfx::StealthPopupRequest request;
+  request.mWidth = Some(5000);
+  request.mHeight = Some(5000);
+  request.mWidthIsInner = true;
+  request.mHeightIsInner = true;
+  EXPECT_EQ(gfx::StealthDeclaredPopupOuterSize(request, frame, avail, 1.25f),
+            LayoutDeviceIntSize(1921, 1019));
+  const LayoutDeviceIntPoint position = gfx::StealthDeclaredPopupPosition(
+      request, frame, avail, 1.25f,
+      Span<const LayoutDeviceIntPoint>(&maximizedOpener, 1));
+  EXPECT_EQ(position, LayoutDeviceIntPoint(0, 0));  // before: (0, 1)
+  // What a page reads: screenY is the position over the scale, 0 (before: 1).
+  EXPECT_EQ(gfx::StealthCssOfDevice(position.y.value, 1.25f), 0);
+}
+
+// C. Two measures asked and a position past the work area: left=3000,top=3000
+// (3750 device pixels), width=500,height=400. The window is 643x598 device
+// pixels; as asked it is 514 x 479 CSS pixels (500 + 14, 400 + 79), 643 x 599
+// desktop pixels (642.5 and 598.75, rounded), so the clamp puts it at 1920 -
+// 643 = 1277 and 1020 - 599 = 421. The code before clamped the sized window,
+// 598 tall: the top was 1020 - 598 = 422 (screenY 338, Mozilla 337).
+TEST(StealthWindowGeometry, AClampedPopupAt125IsClampedAsMozillaClampsIt)
+{
+  const LayoutDeviceIntRect avail(0, 0, 1920, 1020);
+  const gfx::StealthWindowFrame frame{9, 106, 89, 38};
+  const LayoutDeviceIntPoint maximizedOpener(-9, -9);
+  gfx::StealthPopupRequest request;
+  request.mLeft = Some(3750);
+  request.mTop = Some(3750);
+  request.mWidth = Some(500);
+  request.mHeight = Some(400);
+  request.mWidthIsInner = true;
+  request.mHeightIsInner = true;
+  EXPECT_EQ(gfx::StealthDeclaredPopupOuterSize(request, frame, avail, 1.25f),
+            LayoutDeviceIntSize(643, 598));
+  const LayoutDeviceIntPoint position = gfx::StealthDeclaredPopupPosition(
+      request, frame, avail, 1.25f,
+      Span<const LayoutDeviceIntPoint>(&maximizedOpener, 1));
+  EXPECT_EQ(position, LayoutDeviceIntPoint(1277, 421));  // before: (1277, 422)
+  EXPECT_EQ(gfx::StealthCssOfDevice(position.y.value, 1.25f), 337);  // before 338
+}
+
+// A. The cut of a content wider than the work area when the work area over the
+// scale has a fraction of 0.5 or more. 2560x1440 at 150%: work area 2560x1368
+// device pixels, 1706.67 CSS pixels over the screen's scale (1707 as a page
+// reads it), frame {11, 109, 106, 45}; width=3000 (inner) on a stored window
+// of 1296 CSS pixels: the chrome is 15, the window as asked 3015 > 1706.67, so
+// the content is int32_t(1706.67 - 15) = 1691 (truncated, nsWindowWatcher.cpp:
+// 2399-2407) and the window is R((1691 + 15) x 1.5) = 2559 device pixels, 1706
+// CSS pixels outerWidth. The code before rounded the work area first, 1707,
+// and cut to 1692: 2561 device pixels, outerWidth 1707.
+TEST(StealthWindowGeometry, TheCutOfAWideRequestAt150TruncatesTheWorkAreaAsMozillaDoes)
+{
+  const LayoutDeviceIntRect avail(0, 0, 2560, 1368);
+  const gfx::StealthWindowFrame frame{11, 109, 106, 45};
+  gfx::StealthPopupRequest request;
+  request.mWidth = Some(3000);
+  request.mWidthIsInner = true;
+  const LayoutDeviceIntSize outer =
+      gfx::StealthDeclaredPopupOuterSize(request, frame, avail, 1.5f);
+  EXPECT_EQ(outer.width, 2559);  // before: 2561
+  EXPECT_EQ(gfx::StealthCssOfDevice(outer.width, 1.5f), 1706);  // before 1707
+}
+
+// A second popup staggers from the first by the screen's scale (the nominal
+// one, 22 CSS pixels x scale, rounded): retail's second popup is at (26, 26) at
+// scale 1 and (37, 37) at 1.5 (RetailCaptures r14, dpr1/1366x768/a and
+// dpr1.5/1600x1200/a, popup_second) and (43, 43) at 1.75 (dpr1.75/1600x1200/a:
+// 22 x 1.75 = 38.5 rounds to 39, the page's 1.7647 would not tell).
+TEST(StealthWindowGeometry, TheSecondPopupStaggersByTheScreensScale)
+{
+  struct Cell {
+    float mScale;
+    gfx::StealthWindowFrame mFrame;
+    LayoutDeviceIntRect mAvail;
+    LayoutDeviceIntPoint mSecond;
+  };
+  const Cell cells[] = {
+      {1.0f, {8, 85, 72, 31}, LayoutDeviceIntRect(0, 0, 1366, 720),
+       LayoutDeviceIntPoint(26, 26)},
+      // No retail cell for these two (1.25 and 2.0): the offset is the
+      // kOffset = 22 CSS pixels of AppWindow::StaggerPosition
+      // (AppWindow.cpp:1354) x scale rounded (28 and 44) added to 4, as the
+      // cells at 1 and 1.5 show it is.
+      {1.25f, {9, 106, 89, 38}, LayoutDeviceIntRect(0, 0, 1920, 1020),
+       LayoutDeviceIntPoint(32, 32)},
+      {1.5f, {11, 109, 106, 45}, LayoutDeviceIntRect(0, 0, 1600, 1128),
+       LayoutDeviceIntPoint(37, 37)},
+      {2.0f, {13, 146, 140, 58}, LayoutDeviceIntRect(0, 0, 1600, 1104),
+       LayoutDeviceIntPoint(48, 48)},
+      {1.75f, {12, 1, 124, 52}, LayoutDeviceIntRect(0, 0, 1600, 1116),
+       LayoutDeviceIntPoint(43, 43)},
+  };
+  for (const Cell& c : cells) {
+    SCOPED_TRACE(c.mScale);
+    gfx::StealthPopupRequest request;
+    request.mWidth = Some(500);
+    request.mHeight = Some(400);
+    request.mWidthIsInner = true;
+    request.mHeightIsInner = true;
+    const LayoutDeviceIntPoint others[] = {
+        LayoutDeviceIntPoint(-c.mFrame.mBorder, -c.mFrame.mBorder),
+        LayoutDeviceIntPoint(4, 4)};
+    EXPECT_EQ(gfx::StealthDeclaredPopupPosition(
+                  request, c.mFrame, c.mAvail, c.mScale,
+                  Span<const LayoutDeviceIntPoint>(others, 2)),
+              c.mSecond);
+  }
+}
+
+// Six popups kept open, one after the other: each staggers past the ones before
+// it, and the position is constrained with the size the popup's XUL window has
+// then, the stored main window (AppWindow::SizeShell), so the sixth wraps to
+// the top of the work area. Retail Firefox 159 on Windows 1920x1080 at scale 1
+// (test_popups_opened_together_sit_where_retail_puts_them_e2e, run
+// 51460697411): (4,4) (26,26) (48,48) (70,70) (92,92) (114,0).
+TEST(StealthWindowGeometry, SixPopupsKeptOpenSitWhereRetailPutsThem)
+{
+  const gfx::StealthWindowFrame frame{8, 1, 72, 31};
+  const LayoutDeviceIntRect avail(0, 0, 1920, 1032);
+  const LayoutDeviceIntPoint retail[] = {
+      LayoutDeviceIntPoint(4, 4),   LayoutDeviceIntPoint(26, 26),
+      LayoutDeviceIntPoint(48, 48), LayoutDeviceIntPoint(70, 70),
+      LayoutDeviceIntPoint(92, 92), LayoutDeviceIntPoint(114, 0)};
   gfx::StealthPopupRequest request;
   request.mWidth = Some(500);
   request.mHeight = Some(400);
   request.mWidthIsInner = true;
   request.mHeightIsInner = true;
-  EXPECT_EQ(gfx::StealthDeclaredPopupOuterSize(request, frame, avail, 1.75f),
-            LayoutDeviceIntSize(914, 842));
+  nsTArray<LayoutDeviceIntPoint> others;
+  others.AppendElement(LayoutDeviceIntPoint(-8, -8));
+  for (size_t i = 0; i < std::size(retail); i++) {
+    SCOPED_TRACE(i + 1);
+    const LayoutDeviceIntPoint position = gfx::StealthDeclaredPopupPosition(
+        request, frame, avail, 1.0f,
+        Span<const LayoutDeviceIntPoint>(others.Elements(), others.Length()));
+    EXPECT_EQ(position, retail[i]);
+    others.AppendElement(position);
+  }
 }
 
 // With no size and no position the popup is the maximized window (the work
@@ -1063,7 +1418,9 @@ TEST(StealthWindowGeometry, PopupOuterSizeIsAtLeast100AndAtMostTheWorkArea)
 TEST(StealthWindowGeometry, ADeclaredPopupOuterSizeIsWhatTheWindowAnswers)
 {
   const RetailScale& r = kRetail[3];  // scale 2
-  gfx::StealthDeclaredWindowState state = Sized(LayoutDeviceIntSize(1000, 800));
+  // The client area retail has in this outer size, 1000x799: a window is never
+  // smaller than its client area plus its frame.
+  gfx::StealthDeclaredWindowState state = Sized(r.mInner);
   state.mPopup = true;
   state.mPopupPosition = Some(LayoutDeviceIntPoint(4, 4));
   state.mPopupOuter = Some(LayoutDeviceIntSize(1026, 952));
@@ -1120,3 +1477,256 @@ TEST(StealthWindowGeometry, ResizeByZeroLeavesTheDeclaredOuterAndTheRealWindow)
                 same, declared, LayoutDeviceIntSize(1000, 800)),
             declared);
 }
+
+// ---------------------------------------------------------------------------
+// The fullscreen window through StealthDeclaredWindowDimensionsNow, on the
+// whole declaration.
+//
+// Now refuses a declaration that is not complete (StealthAssertDeclarationsComplete,
+// in the parent process, the first time the engine is on), so a test that
+// calls it declares everything that gate reads: the strings (any text, but the
+// GPU one, which wants a renderer and a vendor, and the branding one, which is
+// a zip with files at its root), the integers above their floors, the
+// rasterisation integers, and the scale the declaration was made at
+// (StealthScaleMatchesDeclaration). The values are those of the persona of the
+// cell, the others are placeholders the gate only tests for being there.
+//
+// Now has a scale argument on the code before (the nominal scale of the
+// browser, which it multiplied by the CSS screen) and none after (it reads the
+// declared device screen), so the call goes through the overload the code has.
+namespace {
+
+template <typename State>
+auto StealthTestDeclaredNowOf(
+    [[maybe_unused]] float aNominalScale, const State& aState, int)
+    -> decltype(gfx::StealthDeclaredWindowDimensionsNow(aState)) {
+  return gfx::StealthDeclaredWindowDimensionsNow(aState);
+}
+
+template <typename State>
+auto StealthTestDeclaredNowOf(float aNominalScale, const State& aState, long)
+    -> decltype(gfx::StealthDeclaredWindowDimensionsNow(
+        CSSToLayoutDeviceScale(aNominalScale), aState)) {
+  return gfx::StealthDeclaredWindowDimensionsNow(
+      CSSToLayoutDeviceScale(aNominalScale), aState);
+}
+
+}  // namespace
+
+// Fullscreen at 175% on a 1600x1200 screen (capture r14 dpr1.75/1600x1200/a,
+// fullscreen_max_in: window_rect [0, 0, 1600, 1200]): Now hands the window the
+// declared device screen. The CSS screen is 907x680 (what a page reads, 1600
+// over 60 / 34 app units), and the code before took it times the nominal scale,
+// RoundedToInt(907 x 1.75, 680 x 1.75) = 1587x1190: the window declared
+// 1587x1190 inside a screen of 1600x1200. Expected values are the capture's
+// window and the declared screen, written out. The old gate refuses this
+// declaration (907 x 1.75 is not the 1600 work area), so on the old code the
+// test stops at the gate and the red of the value is the one at 150%.
+TEST(StealthWindowGeometry, TheFullscreenWindowAt175IsTheDeclaredDeviceScreenNowHandsOver)
+{
+  gfx::StealthTestWholeDeclaration declared(1.75f, 907, 680, 1600,
+                                           1200, 1600, 1116);
+  gfx::StealthDeclaredWindowState state;
+  state.mFullscreen = true;
+  state.mTopInner = LayoutDeviceIntSize(1600, 1200);
+  state.mRealOuter = LayoutDeviceIntSize(1280, 1024);
+  const Maybe<gfx::StealthDeclaredDimensions> d =
+      StealthTestDeclaredNowOf(1.75f, state, 0);
+  ASSERT_TRUE(d.isSome());
+  EXPECT_EQ(d->mRect, LayoutDeviceIntRect(0, 0, 1600, 1200));  // before: 1587x1190, if the gate had let it in
+}
+
+// Fullscreen at 150% on a 2560x1440 screen (apd 40, a page reads 1707x960): the
+// window is the declared 2560x1440, as the retail window fills the monitor
+// (widget/nsIWidget.cpp:869). The code before took 1707 x 1.5 = 2560.5, which
+// RoundedToInt makes 2561: a window one pixel wider than the screen.
+TEST(StealthWindowGeometry, TheFullscreenWindowAt150IsTheDeclaredDeviceScreenNowHandsOver)
+{
+  gfx::StealthTestWholeDeclaration declared(1.5f, 1707, 960, 2560,
+                                           1440, 2560, 1368);
+  gfx::StealthDeclaredWindowState state;
+  state.mFullscreen = true;
+  state.mTopInner = LayoutDeviceIntSize(2560, 1440);
+  state.mRealOuter = LayoutDeviceIntSize(1280, 1024);
+  const Maybe<gfx::StealthDeclaredDimensions> d =
+      StealthTestDeclaredNowOf(1.5f, state, 0);
+  ASSERT_TRUE(d.isSome());
+  EXPECT_EQ(d->mRect, LayoutDeviceIntRect(0, 0, 2560, 1440));  // before: 2561x1440
+}
+
+// No popup is smaller than the smallest window Windows lets a caption window
+// be, nor than the client area it shows plus its frame, whatever the page asked
+// for. The minimum is SM_CXMINTRACK x SM_CYMINTRACK at the five scales
+// (win32kfull 10.0.26100.9974); at scale 1 retail Firefox 159 on Windows reads
+// 136x180 after window.open(1x1) and 136x134 after resizeTo(1, 1).
+TEST(StealthWindowGeometry, APopupIsNeverSmallerThanWindowsAllows)
+{
+  const struct {
+    int32_t mBorder;
+    int32_t mPopupUi;
+    int32_t mClientTop;
+    int32_t mMinTrackWidth;
+    int32_t mMinTrackHeight;
+  } cases[] = {{8, 72, 31, 136, 39},
+               {9, 89, 38, 166, 47},
+               {11, 106, 45, 198, 56},
+               {12, 124, 52, 232, 64},
+               {13, 140, 58, 258, 71}};
+  const LayoutDeviceIntRect maximized(-8, -8, 1936, 1048);
+  const LayoutDeviceIntSize screen(1920, 1080);
+  for (const auto& c : cases) {
+    SCOPED_TRACE(c.mMinTrackWidth);
+    const gfx::StealthWindowFrame frame{
+        c.mBorder,    1, c.mPopupUi, c.mClientTop, c.mMinTrackWidth,
+        c.mMinTrackHeight};
+    gfx::StealthDeclaredWindowState state = Sized(LayoutDeviceIntSize(0, 0));
+    state.mPopup = true;
+    state.mPopupPosition = Some(LayoutDeviceIntPoint(4, 4));
+    state.mPopupOuter = Some(LayoutDeviceIntSize(1, 1));
+    const LayoutDeviceIntSize chrome(2 * c.mBorder, c.mPopupUi + c.mBorder);
+    // No client area yet: the track size, and the frame where it is taller.
+    EXPECT_EQ(
+        gfx::StealthDeclaredWindowDimensions(frame, maximized, screen, state)
+            .mRect.Size(),
+        LayoutDeviceIntSize(c.mMinTrackWidth,
+                            std::max(c.mMinTrackHeight, chrome.height)));
+  }
+  // Scale 1, the client area the XUL minimum of browser.xhtml leaves.
+  const gfx::StealthWindowFrame frame{8, 1, 72, 31, 136, 39};
+  gfx::StealthDeclaredWindowState state = Sized(LayoutDeviceIntSize(120, 100));
+  state.mPopup = true;
+  state.mPopupOuter = Some(LayoutDeviceIntSize(116, 180));
+  EXPECT_EQ(
+      gfx::StealthDeclaredWindowDimensions(frame, maximized, screen, state)
+          .mRect.Size(),
+      LayoutDeviceIntSize(136, 180));
+  state.mTopInner = LayoutDeviceIntSize(120, 54);
+  state.mPopupOuter = Some(LayoutDeviceIntSize(100, 100));
+  EXPECT_EQ(
+      gfx::StealthDeclaredWindowDimensions(frame, maximized, screen, state)
+          .mRect.Size(),
+      LayoutDeviceIntSize(136, 134));
+}
+
+// The main window restored from the maximized state (the client chose a
+// viewport), around that content. Retail Firefox 159 on Windows, a new profile
+// (RetailCaptures run 51382518687, restored-window): outer 1296x936 around
+// 1280x843 at scale 1, 1294x741 around 1280x649 at 1.25, 1167x611 around
+// 1153x531 at 1.5, 993x514 around 979x435 at 1.75, in CSS px. The bar above
+// the content is the normal one in the first two and the compact one, which
+// Firefox picks for a short window, in the last two.
+namespace {
+
+struct RestoredReading {
+  float mScale;
+  int32_t mBorder;
+  int32_t mNormalUi;
+  int32_t mCompactUi;
+  LayoutDeviceIntSize mInner;  // the content, device px
+  int32_t mUi;                 // the bar retail shows
+  int32_t mOuterCssWidth;
+  int32_t mOuterCssHeight;
+};
+
+const RestoredReading kRestored[] = {
+    {1.0f, 8, 85, 73, LayoutDeviceIntSize(1280, 843), 85, 1296, 936},
+    {1.25f, 9, 106, 91, LayoutDeviceIntSize(1600, 811), 106, 1294, 741},
+    {1.5f, 11, 127, 109, LayoutDeviceIntSize(1729, 797), 109, 1167, 611},
+    {1.75f, 12, 149, 128, LayoutDeviceIntSize(1728, 767), 128, 993, 514},
+};
+
+gfx::StealthWindowFrame RestoredFrameOf(const RestoredReading& aReading) {
+  // maximized_ui and the popup values are not read by the restored rule.
+  return gfx::StealthWindowFrame{aReading.mBorder,    1,
+                                 1,                   1,
+                                 1,                   1,
+                                 aReading.mNormalUi,  aReading.mCompactUi,
+                                 aReading.mScale};
+}
+
+gfx::StealthDeclaredDimensions RestoredDimensions(
+    const gfx::StealthWindowFrame& aFrame,
+    const gfx::StealthDeclaredWindowState& aState) {
+  return gfx::StealthDeclaredWindowDimensions(
+      aFrame, LayoutDeviceIntRect(-8, -8, 1936, 1048),
+      LayoutDeviceIntSize(1920, 1080), aState);
+}
+
+}  // namespace
+
+TEST(StealthWindowGeometry, TheRestoredWindowIsRetailsAtTheFourScales)
+{
+  for (const RestoredReading& r : kRestored) {
+    SCOPED_TRACE(r.mScale);
+    gfx::StealthDeclaredWindowState state = Sized(r.mInner);
+    state.mRestored = true;
+    const gfx::StealthDeclaredDimensions d =
+        RestoredDimensions(RestoredFrameOf(r), state);
+    EXPECT_EQ(d.mRect.TopLeft(), LayoutDeviceIntPoint(4, 4));
+    EXPECT_EQ(d.mRect.Size(),
+              r.mInner + LayoutDeviceIntSize(2 * r.mBorder, r.mUi + r.mBorder));
+    EXPECT_EQ(gfx::StealthCssOfDevice(d.mRect.Width(), r.mScale),
+              r.mOuterCssWidth);
+    EXPECT_EQ(gfx::StealthCssOfDevice(d.mRect.Height(), r.mScale),
+              r.mOuterCssHeight);
+    EXPECT_EQ(d.mClientOffset, LayoutDeviceIntPoint(r.mBorder, 0));
+    EXPECT_EQ(d.mChromeOffset, LayoutDeviceIntPoint(0, r.mUi));
+  }
+}
+
+// gUIDensity compacts a window when 36 / innerHeight > 0.05: 720 CSS px of
+// content plus normal bar is normal, one less is compact.
+TEST(StealthWindowGeometry, TheRestoredDensityTurnsAt720CssPx)
+{
+  const gfx::StealthWindowFrame frame = RestoredFrameOf(kRestored[0]);
+  gfx::StealthDeclaredWindowState state =
+      Sized(LayoutDeviceIntSize(1280, 720 - 85));
+  state.mRestored = true;
+  EXPECT_EQ(RestoredDimensions(frame, state).mChromeOffset.y.value, 85);
+  state.mTopInner.height -= 1;
+  EXPECT_EQ(RestoredDimensions(frame, state).mChromeOffset.y.value, 73);
+}
+
+// 640 CSS px of content fits both densities: 725 with the normal bar, 713 with
+// the compact one. The window keeps the bar it had, as Firefox does from the
+// inner height it reads, and leaves it only when the content no longer fits.
+TEST(StealthWindowGeometry, TheRestoredDensityInTheBandIsTheOneTheWindowHad)
+{
+  const gfx::StealthWindowFrame frame = RestoredFrameOf(kRestored[0]);
+  gfx::StealthDeclaredWindowState state =
+      Sized(LayoutDeviceIntSize(1280, 640));
+  state.mRestored = true;
+  EXPECT_EQ(RestoredDimensions(frame, state).mChromeOffset.y.value, 85);
+  state.mWasCompact = true;
+  EXPECT_EQ(RestoredDimensions(frame, state).mChromeOffset.y.value, 73);
+  state.mTopInner.height = 720 - 73;
+  EXPECT_EQ(RestoredDimensions(frame, state).mChromeOffset.y.value, 85);
+}
+
+// The restored state is the browser window's: a popup keeps its own declared
+// rect, fullscreen is the screen, and an out-of-process frame has no chrome
+// offset.
+TEST(StealthWindowGeometry, TheRestoredStateLeavesPopupsFullscreenAndFrames)
+{
+  const gfx::StealthWindowFrame frame = RestoredFrameOf(kRestored[0]);
+  gfx::StealthDeclaredWindowState state = Sized(kRestored[0].mInner);
+  state.mRestored = true;
+
+  gfx::StealthDeclaredWindowState bridged = state;
+  bridged.mBridged = true;
+  EXPECT_EQ(RestoredDimensions(frame, bridged).mChromeOffset,
+            LayoutDeviceIntPoint(0, 0));
+
+  gfx::StealthDeclaredWindowState fullscreen = state;
+  fullscreen.mFullscreen = true;
+  EXPECT_EQ(RestoredDimensions(frame, fullscreen).mRect,
+            LayoutDeviceIntRect(0, 0, 1920, 1080));
+
+  gfx::StealthDeclaredWindowState popup = state;
+  popup.mPopup = true;
+  gfx::StealthDeclaredWindowState notRestored = popup;
+  notRestored.mRestored = false;
+  EXPECT_EQ(RestoredDimensions(frame, popup).mRect,
+            RestoredDimensions(frame, notRestored).mRect);
+}
+

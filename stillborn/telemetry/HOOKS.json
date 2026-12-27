@@ -1,29 +1,33 @@
 [
  {
-  "file": "toolkit/components/telemetry/app/TelemetrySend.sys.mjs",
-  "function": "import { ServiceRequest } from \"resource://gre/modules/ServiceRequest.sys.mjs\";",
+  "file": "toolkit/components/backgroundtasks/defaults/backgroundtasks.js",
+  "function": "pref(\"devtools.debugger.prompt-connection\", false);",
   "kind": "add",
-  "form": "registration",
-  "line": "import * as StealthPingsender from \"resource://gre/modules/StealthPingsender.sys.mjs\"; // STEALTH-HOOK(stillborn/telemetry)",
-  "test": "node:juggler/tests/pingsender_route_reaches_the_channel.test.mjs#a ping to a host the proxy governs carries the answer to its 407"
+  "form": "anchor",
+  "line": "pref(\"network.process.enabled\", false);  // STEALTH-HOOK(stillborn/telemetry)",
+  "test": "wrapper:tests/test_the_shutdown_ping_task_starts_no_socket_process_e2e.py::test_the_task_that_sends_the_shutdown_ping_starts_no_socket_process",
+  "anchor": "pref(\"network.cookie.noPersistentStorage\", true);",
+  "why": "a preference declaration added to the list of the background tasks: no function to guard or wrap",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51450021810"
  },
  {
   "file": "toolkit/components/telemetry/app/TelemetrySend.sys.mjs",
   "function": "import { ServiceRequest } from \"resource://gre/modules/ServiceRequest.sys.mjs\";",
   "kind": "add",
   "form": "registration",
-  "line": "import { StealthRoutedProcess } from \"resource://gre/modules/StealthPingsender.sys.mjs\"; // STEALTH-HOOK(stillborn/telemetry)",
-  "test": "node:juggler/tests/pingsender_route_lives_in_our_file.test.mjs#the only child the pingsender road starts is started by our runAsync"
+  "line": "import { stealthAttachRoute, StealthRoutedProcess } from \"resource://gre/modules/StealthPingsender.sys.mjs\"; // STEALTH-HOOK(stillborn/telemetry)",
+  "test": "node:juggler/tests/pingsender_route_lives_in_our_file.test.mjs#TelemetrySend imports our module once, and moz.build registers both of our modules"
  },
  {
   "file": "toolkit/components/telemetry/app/TelemetrySend.sys.mjs",
   "function": "export function sendStandalonePing(endpoint, payload, extraHeaders = {}) {",
   "kind": "add",
   "form": "anchor",
-  "line": "    StealthPingsender.attachRoute(request, endpoint); // STEALTH-HOOK(stillborn/telemetry)",
+  "line": "    stealthAttachRoute(request, endpoint); // STEALTH-HOOK(stillborn/telemetry)",
   "test": "node:juggler/tests/pingsender_route_reaches_the_channel.test.mjs#a ping to a host the proxy governs carries the answer to its 407",
   "anchor": "request.open(\"POST\", endpoint, true);",
-  "why": "the channel exists only after open() and XMLHttpRequest takes the channel's callbacks at send(); a guard cannot (request is a local of Mozilla's executor) and a wrap cannot (open() returns undefined)"
+  "why": "the callbacks go on the request after it is opened, when its channel exists, and before it is sent: there is no function of Mozilla between the two to guard or wrap",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51528939831"
  },
  {
   "file": "toolkit/components/telemetry/app/TelemetrySend.sys.mjs",

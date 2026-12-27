@@ -32,9 +32,17 @@ function load(file, scope, names) {
   return scope.__names;
 }
 
+// The road of a command, as the commands carry it: the forms all accepted, the exit with IPv4 and no IPv6, no UDP.
+const ROAD = {
+  forms: { name: 'accepted', address: 'accepted', port_80: 'accepted' },
+  exit: { v4: true, v6: null, udp: 'none' },
+};
+
 const Cr = { NS_BINDING_ABORTED: 0x804b0002, NS_ERROR_FAILURE: 0x80004005 };
 const Ci = {
   nsIProtocolProxyChannelFilter: {},
+  // The filter asks whether a channel is the DoH service channel (a channel of this test is not an HTTP channel of the engine).
+  nsIHttpChannelInternal: class {},
   nsITransportSecurityInfo: { TLS_VERSION_1: 1, TLS_VERSION_1_1: 2, TLS_VERSION_1_2: 3, TLS_VERSION_1_3: 4 },
 };
 
@@ -57,6 +65,8 @@ const newProxyInfoFor = proxy => {
     throw new Error('NS_ERROR_NOT_IMPLEMENTED');
   return { proxyInfoOf: proxy.host };
 };
+// The rule that picks the proxy info of a channel (SessionRoute.proxyInfoForChannel): no DoH channel here, so the one of a page.
+const proxyInfoForChannel = proxy => newProxyInfoFor(proxy);
 const proxyForHost = (record, host) =>
   !record || record.bypass.some(suffix => host.endsWith(suffix)) ? null : record;
 
@@ -91,6 +101,7 @@ function browser({ flag = true, failFirstRegistration = false } = {}) {
       notifyObservers() {},
     },
     scriptloader: { loadSubScript() {} },
+      ppmm: { loadProcessScript() {} },
     appShell: { hasHiddenWindow: false },
     prefs: {
       prefHasUserValue: () => false,
@@ -119,7 +130,7 @@ function browser({ flag = true, failFirstRegistration = false } = {}) {
 
   const { TargetRegistry: RealRegistry } = load('TargetRegistry.js', {
     Ci, Cc: {}, Components: { results: Cr },
-    ChromeUtils: { importESModule: () => ({ Helper, newProxyInfoFor, proxyForHost, syncTrrPrefs() {}, GoneContexts: { recordFor: () => null, entries: () => [] } }) },
+    ChromeUtils: { importESModule: () => ({ Helper, newProxyInfoFor, proxyInfoForChannel, proxyForHost, deriveRoad() {}, GoneContexts: { recordFor: () => null, entries: () => [] } }) },
     Services: {}, NetUtil: {}, dump: noDump,
   }, ['TargetRegistry']);
   // The registry as the constructor leaves it (the constructor is checked in
@@ -138,7 +149,7 @@ function browser({ flag = true, failFirstRegistration = false } = {}) {
   TargetRegistry.created = [];
   TargetRegistry.markDriven = () => RealRegistry.markDriven();
 
-  const observerModules = { Helper, newProxyInfoFor, proxyForHost };
+  const observerModules = { Helper, newProxyInfoFor, proxyInfoForChannel, proxyForHost };
   const { NetworkObserver } = load('NetworkObserver.js', {
     Components: components,
     ChromeUtils: {
@@ -158,6 +169,7 @@ function browser({ flag = true, failFirstRegistration = false } = {}) {
     rootSession() { return { setHandler() {} }; }
   }
   class BrowserHandler {}
+  const registeredActors = [];
   const byUrl = {
     'protocol/Dispatcher.js': { Dispatcher },
     'protocol/BrowserHandler.js': { BrowserHandler },
@@ -167,7 +179,7 @@ function browser({ flag = true, failFirstRegistration = false } = {}) {
     'Helper.js': { Helper },
     'Say.js': { say },
     'psm/StealthSecurityState.sys.mjs': { StealthSecurityState: { whenStorageReady: () => Promise.resolve() } },
-    'ActorManagerParent.sys.mjs': { ActorManagerParent: { addJSWindowActors() {} } },
+    'ActorManagerParent.sys.mjs': { ActorManagerParent: { addJSWindowActors: actors => registeredActors.push(...Object.keys(actors)) } },
   };
   const { Juggler } = load('components/Juggler.js', {
     Components: components, Services: services, dump,
@@ -197,7 +209,7 @@ function browser({ flag = true, failFirstRegistration = false } = {}) {
     return answers;
   };
   return {
-    juggler, cmdLine, registered, observers, log, ask, dumped, TargetRegistry, EarlyProxyHold,
+    juggler, cmdLine, registeredActors, registered, observers, log, ask, dumped, TargetRegistry, EarlyProxyHold,
     timers, letTimePass, HELD_TOO_LONG_MS, HELD_TOO_LONG_LINE,
     start: async () => {
       await juggler.observe(null, 'profile-after-change');
@@ -239,7 +251,7 @@ test('the decision answers the channels that waited, in the order they asked', a
   b.ask('second');
   await b.finalUi();
   b.ask('third');
-  b.registry().setBrowserProxy({ type: 'socks', host: 'gw', port: 1080, bypass: [] });
+  b.registry().setBrowserProxy({ type: 'socks', host: 'gw', port: 1080, bypass: [], road: ROAD });
   assert.deepEqual(b.log.map(([label]) => label), ['first', 'second', 'third']);
   assert.deepEqual(b.log.map(([, info]) => info), Array(3).fill({ proxyInfoOf: 'gw' }));
   // Decided: the same filter now answers at once.
@@ -252,7 +264,7 @@ test('setNoBrowserProxy answers them with the default info', async () => {
   await b.start();
   const early = b.ask('early');
   await b.finalUi();
-  b.registry().setNoBrowserProxy();
+  b.registry().setNoBrowserProxy(ROAD);
   assert.deepEqual(early, [DEFAULT]);
   assert.deepEqual(b.ask('late'), [DEFAULT]);
 });
@@ -262,12 +274,22 @@ test('a proxy that fails validation leaves the early channels held until a good 
   await b.start();
   const early = b.ask('early');
   await b.finalUi();
-  assert.throws(() => b.registry().setBrowserProxy({ type: 'refused', host: 'gw', port: 1, bypass: [] }),
+  assert.throws(() => b.registry().setBrowserProxy({ type: 'refused', host: 'gw', port: 1, bypass: [], road: ROAD }),
       /NS_ERROR_NOT_IMPLEMENTED/);
   assert.deepEqual(early, []);
   assert.equal(b.registry().browserProxyDecided, false);
-  b.registry().setBrowserProxy({ type: 'http', host: 'gw2', port: 3128, bypass: [] });
+  b.registry().setBrowserProxy({ type: 'http', host: 'gw2', port: 3128, bypass: [], road: ROAD });
   assert.deepEqual(early, [{ proxyInfoOf: 'gw2' }]);
+});
+
+test('the frame actors are registered only when the browser is driven', async () => {
+  const driven = browser();
+  assert.deepEqual(driven.registeredActors, [], 'nothing when the module is loaded');
+  await driven.start();
+  assert.deepEqual(driven.registeredActors, ['JugglerFrame']);
+  const plain = browser({ flag: false });
+  await plain.start();
+  assert.deepEqual(plain.registeredActors, []);
 });
 
 test('without the pipe flag nothing is registered and no later topic is observed', async () => {
@@ -287,7 +309,7 @@ test('a hold that could not be registered early is registered by the NetworkObse
   assert.equal(b.registered.length, 1);
   const a = b.ask('late');
   assert.deepEqual(a, [], 'the fallback filter is pending too');
-  b.registry().setNoBrowserProxy();
+  b.registry().setNoBrowserProxy(ROAD);
   assert.deepEqual(a, [DEFAULT]);
 });
 
@@ -377,7 +399,7 @@ test('the line changes nothing: the channels stay held, no timer lets one go', a
   assert.deepEqual([early, late], [[], []], 'held after the line as before it');
   assert.deepEqual(b.log, []);
   assert.deepEqual(b.timers, [], 'the look re-arms nothing');
-  b.registry().setNoBrowserProxy();
+  b.registry().setNoBrowserProxy(ROAD);
   assert.deepEqual([early, late], [[DEFAULT], [DEFAULT]], 'the decision still answers them, in order');
 });
 
@@ -398,7 +420,7 @@ test('a session that decides within 5 s writes nothing (every core/wrapper sessi
   b.ask('early');
   await b.finalUi();
   b.ask('late');
-  b.registry().setNoBrowserProxy();
+  b.registry().setNoBrowserProxy(ROAD);
   b.letTimePass();
   assert.deepEqual(heldLines(b), []);
 });
@@ -408,7 +430,7 @@ test('the same with a proxy, and the line never carries a secret', async () => {
   await b.start();
   b.ask('early');
   await b.finalUi();
-  b.registry().setBrowserProxy({ type: 'http', host: 'gw', port: 3128, username: 'u', password: 'secret', bypass: [] });
+  b.registry().setBrowserProxy({ type: 'http', host: 'gw', port: 3128, username: 'u', password: 'secret', bypass: [], road: ROAD });
   b.letTimePass();
   assert.deepEqual(heldLines(b), []);
   assert.ok(!b.dumped.join('').includes('secret'));
@@ -418,7 +440,7 @@ test('no look at all when the decision already exists', async () => {
   const b = browser();
   await b.start();
   await b.finalUi();
-  b.registry().setNoBrowserProxy();
+  b.registry().setNoBrowserProxy(ROAD);
   for (let i = 0; i < 3; i++)
     b.ask('late' + i);
   assert.deepEqual(b.timers, []);
@@ -429,7 +451,7 @@ test('a decision that comes before any channel is held writes no line, and a pro
   const b = browser();
   await b.start();
   await b.finalUi();
-  b.registry().setBrowserProxy({ type: 'http', host: 'gw', port: 3128, username: 'u', password: 'secret', bypass: [] });
+  b.registry().setBrowserProxy({ type: 'http', host: 'gw', port: 3128, username: 'u', password: 'secret', bypass: [], road: ROAD });
   b.ask('late');
   b.letTimePass();
   assert.deepEqual(heldLines(b), []);

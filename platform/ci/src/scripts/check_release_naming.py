@@ -3,8 +3,8 @@
 
 Why this exists
 ---------------
-The archive basename is written by hand in every release workflow (matrix entries
-cannot be computed) and independently derived on the client side from
+The archive basename is made by scripts/ci/legs.py from the tree's version and
+independently derived on the client side from
 `invisible_core.constants.FIREFOX_UPSTREAM_VERSION`. If the two disagree, CI
 publishes `firefox-<A>-stealth-*` while the wrapper downloads
 `firefox-<B>-stealth-*`, and every user gets a 404 - the issue-#14 failure mode,
@@ -13,9 +13,10 @@ which cost 265 users once already.
 Nothing else catches it: the build is green, the archives are valid, and the
 release page looks correct. Only a real download fails.
 
-This asserts that every `firefox-<version>-stealth-*` name in the workflows and
-release scripts matches `browser/config/version_display.txt`, i.e. the version the
-binary is actually built from. Optionally also checks the client constant.
+This asserts that legs.py still makes the name from the version it is given, that no
+`firefox-<version>-stealth-*` name written in a workflow or a release script differs
+from `browser/config/version_display.txt`, i.e. the version the binary is actually
+built from, and optionally that the client constant matches.
 
 Usage:
   python scripts/check_release_naming.py
@@ -35,12 +36,12 @@ TARGETS = (
     ".github/workflows/publish.yml",
     ".github/workflows/republish.yml",
     ".github/workflows/verify-assets.yml",
-    ".github/workflows/verify-cloak.yml",
-    "scripts/linux_release.sh",
-    "scripts/make_release.sh",
+    "scripts/ci/package_linux.sh",
 )
 
 NAME_RE = re.compile(r"firefox-(\d+(?:\.\d+)*)-stealth-")
+LEGS = "scripts/ci/legs.py"
+GENERATED_NAME = "firefox-%s-stealth-"
 
 
 def main() -> int:
@@ -67,9 +68,10 @@ def main() -> int:
                 if m.group(1) != version:
                     bad.append((rel, lineno, m.group(1)))
 
-    print("checked %d asset names across %d files" % (seen, len(TARGETS)))
-    if not seen:
-        print("FAIL: no asset names found - did the naming convention change?")
+    print("checked %d written asset names across %d files" % (seen, len(TARGETS)))
+    legs_py = open(os.path.join(root, LEGS), encoding="utf-8").read()
+    if GENERATED_NAME not in legs_py:
+        print("FAIL: %s no longer makes the asset name %r - did the naming convention change?" % (LEGS, GENERATED_NAME))
         return 1
 
     if args.core:

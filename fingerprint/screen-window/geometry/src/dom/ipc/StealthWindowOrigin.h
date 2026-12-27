@@ -16,7 +16,7 @@
 // widget may include it (the parent-side maps of the screen coordinates do).
 // The one out-of-line definition, BrowserParent::GetDimensionInfo, is in
 // StealthGetDimensionInfo.h, which BrowserParent.cpp ALONE includes. The
-// arithmetic is in gfx/thebes/StealthDeclarationGate
+// arithmetic is in gfx/thebes/StealthWindowArithmetic
 // (StealthDeclaredWindowDimensions, StealthRealOuterRequest), where the gtests
 // call it.
 //
@@ -27,11 +27,14 @@
 #include "Units.h"
 #include "mozilla/DimensionRequest.h"
 #include "mozilla/Maybe.h"
+#include "mozilla/Services.h"
 #include "mozilla/dom/BrowserParent.h"
 #include "mozilla/dom/BrowsingContext.h"
 #include "mozilla/dom/CanonicalBrowsingContext.h"
 #include "nsCOMPtr.h"
+#include "nsIObserverService.h"
 #include "nsIWidget.h"
+#include "nsString.h"
 
 namespace mozilla::dom {
 
@@ -73,7 +76,7 @@ struct StealthWindowOrigin {
     state.mPopup = topContext && topContext->GetIsPopupRequested();
     if (state.mPopup) {
       const gfx::StealthDeclaredPopup popup =
-          topContext->Canonical()->StealthPopup();
+          gfx::StealthPopupOfContext(topContext->Id());
       state.mPopupPosition = popup.mPosition;
       // The outer size a page reads. A headless window is sized by Mozilla's
       // own arithmetic on the declared screen and frame, so its real outer
@@ -82,6 +85,12 @@ struct StealthWindowOrigin {
       // host whose frame is its own.
       state.mPopupOuter =
           gfxPlatform::IsHeadless() ? Some(top->mRect.Size()) : popup.mOuterSize;
+    }
+    if (topContext) {
+      const gfx::StealthDeclaredPopup window = gfx::StealthPopupOfContext(
+          topContext->Canonical()->TopCrossChromeBoundary()->Id());
+      state.mRestored = window.mRestored;
+      state.mWasCompact = window.mWasCompact;
     }
     // The size mode of the top-level widget: the bridged BrowserParent's own
     // mSizeMode is never updated.
@@ -97,8 +106,7 @@ struct StealthWindowOrigin {
   // chrome offset. Nothing() with the engine off.
   static Maybe<gfx::StealthDeclaredDimensions> DeclaredDimensions(
       BrowserParent* aParent) {
-    return gfx::StealthDeclaredWindowDimensionsNow(aParent->mDefaultScale,
-                                                   StateOf(aParent));
+    return gfx::StealthDeclaredWindowDimensionsNow(StateOf(aParent));
   }
 
   // aReal (what Mozilla built from the real window) with the window rect, the
@@ -110,6 +118,9 @@ struct StealthWindowOrigin {
     if (declared.isNothing()) {
       return aReal;
     }
+    // The widget's own scale both ways, as BrowserParent::GetDimensionInfo
+    // divides by it and BrowserChild::GetOuterRect multiplies by it: the
+    // device rect comes out as it went in, whatever the scale is.
     const CSSRect unscaledRect = declared->mRect / aParent->mDefaultScale;
     return DimensionInfo(unscaledRect, aReal.size(), declared->mClientOffset,
                          declared->mChromeOffset);
@@ -166,6 +177,19 @@ struct StealthWindowOrigin {
     return aValue ? Some(LayoutDeviceIntCoord(*aValue)) : Nothing();
   }
 
+  // A page that resizes its popup takes the size back from the client: a
+  // viewport the client pinned would keep the inner size while the window
+  // changed, which no window does. Juggler hears it before the resize goes on.
+  static void TellResizedByPage(BrowserParent* aTop) {
+    nsCOMPtr<nsIObserverService> observers = services::GetObserverService();
+    if (observers && aTop->mBrowsingContext) {
+      nsAutoString browserId;
+      browserId.AppendInt(aTop->mBrowsingContext->BrowserId());
+      observers->NotifyObservers(nullptr, "stealth-popup-resized-by-page",
+                                 browserId.get());
+    }
+  }
+
   // Send the declared DimensionInfo again, to the tab and to its
   // out-of-process frames. BrowserParent::UpdateDimensions only sends when a
   // REAL input changed; a declared position changes none of them.
@@ -195,7 +219,7 @@ struct StealthWindowOrigin {
       // popup's declared outer size follows it: it grows by what the inner size
       // grows by, and keeps its declared frame.
       const Maybe<gfx::StealthDeclaredDimensions> declaredNow =
-          gfx::StealthDeclaredWindowDimensionsNow(top->mDefaultScale, state);
+          gfx::StealthDeclaredWindowDimensionsNow(state);
       if (declaredNow && state.mPopup) {
         const gfx::StealthOuterRequest innerAsked{
             Nothing(), Nothing(), ValueOf(aRequest.mWidth),
@@ -203,16 +227,18 @@ struct StealthWindowOrigin {
         const LayoutDeviceIntSize resized = gfx::StealthOuterSizeAfterInnerRequest(
             innerAsked, declaredNow->mRect.Size(), state.mTopInner);
         if (resized != declaredNow->mRect.Size()) {
-          gfx::StealthDeclaredPopup popup = top->mBrowsingContext->StealthPopup();
+          gfx::StealthDeclaredPopup popup =
+              gfx::StealthPopupOfContext(top->mBrowsingContext->Id());
           popup.mOuterSize = Some(resized);
-          top->mBrowsingContext->StealthPopup() = popup;
+          gfx::StealthKeepPopup(top->mBrowsingContext->Id(), popup);
+          TellResizedByPage(top);
           Resend(top);
         }
       }
       return std::move(aRequest);
     }
     const Maybe<gfx::StealthDeclaredDimensions> declared =
-        gfx::StealthDeclaredWindowDimensionsNow(top->mDefaultScale, state);
+        gfx::StealthDeclaredWindowDimensionsNow(state);
     if (declared.isNothing()) {
       return std::move(aRequest);
     }
@@ -224,7 +250,8 @@ struct StealthWindowOrigin {
       const Maybe<LayoutDeviceIntPoint> moved =
           gfx::StealthRequestedPosition(asked, current);
       bool changed = false;
-      gfx::StealthDeclaredPopup popup = top->mBrowsingContext->StealthPopup();
+      gfx::StealthDeclaredPopup popup =
+          gfx::StealthPopupOfContext(top->mBrowsingContext->Id());
       if (moved && *moved != current) {
         popup.mPosition = moved;
         changed = true;
@@ -234,10 +261,11 @@ struct StealthWindowOrigin {
           gfx::StealthRequestedOuterSize(asked, declared->mRect.Size());
       if (resized != declared->mRect.Size()) {
         popup.mOuterSize = Some(resized);
+        TellResizedByPage(top);
         changed = true;
       }
       if (changed) {
-        top->mBrowsingContext->StealthPopup() = popup;
+        gfx::StealthKeepPopup(top->mBrowsingContext->Id(), popup);
         Resend(top);
       }
     }

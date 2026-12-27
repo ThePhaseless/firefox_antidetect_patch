@@ -1,0 +1,24 @@
+diff --git a/toolkit/components/nimbus/ExperimentAPI.sys.mjs b/toolkit/components/nimbus/ExperimentAPI.sys.mjs
+index 282c342eccd21c9e91737656e5edd6636b40f540..e79ebef70d091fcce03b4e7688b1924d0cc9042d 100644
+--- a/toolkit/components/nimbus/ExperimentAPI.sys.mjs
++++ b/toolkit/components/nimbus/ExperimentAPI.sys.mjs
+@@ -316,6 +316,7 @@ export const ExperimentAPI = new (class {
+     } catch (e) {
+       lazy.log.error("Failed to initialize ExperimentManager:", e);
+     }
++    ChromeUtils.importESModule("resource://gre/modules/juggler/StealthFirstPage.sys.mjs").stealthExperimentManagerStarted();  // STEALTH-HOOK(automation/first-page-after-nimbus)
+ 
+     if (this.#firstStartupTimestamps) {
+       this.#firstStartupTimestamps.managerInitEnd = ChromeUtils.now();
+diff --git a/toolkit/modules/FirstStartup.sys.mjs b/toolkit/modules/FirstStartup.sys.mjs
+index 8fa592e63ca454032e6220e9b9bdf7b4b311025c..105a3479c611ed722f9c18441ebebcab5df3d2ac 100644
+--- a/toolkit/modules/FirstStartup.sys.mjs
++++ b/toolkit/modules/FirstStartup.sys.mjs
+@@ -137,6 +137,7 @@ export var FirstStartup = {
+     } else {
+       this._state = this.UNSUPPORTED;
+     }
++    ChromeUtils.importESModule("resource://gre/modules/juggler/StealthFirstPage.sys.mjs").stealthFirstStartupEnded(this._state);  // STEALTH-HOOK(automation/first-page-after-nimbus)
+ 
+     if (AppConstants.MOZ_NORMANDY) {
+       Glean.firstStartup.normandyInitTime.set(

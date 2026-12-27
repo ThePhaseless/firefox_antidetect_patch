@@ -43,23 +43,6 @@ inline bool StealthUdpProxyAttachRefused(PRFileDesc* aFd,
   return StealthUdpProxyAttachRefused(aFd, proxy);
 }
 
-/* NrSocketBase::CreateSocket: the socket of a PeerConnection is made with the proxy config of its PeerConnection (the layer is put on it by
- * NrSocket::create, from the config). The socket is Mozilla's own `new NrSocket()`, given the config before create() is called; the
- * config is the first argument, Mozilla's expression the last. A template, so that the header does not have to know NrSocket: the
- * access to its private field is checked where the call is made. */
-struct StealthNrSocketAccess {
-  template <typename SocketT>
-  static void SetProxyConfig(SocketT* aSocket, const std::shared_ptr<NrSocketProxyConfig>& aConfig) {
-    aSocket->mProxyConfig = aConfig;
-  }
-};
-
-template <typename SocketT>
-inline SocketT* StealthNrSocketOf(const std::shared_ptr<NrSocketProxyConfig>& aConfig, SocketT* aSocket) {
-  StealthNrSocketAccess::SetProxyConfig(aSocket, aConfig);
-  return aSocket;
-}
-
 bool StealthBind(struct PRFileDesc* aFd, const union PRNetAddr* aAddr);  // nr_stealth_network.h
 
 /* NrSocket::create: the bind of a new socket (StealthBind), and its birth. Only a socket whose bind worked takes the road of its

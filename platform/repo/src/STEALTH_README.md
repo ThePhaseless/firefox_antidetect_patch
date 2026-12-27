@@ -6,17 +6,16 @@ Firefox, patched at the C++ source level so the browser fingerprint is produced 
 engine instead of being injected into the page. This repository holds the patched
 source and publishes the built binaries as releases.
 
-It is the engine behind two projects, and most people want one of those instead of
-this repository:
+It is the engine behind
+**[invisible_playwright](https://github.com/oss-invisible/playwright)**, a Python
+wrapper that drives it through the standard Playwright API; most people want that
+instead of this repository.
 
-- **[invisible_playwright](https://github.com/oss-invisible/playwright)**, a
-  Python wrapper that drives it through the standard Playwright API.
-- **[invisible_firefox](https://github.com/feder-cr/invisible_firefox)**, a profile
-  manager for running many identities from one desktop app.
-
-Current release: **firefox-18**, built from Firefox 151.0. Branch **`stealth/151`** is
-the source of truth; see [STEALTH_BRANCH_README.md](STEALTH_BRANCH_README.md) for the
-patch series.
+The series in
+[oss-invisible/firefox_antidetect_patch](https://github.com/oss-invisible/firefox_antidetect_patch)
+holds this work as patches on the Mozilla release tag, one folder per patch with
+what it does. The Firefox version is that of the tag; the engine releases and
+their Firefox version are on that repository's releases page.
 
 ## What is patched, and why it is done here
 
@@ -35,8 +34,9 @@ canvas pixel output, [the font set](https://github.com/oss-invisible/playwright/
 [WebRTC ICE candidates](https://github.com/oss-invisible/playwright/blob/main/docs/webrtc-ice-candidate-spoofing.md),
 timezone, locale, and the proxy path.
 
-Every value arrives through a preference, so nothing is hardcoded in C++ and one seed
-reproduces one machine. What each of those surfaces reveals, and what it costs to get
+Every declared value comes from outside the engine (preferences, and environment
+variables for what is needed before preferences load), so none is hardcoded in C++
+and one seed reproduces one machine. What each of those surfaces reveals, and what it costs to get
 right, is written up one at a time in the pages linked above.
 
 ## Pointer input and page zoom
@@ -64,12 +64,13 @@ What is sent:
 
 When it fires:
 
-- At `final-ui-startup`, before any tab exists and before web content can observe the
-  request from a page context.
+- Once per browser process, at `final-ui-startup` (the `browser-before-ui-startup`
+  category), before any tab exists and before web content can observe the request
+  from a page context.
 - Fire and forget. Errors are swallowed and the browser never blocks on the network.
 
 It is not optional: the request is made at every start, to this address, and nothing
-in the package or in a setting skips it or moves it. The address is a constant in
+in the package or in a setting skips it or moves it. A request that fails is ignored. The address is a constant in
 [`browser/components/StealthLaunchCounter.sys.mjs`](browser/components/StealthLaunchCounter.sys.mjs).
 
 Why it exists: the build is given away, and archive download counts both undercount

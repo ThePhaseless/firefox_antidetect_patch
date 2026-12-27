@@ -89,7 +89,6 @@ function page() {
   handler._workers = new Map();
   handler._parentOfFrame = new Map();
   handler._frameEventsBeforeFrame = new Map();
-  handler._eventsAfterName = new Map();
   handler._contextFrame = new Map();
   handler._contextsOfFrame = new Map();
   handler._contentChannel = { connect: workerId => ({ send: async () => {}, dispose: () => {} }), register: () => () => {} };

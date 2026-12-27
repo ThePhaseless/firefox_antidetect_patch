@@ -51,8 +51,10 @@ Test references (the grammar of `test`; '' is allowed and is debt):
                                     round runs xpcshell yet, so it is debt until a gate leg does)
     cargo:<crate>::<test path>      a rust test of a crate of ours (`cargo:stealth_x::tests::it_works`): only the format is
                                     checked here; a round must run `cargo test` for the crate (rule T3)
-    wrapper:<path>::<test>          a test of the wrapper repository; <test> may be invariant:<name> or case:<name> for a check of a
-                                    script that is not a test function. `check` has no wrapper and checks only the format; `python
+    wrapper:<path>::<test>          a test of the wrapper repository; under tests/ <test> is a test function (test_x, <Class>::test_x,
+                                    test_x[<params>]), because the junit of pytest holds nothing else; under scripts/ it may also be
+                                    invariant:<name> or case:<name> for a check of a script that writes its own junit. `check` has no
+                                    wrapper and checks only the format (and, under tests/, that the name is a test function); `python
                                     tools/hooks_list.py wrapper-refs --wrapper <dir>` resolves every one against a wrapper checkout
                                     the way py: does: <dir>/<path> exists, and `::<test>` is a def of the file, `::<Class>::<test>`
                                     a class that defines the method, a parametrized id `<test>[<params>]` is the function `<test>`
@@ -62,12 +64,16 @@ on the series' copy of the candidate workflow (platform/ci/src/.github/workflows
 
     gtest:<Suite>.<Name>   the suite is in tools/gtest-suites.json, the one list of the suites the candidate runs
     node:<path>            the node job runs it: <path> matches a glob of a `node --test` line (juggler/tests/*.test.mjs)
-    py:<path>::<name>      some step of a workflow runs the file, or it is a tree python test of the export gate
-                           (modules/libpref/test/test_stealth_*.py)
+    py:<path>::<name>      some step of a workflow runs the file, or it is a tree python test that the job `tree` of checks.yml
+                           collects (modules/libpref/test/test_stealth_*.py, the step "Our python tests of the tree, as junit")
     cargo:<crate>          a step of a workflow runs `cargo test` for the crate (`-p <crate>`, `--package <crate>`, a
                            `--manifest-path` of it, or `--workspace`/`--all`), as the cargo job of cargo-tests.yml does
     wrapper:               the wrapper's own rounds run it: format only
     xpcshell:              run by no round, until a workflow line runs that file with xpcshell
+    static:<path>          a static check of the tree (build/stealth_check_*.py), for a hook no test can turn red: checks.yml runs the
+                           script AND its `--self-test`, in which taking the line of the hook out turns it red (else a failure here). The
+                           script, or a .json beside it that it names, must name the file of the hook. That a self-test case takes out
+                           that very line is read by the judge of the diff
 
 Public API:
 
@@ -79,12 +85,13 @@ Public API:
     problems(root)                    -> list[Failure]   what `check` reports (each one built by fail(): tools/failure.py)
     reference_problem(root, ref)      -> Failure | None  why a test reference does not resolve (wrapper=<dir>: a wrapper: one too)
     wrapper_ref_problems(root, dir)   -> (count, list[Failure])   the wrapper: references that do not resolve in a wrapper checkout
-    main(argv)                        -> int   `wrapper-refs --wrapper <dir> [--root <series>]`: exit 0 all resolve, 1 a miss, 2 cannot run
+    main(argv)                        -> int   `wrapper-refs --wrapper <dir> [--root <series>]`: exit 0 all resolve and run, 1 a miss, 2 cannot run
     missing_test_violations(root)     -> list[Violation]   rules T1, T2 and T3 for hook_contract
     declared_exceptions(root)         -> list[(folder, entry)]   the entries with `exception` and `pm: "approvato"` (G35)
 """
 from __future__ import annotations
 
+import ast
 import difflib
 import fnmatch
 import json
@@ -93,6 +100,7 @@ import shlex
 from pathlib import Path
 
 import hook_contract as hc
+import closed
 import layout
 from failure import Failure, fail
 
@@ -101,14 +109,18 @@ from failure import Failure, fail
 D_HOOK02 = "hook-02-shape-and-contract"
 D_HOOK04 = "hook-04-one-test-per-hook"
 D_PORT06 = "port-06-hooks-only-add"
-HAND_FIELDS = ("test", "anchor", "why", "exception", "reason_kind", "untestable", "pm", "quiet_anchor_why")
+D_SELF = "repo-04-every-failure-says-where-what-fix-rule"
+HAND_FIELDS = ("test", "anchor", "why", "exception", "reason_kind", "untestable", "pm", "quiet_anchor_why", "red_on_old")
 PM_APPROVED = "approvato"
 WORKFLOWS = "platform/ci/src/.github/workflows"
 CANDIDATE_WORKFLOW = "release.yml"
-TREE_PY_TESTS = "modules/libpref/test/test_stealth_*.py"       # run by the export gate (tools/export_gate.py)
+TREE_PY_TESTS = "modules/libpref/test/test_stealth_*.py"       # collected by the job `tree` of checks.yml (py_junit.py list)
 GTEST_RE = re.compile(r"\bTEST(?:_[FP])?\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)")
 GTEST_SUFFIXES = {".cpp", ".cc", ".cxx", ".h", ".hpp"}
 WRAPPER_RE = re.compile(r"^wrapper:[^\s:#]+::\S+$")
+WRAPPER_TEST_FUNCTION_RE = re.compile(r"^(?:\w+::)*test_\w*(?:\[.*\])?$")
+STATIC_RE = re.compile(r"^static:build/\w+\.py$")
+CHECKS_WORKFLOW = "checks.yml"
 CARGO_RE = re.compile(r"^cargo:([A-Za-z0-9_\-]+)::(\w+(?:::\w+)*)$")
 
 
@@ -167,6 +179,8 @@ def _with_hand_fields(e: dict, old: dict | None) -> dict:
     for k in ("exception", "reason_kind", "untestable", "pm"):          # the pm's decisions (G35): only where they were written
         if k in old:
             out[k] = old[k]
+    if "red_on_old" in old:           # C22: the GitHub run where the hook's test is red without the hook
+        out["red_on_old"] = old["red_on_old"]
     if "quiet_anchor_why" in old:        # port-07: why no quieter anchor serves (a hook in the churn band); the shape is C18's to judge
         out["quiet_anchor_why"] = old["quiet_anchor_why"]
     if out["form"] == "unknown" and not hc.excepted_lacks(out):
@@ -411,10 +425,21 @@ def _name_problem(where: str, ref: str, shape: str, path: str, text: str, name: 
     return None
 
 
-def reference_problem(root: Path, ref: str, index: _Index | None = None, where: str | None = None, wrapper: Path | None = None) -> Failure | None:
+def _checks_run(root: Path, script: str) -> bool:
+    """True when checks.yml of the series runs `script` and, apart, its --self-test (commented lines do not run)."""
+    wf = Path(root) / WORKFLOWS / CHECKS_WORKFLOW
+    if not wf.is_file():
+        return False
+    run = re.compile(r"\bpython3?\s+%s(?![\w./-])(?P<self>\s+--self-test\b)?" % re.escape(script))
+    lines = [ln.split(" #", 1)[0] for ln in wf.read_text(encoding="utf-8", errors="replace").split("\n") if not ln.lstrip().startswith("#")]
+    return {bool(m.group("self")) for ln in lines for m in run.finditer(ln)} == {True, False}
+
+
+def reference_problem(root: Path, ref: str, index: _Index | None = None, where: str | None = None, wrapper: Path | None = None,
+                      file: str | None = None) -> Failure | None:
     """None if the test reference resolves, else the failure that says why it does not (grammar in the module docstring);
     `where` is the hook's place in HOOKS.json (`_where`); `wrapper` is a checkout of the wrapper, against which a wrapper: reference is
-    resolved (without it only its format is checked)."""
+    resolved (without it only its format is checked); `file` is the file of the hook, which a static: check must name."""
     index = index or _Index(root)
     where = where or "the `test` of a HOOKS.json entry"
     grammar = "docs/STRUCTURE.md, test references"
@@ -427,6 +452,24 @@ def reference_problem(root: Path, ref: str, index: _Index | None = None, where: 
             return None
         return _ref_failure(where, ref, "no TEST(%s, %s) or TEST_F(%s, %s) in any folder's src/" % (suite, name, suite, name),
                             "write that gtest under the src/ of a folder, or name a gtest that exists")
+    if kind == "static":
+        if not STATIC_RE.match(ref):
+            return _ref_failure(where, ref, "it is not static:build/<script>.py", "write static:build/<script>.py (%s)" % grammar)
+        p = index.src_file(rest)
+        if p is None:
+            return _ref_failure(where, ref, "%s is in no folder's src/" % rest, "name a static check that exists as <folder>/src/%s" % rest)
+        text = p.read_text(encoding="utf-8", errors="replace")
+        text += "".join(data.read_text(encoding="utf-8", errors="replace") for data in sorted(p.parent.glob("*.json")) if data.name in text)
+        if "--self-test" not in p.read_text(encoding="utf-8", errors="replace"):
+            return _ref_failure(where, ref, "%s has no --self-test: a check nobody has seen red proves nothing" % rest,
+                                "give the check a --self-test in which taking the line of the hook out turns it red")
+        if not _checks_run(root, rest):
+            return _ref_failure(where, ref, "%s does not run both `python3 %s` and `python3 %s --self-test`" % (CHECKS_WORKFLOW, rest, rest),
+                                "add both lines to %s (in the Firefox source, then export), or name a test that turns red without the hook" % CHECKS_WORKFLOW)
+        if file and file not in text:
+            return _ref_failure(where, ref, "%s does not name %s, the file of the hook: a check that does not read it cannot turn red for it" % (rest, file),
+                                "add to the check the rule that reads this file, or name a test that turns red without the hook")
+        return None
     if kind == "node":
         path, _, title = rest.partition("#")
         if not path:
@@ -473,6 +516,9 @@ def reference_problem(root: Path, ref: str, index: _Index | None = None, where: 
         label, colon, bare = name.partition(":")
         if colon and label in ("invariant", "case") and not bare:
             return _ref_failure(where, ref, "it is not wrapper:<path>::%s:<name>" % label, "write the name of the %s after the colon" % label)
+        if path.startswith("tests/") and not WRAPPER_TEST_FUNCTION_RE.match(name):
+            return _ref_failure(where, ref, "%r is not a test function, and the junit of pytest holds test functions only, so the hook tests judge never finds it" % name,
+                                "name the test function that runs the case (test_x, <Class>::test_x, test_x[<params>]) and write the case in the folder's FEATURE.md (docs/STRUCTURE.md, test references)")
         if wrapper is None:
             return None                     # the format only: `check` has no wrapper checkout (`wrapper-refs` has)
         base = Path(wrapper).resolve()
@@ -487,6 +533,30 @@ def reference_problem(root: Path, ref: str, index: _Index | None = None, where: 
         return _ref_failure(where, ref, "it is not cargo:<crate>::<full test path>", "write cargo:<crate>::<full test path> (%s)" % grammar)
     return _ref_failure(where, ref, "its kind %r is none of gtest:, node:, py:, xpcshell:, cargo:, wrapper:" % kind,
                         "start the reference with one of them (%s)" % grammar)
+
+
+def registry_problems(root: Path) -> list:
+    """A row `gtest:<Suite>.<Name>` of tools/regressions.json names a TEST, TEST_F or TEST_P of the series' code. A row whose test was renamed
+    or removed makes the candidate red with "no result in this candidate", and no round before it says so. The suites of a closed directory
+    (CLOSED.json) are not judged: their sources are not in the series."""
+    path = Path(root) / "tools" / "regressions.json"
+    if not path.is_file():
+        return []
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+        tests = [r["test"] for r in rows if str(r["test"]).startswith("gtest:")]
+    except (ValueError, TypeError, KeyError) as exc:
+        return [fail("tools/regressions.json", "it cannot be read as an array of rows with a `test`: %s" % exc, "write it as a JSON array of rows", D_SELF)]
+    index = _Index(root)
+    private = {s["suite"] for e in closed.entries(Path(root)) for s in e["gtest_suites"]}
+    found = []
+    for test in tests:
+        suite, _, name = test[len("gtest:"):].partition(".")
+        if suite not in private and (suite, name) not in index.gtests():
+            found.append(fail("tools/regressions.json, the row %s" % test, "no TEST, TEST_F or TEST_P(%s, %s) in any folder's src/" % (suite, name),
+                              "if the test was renamed or replaced, write its new name in `test` and add `replaced` with the old name, why and pr; "
+                              "if the new name already has a row, write a gtest without one that proves the same defect; if it was deleted, write it back", D_SELF))
+    return found
 
 
 # --------------------------------------------------------------------------- the check
@@ -577,6 +647,28 @@ def declared_exceptions(root: Path) -> list:
     return [(f, e) for f in folders(root) for e in expected(root, f) if is_declared_exception(e)]
 
 
+def node_test_only_reads(path: Path) -> bool:
+    """A node test that reads files and runs no code of the tree."""
+    return bool(NODE_READS_RE.search(path.read_text(encoding="utf-8", errors="replace"))) and not node_test_runs_code(path)
+
+
+def node_test_runs_code(path: Path, seen: set | None = None) -> bool:
+    """Whether a node test runs code of the tree: it evaluates a text (vm, Function, eval) or imports a module of the tree. A helper of the
+    tests (`_name.mjs`) counts for what it does itself. A test that only reads files and matches their text runs nothing."""
+    seen = set() if seen is None else seen
+    if path in seen or not path.is_file():
+        return False
+    seen.add(path)
+    text = NODE_COMMENT_RE.sub("", path.read_text(encoding="utf-8", errors="replace"))
+    if NODE_RUNS_CODE_RE.search(text):
+        return True
+    for name in NODE_IMPORT_RE.findall(text):
+        other = (path.parent / name).resolve()
+        if other.is_file() and (not other.name.startswith("_") or node_test_runs_code(other, seen)):
+            return True
+    return False
+
+
 def problems(root: Path) -> list:
     """What `check` reports, as a list of Failure: a folder whose committed HOOKS.json differs from what its hooks.patch generates
     (missing file, a hook missing or extra, a field changed, the order) and a `test` that names a test that does not exist."""
@@ -610,9 +702,17 @@ def problems(root: Path) -> list:
                 found.append(fail(_where(folder, c), "the test of the hook `%s` is %r, not a string" % (_label(c), ref),
                                   "write the reference as a text, e.g. py:<path>::<name> (docs/STRUCTURE.md, test references)", D_HOOK04))
             elif ref:
-                why = reference_problem(root, ref, index, _where(folder, c))
+                why = reference_problem(root, ref, index, _where(folder, c), file=c.get("file"))
                 if why:
                     found.append(why)
+                elif (ref.startswith("node:") and c.get("form") not in hc.NO_BEHAVIOUR_FORMS
+                      and not (is_declared_exception(c) or is_untestable(c))):
+                    test = index.src_file(ref[len("node:"):].partition("#")[0])
+                    if test is not None and node_test_only_reads(test.resolve()):
+                        found.append(fail(_where(folder, c), "the only test of the hook `%s` reads the source and runs none of it: it stays green "
+                                          "when the behaviour is gone" % _label(c),
+                                          "name a test of behaviour (gtest, wrapper, a node test that evaluates the code), or, where none can turn "
+                                          "red, a static:build/<script>.py check with a --self-test", D_HOOK04))
     return found
 
 
@@ -621,32 +721,225 @@ WRAPPER_REFS = "wrapper-refs"
 CANNOT_RUN = 2          # the exit code of a command that could not run (0: every reference resolves, 1: some does not)
 
 
+FEATURE_REF_RE = re.compile(r"wrapper:((?:tests|scripts)/[\w./-]*\w)((?:::(?:invariant:|case:)?\w(?:[\w.-]*\w)?(?:\[[^\]\s]*\])?)*)")
+BARE_TEST_RE = re.compile(r"(?<![\w/.:*-])(test_[a-z0-9_]*[a-z0-9])(?![\w*<{\[-]|\.\w)")
+PYTHON_FILE_RE = re.compile(r"(?<![\w.<%{/-])((?:[\w.-]+/)*[\w-]+\.py)(?!\w)")
+MOZILLA_DIRS = frozenset("accessible browser build caps chrome devtools docshell dom editor extensions gfx hal image intl ipc js layout media "
+                         "memory modules mozglue netwerk parser python security services storage taskcluster testing third_party toolkit "
+                         "uriloader view widget xpcom".split())
+NODE_RUNS_CODE_RE = re.compile(r"\bvm\.\w|new (?:Async)?Function\b|\beval\(|loadSubScript|await import\((?!\s*['\"]node:)|compileFunction")
+NODE_COMMENT_RE = re.compile(r"(?m)^\s*(?://.*$|/\*(?s:.*?)\*/)")
+NODE_READS_RE = re.compile(r"\breadFile(?:Sync)?\b|\bIOUtils\.")
+NODE_IMPORT_RE = re.compile(r"(?:\bfrom\s+|\brequire\(\s*)['\"](\.[^'\"]+)['\"]")
+ROWS_FILE = "ci/required-suites.json"
+WHOLE_UNIT_RUN = "pytest tests/ "          # the run of tests.yml that takes every test its addopts do not leave out
+UNIT_RUN_LEAVES_OUT = {"e2e", "slow"}
+
+
 def wrapper_refs(root: Path) -> tuple:
-    """([(folder, entry)], [Failure]): the hooks of the series (SERIES order, each HOOKS.json as committed) whose `test` is a `wrapper:`
-    reference, and a failure for each HOOKS.json that is not a JSON list."""
-    root, hooks, found = Path(root), [], []
+    """([(where, ref)], [Failure]): every `wrapper:` reference of the series (SERIES order: each HOOKS.json as committed, then each
+    FEATURE.md), and a failure for each HOOKS.json that is not a JSON list."""
+    root, refs, found = Path(root), [], []
     for folder in series_names(root):
-        if not list_path(root, folder).is_file():
+        if list_path(root, folder).is_file():
+            try:
+                committed = load(root, folder)
+            except ValueError as exc:
+                found.append(fail(_where(folder), "it is not JSON: %s" % exc,
+                                  "restore the file from git (`git checkout -- %s/HOOKS.json`), then run `python tools/engine.py hooks-list`" % folder, D_HOOK02))
+                committed = None
+            refs += [(_where(folder, c), str(c["test"])) for c in committed if isinstance(c, dict)
+                     and str(c.get("test", "")).startswith("wrapper:")] if isinstance(committed, list) else []
+    for folder in series_names(root):
+        feature = root / folder / "FEATURE.md"
+        if feature.is_file():
+            refs += [("%s/FEATURE.md" % folder, m.group(0)) for m in FEATURE_REF_RE.finditer(feature.read_text(encoding="utf-8", errors="replace"))]
+    return refs, found
+
+
+def bare_test_names(root: Path) -> list:
+    """[(where, name)]: the test names a FEATURE.md writes without a path (`test_x`)."""
+    named = []
+    for folder in series_names(root):
+        feature = Path(root) / folder / "FEATURE.md"
+        if not feature.is_file():
             continue
-        try:
-            committed = load(root, folder)
-        except ValueError as exc:
-            found.append(fail(_where(folder), "it is not JSON: %s" % exc,
-                              "restore the file from git (`git checkout -- %s/HOOKS.json`), then run `python tools/engine.py hooks-list`" % folder, D_HOOK02))
+        for line in feature.read_text(encoding="utf-8", errors="replace").splitlines():
+            named += [("%s/FEATURE.md" % folder, m.group(1)) for m in BARE_TEST_RE.finditer(FEATURE_REF_RE.sub(" ", line))]
+    return named
+
+
+def python_files(root: Path) -> list:
+    """[(where, path)]: the Python files a FEATURE.md names without `wrapper:` and that are not Mozilla's (its own tree directories)."""
+    named = []
+    for folder in series_names(root):
+        feature = Path(root) / folder / "FEATURE.md"
+        if not feature.is_file():
             continue
-        hooks += [(folder, c) for c in committed if isinstance(c, dict) and str(c.get("test", "")).startswith("wrapper:")] if isinstance(committed, list) else []
-    return hooks, found
+        for number, line in enumerate(feature.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            for m in PYTHON_FILE_RE.finditer(FEATURE_REF_RE.sub(" ", line)):
+                path = m.group(1).removeprefix("./")
+                if path.startswith("invisible_core/"):          # the core's: no checkout here holds it
+                    continue
+                if path.partition("/")[0] not in MOZILLA_DIRS or "/" not in path:
+                    named.append(("%s/FEATURE.md:%d" % (folder, number), path))
+    return named
+
+
+def _series_files(root: Path) -> list:
+    """The paths the series has: its own files, what its folders carry under src/ and what its patches change."""
+    root = Path(root)
+    paths = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and ".git" not in p.relative_to(root).parts]
+    for patch in root.rglob("hooks.patch"):
+        paths += [line[6:].strip() for line in patch.read_text(encoding="utf-8", errors="replace").splitlines() if line.startswith("+++ b/")]
+    return paths
+
+
+def _series_names_of_tests(root: Path) -> set:
+    """The test names the series itself holds: every `def` / `function` test_* of a folder's src/ and of tools/, and every file name."""
+    names = set()
+    for base, pattern in [(Path(root) / f / "src", "**/*") for f in series_names(root)] + [(Path(root) / "tools", "**/*")]:
+        for p in base.glob(pattern):
+            if p.suffix in (".py", ".js", ".mjs") and p.is_file():
+                names.add(p.name.partition(".")[0])
+                names.update(re.findall(r"\b(?:def|function\*?)\s+(test_\w+)", p.read_text(encoding="utf-8", errors="replace")))
+    return names
+
+
+def _marks(nodes: list) -> set:
+    """The names of the pytest.mark.<name> in these decorators or values."""
+    return {n.attr for node in nodes for n in ast.walk(node) if isinstance(n, ast.Attribute)
+            and isinstance(n.value, ast.Attribute) and n.value.attr == "mark"}
+
+
+def _test_marks(text: str) -> dict:
+    """{test function: its marks, with those of its class and of the module}."""
+    tree = ast.parse(text)
+    module = _marks([n.value for n in tree.body if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "pytestmark" for t in n.targets)])
+    found = {}
+    scopes = [(tree.body, module)] + [(n.body, module | _marks(n.decorator_list)) for n in tree.body if isinstance(n, ast.ClassDef)]
+    for body, outer in scopes:
+        for n in body:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                found[n.name] = found.get(n.name, set()) | outer | _marks(n.decorator_list)
+    return found
+
+
+class RoundsUnreadable(ValueError):
+    """The wrapper checkout does not hold what says which tests its rounds run; `failure` is what to print."""
+
+    def __init__(self, failure: Failure):
+        super().__init__(failure.what)
+        self.failure = failure
+
+
+class _WrapperRounds:
+    """What the rounds of a wrapper checkout run: the rows of ci/required-suites.json (files and nodes, with their marker expression)
+    and the command lines of its workflows. ValueError when the checkout holds neither: nothing can then be judged."""
+
+    def __init__(self, wrapper: Path, series: Path):
+        self.wrapper = Path(wrapper)
+        workflows = sorted((self.wrapper / ".github" / "workflows").glob("*.yml"))
+        if not (self.wrapper / ROWS_FILE).is_file() or not workflows:
+            raise RoundsUnreadable(fail("wrapper-refs", "the wrapper checkout %s has no %s or no .github/workflows: what its rounds run cannot be read" % (wrapper, ROWS_FILE),
+                                        "check out ci/ and .github/workflows/ of the wrapper too (the job wrapper-refs of the candidate)", D_HOOK04))
+        self.rows = json.loads((self.wrapper / ROWS_FILE).read_text(encoding="utf-8"))
+        self.lines, self.series_lines = [], []
+        for wf in workflows:
+            for line in wf.read_text(encoding="utf-8", errors="replace").splitlines():
+                t = line.strip()
+                # a comment, a `paths:` filter item and an --ignore name a file and run nothing
+                if not t.startswith(("#", "- tests/", "- scripts/", "- 'tests/", '- "tests/')) and "--ignore" not in t:
+                    self.lines.append(t + " ")
+        # a script of the wrapper is also run by the candidate of the series (the host gate): its workflows count for scripts/
+        for wf in sorted((Path(series) / ".github" / "workflows").glob("*.yml")):
+            self.series_lines += [t.strip() + " " for t in wf.read_text(encoding="utf-8", errors="replace").splitlines()
+                                  if not t.strip().startswith(("#", "- scripts/", "- 'scripts/", '- "scripts/'))]
+        self._marks = {}
+
+    def _in_a_workflow(self, text: str, lines: list | None = None) -> bool:
+        return any(re.search(re.escape(text) + r"(?![\w\[])", line) for line in (self.lines if lines is None else lines))
+
+    def runs(self, path: str, function: str | None) -> bool:
+        """Does a round run the test `function` (None: any test) of the file `path` of the wrapper?"""
+        if path.startswith("scripts/"):
+            return self._in_a_workflow(path) or self._in_a_workflow(Path(path).name) or self._in_a_workflow(path, self.series_lines)
+        if not Path(path).name.startswith("test_"):
+            return True                     # a file of cases (tests/_matrix.py): the test that runs it is what a hook names
+        if path not in self._marks:
+            self._marks[path] = _test_marks((self.wrapper / path).read_text(encoding="utf-8", errors="replace"))
+        marks = self._marks[path]
+        wanted = [marks.get(function, set())] if function else list(marks.values()) or [set()]
+        whole = any(WHOLE_UNIT_RUN in line for line in self.lines)
+        for have in wanted:
+            if whole and not have & UNIT_RUN_LEAVES_OUT:
+                return True
+            for row in self.rows:
+                for entry in row.get("tests", []):
+                    file, _, node = entry.partition("::")
+                    if file == path and (not node or function is None or node.partition("[")[0].split("::")[-1] == function) \
+                            and _selects(row.get("marker", ""), have):
+                        return True
+        return self._in_a_workflow(path) or (function is not None and self._in_a_workflow("%s::%s" % (path, function)))
+
+
+def _selects(expression: str, marks: set) -> bool:
+    """pytest -m `expression` (names, and, or, not, parentheses) on a test with these marks."""
+    if not expression:
+        return True
+    python = re.sub(r"\w+", lambda m: m.group(0) if m.group(0) in ("and", "or", "not") else str(m.group(0) in marks), expression)
+    return bool(eval(python, {"__builtins__": {}}))
+
+
+def _not_run(where: str, ref: str) -> Failure:
+    return fail(where, "no round of the wrapper runs the test it names, `%s`" % ref,
+                "add the test to a row of %s (or a command of a workflow of the wrapper) that selects its marks, or name a test a round runs "
+                "(docs/STRUCTURE.md, test references)" % ROWS_FILE, D_HOOK04)
 
 
 def wrapper_ref_problems(root: Path, wrapper: Path) -> tuple:
     """(number of wrapper: references, [Failure]): every one that does not resolve in the wrapper checkout (the file is missing, or does
-    not define the test), and every HOOKS.json that cannot be read."""
-    hooks, found = wrapper_refs(root)
-    for folder, c in hooks:
-        why = reference_problem(root, c["test"], where=_where(folder, c), wrapper=wrapper)
+    not define the test), every one no round of the wrapper runs, the same for the bare test names of a FEATURE.md (which may also be a
+    test of the series), and every HOOKS.json that cannot be read. RoundsUnreadable when the rounds of the wrapper cannot be read."""
+    refs, found = wrapper_refs(root)
+    wrapper, rounds = Path(wrapper), _WrapperRounds(wrapper, root)
+    for where, ref in refs:
+        path, _, name = ref[len("wrapper:"):].partition("::")
+        label, colon, _bare = name.partition(":")
+        function = None if not name or (colon and label in ("invariant", "case")) else name.partition("[")[0].split("::")[-1]
+        hook = not where.endswith("FEATURE.md")
+        if hook:
+            why = reference_problem(root, ref, where=where, wrapper=wrapper)
+        elif not (wrapper / path).is_file():
+            why = _ref_failure(where, ref, "%s is not a file of the wrapper checkout (%s)" % (path, wrapper),
+                               "write the file the wrapper has at the commit the candidate uses (docs/STRUCTURE.md, test references)")
+        else:
+            why = _name_problem(where, ref, "wrapper:<path>", path, (wrapper / path).read_text(encoding="utf-8", errors="replace"), name) if name else None
         if why:
             found.append(why)
-    return len(hooks), found
+        elif (wrapper / path).suffix == ".py" and not rounds.runs(path, function):
+            found.append(_not_run(where, ref))
+    bare = bare_test_names(root)
+    if bare:
+        series = _series_names_of_tests(root)
+        files = {p.relative_to(wrapper).as_posix(): p.read_text(encoding="utf-8", errors="replace")
+                 for d in ("tests", "scripts") for p in (wrapper / d).glob("**/*.py")}
+        stems = {Path(path).stem for path in files}
+        for where, name in bare:
+            if name in series or name in stems:
+                continue
+            holders = [path for path, text in files.items() if re.search(r"\bdef\s+%s\b" % name, text)]
+            if not holders:
+                found.append(fail(where, "it names `%s`, and neither the wrapper nor the series has a test or a file of that name" % name,
+                                  "write the name the test has now, as wrapper:<path>::<test>, or take the name out (docs/STRUCTURE.md, test references)", D_HOOK04))
+            elif not any(rounds.runs(path, name) for path in holders):
+                found.append(_not_run(where, name))
+    have = _series_files(root) + [p.relative_to(wrapper).as_posix() for p in wrapper.rglob("*.py")]
+    for where, path in python_files(root):
+        if not any(p == path or p.endswith("/" + path) for p in have):
+            found.append(fail(where, "it names %s, and neither the series nor the wrapper has that file" % path,
+                              "write the file there is now, a test of the wrapper as wrapper:tests/<file>, or take the sentence out", D_HOOK04))
+    return len(refs), found
 
 
 def main(argv: list | None = None) -> int:
@@ -669,10 +962,14 @@ def main(argv: list | None = None) -> int:
         print(fail(command, "no HOOKS.json is found under %s (no SERIES, or none of its folders has one)" % a.root,
                    "pass --root <the series checkout>: the folder that holds SERIES and the HOOKS.json of its folders", D_HOOK04))
         return CANNOT_RUN
-    count, found = wrapper_ref_problems(a.root, a.wrapper)
+    try:
+        count, found = wrapper_ref_problems(a.root, a.wrapper)
+    except RoundsUnreadable as exc:
+        print(exc.failure)
+        return CANNOT_RUN
     for problem in found:
         print(problem)
-    print("%d wrapper: references in the HOOKS.json of the series, %d problems" % (count, len(found)), file=sys.stderr if found else sys.stdout)
+    print("%d wrapper: references in the HOOKS.json and FEATURE.md of the series, %d problems" % (count, len(found)), file=sys.stderr if found else sys.stdout)
     return 1 if found else 0
 
 
@@ -814,7 +1111,7 @@ class _Rounds:
 
     def runs(self, ref: str):
         """True/False if a round runs the test `ref` names; None when it cannot be judged (no workflow, a format
-        that is not one of gtest/node/py, a malformed reference: `problems` reports those)."""
+        that is not one of gtest/node/py/xpcshell/cargo, a malformed reference: `problems` reports those)."""
         kind, _, rest = ref.partition(":")
         if kind == "xpcshell":      # no round runs xpcshell yet: debt until a workflow line does
             path = rest.partition("#")[0]

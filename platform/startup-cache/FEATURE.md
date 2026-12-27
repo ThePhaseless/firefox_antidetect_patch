@@ -2,7 +2,7 @@
 
 Category: other
 Prefs: none read directly
-Test: gtest:StealthStartupCache.AWriteNeverLowersItsIOPriority
+Test: static:build/stealth_check_sources.py
 
 ## What it does
 
@@ -11,39 +11,26 @@ The write holds `mTableLock` from its first entry to its last, and the main
 thread takes the same lock in `GetBuffer()` for every module it loads, so a
 starved writer is a starved main thread. On Windows the lowered priority is
 `THREAD_MODE_BACKGROUND_BEGIN`, which lowers the thread's CPU priority as well
-as its I/O, and the write compresses every entry with LZ4 HC. Upstream saw it
-at shutdown (bug 2037923) and exempted only that write; the first regular write,
-about 30 s after a launch, is the same inversion. Measured with
-eleven browsers at once on Windows: the parent's main thread stands in
-`GetBuffer()` for 7-27 s with its CPU idle, behind a pool thread in
-`WriteToDisk()`, and nothing it owes the pages or the
-automation pipe goes out meanwhile. With background mode refused from outside,
-the same runs never wait more than 4.5 s and the writes take 0.7-2 s.
+as its I/O, and the write compresses every entry with LZ4 HC. With eleven
+browsers at once on Windows the parent's main thread stands in `GetBuffer()`
+for 7-27 s with its CPU idle; with background mode refused it never waits more
+than 4.5 s and the writes take 0.7-2 s. Mozilla has the same change in Firefox
+162.0.1 (bug 2095840); this folder carries it for older tags.
 
 ## Hooks in Mozilla files
 
-- `startupcache/StartupCache.cpp`: `#include "StealthStartupCache.h"` in a block
-  of ours after Mozilla's includes (registration), and in the write lambda of
-  `StartupCache::MaybeWriteOffMainThread` the condition
-  `if (aUseLowPriorityIO)` is wrapped: `if (StealthWritesMayLowerIOPriority(aUseLowPriorityIO)) {`
-  (wrap of expression; the parameter is captured by value, so a guard at the top
-  cannot change it). The function is `aWanted && false`: the lambda body and
-  Mozilla's `lowPriority.emplace()` stay in the tree and unreachable.
-- `startupcache/moz.build`: `EXPORTS.mozilla.scache += ["StealthStartupCache.h"]`
-  after the closing `]` of Mozilla's list.
-- `startupcache/test/moz.build`: `UNIFIED_SOURCES += ["TestStealthStartupCache.cpp"]`
-  after the closing `]` of Mozilla's list.
-
-`startupcache/StartupCache.h` and `startupcache/test/TestStartupCache.cpp` are as
-in the tag. Own files: `startupcache/StealthStartupCache.h` (header only,
-namespace `mozilla::scache`, the constant and the function) and
-`startupcache/test/TestStealthStartupCache.cpp`.
+- `startupcache/StartupCache.h`: the default of `aUseLowPriorityIO` in
+  `MaybeWriteOffMainThread` is `false` (declared value). The calls that pass no
+  argument take it; the shutdown call passes `false` already.
 
 ## Test
 
-`gtest:StealthStartupCache.AWriteNeverLowersItsIOPriority`: the function is
-false for both values of its argument. The value is a constant, so there is
-nothing to flip for a negative control; the wiring in `StartupCache.cpp` is
-proven by `HOOKS.json` and the marker rule. The suite `StealthStartupCache.*`
-must be in the gtest filter of the candidate (`release.yml`, `release_plan.py`
-`DEFAULT_GTEST_FILTER`, `test_release_path.py`): without it no round runs this test (G20, G42).
+`static:build/stealth_check_sources.py`, rule 9 (run by checks.yml, with
+`--self-test`): the default in the header is `false` (red with the tag's
+`true`), and no call in `StartupCache.cpp` asks for `true`.
+
+## Shape
+
+chosen: hooks=1 files=1 removed=1 conflicts=0; pass false at each call that takes the default: hooks=2 files=1 removed=2 conflicts=0; why the value is written once in Mozilla, in the declaration, and a call that a later tag adds takes it from there.
+
+The other shape rewrites in startupcache/StartupCache.cpp the two calls of MaybeWriteOffMainThread that pass no argument (the initial write and the one of StartupCache::WriteTimeout). A new call with no argument would take the lowered priority again, with no conflict to show it.

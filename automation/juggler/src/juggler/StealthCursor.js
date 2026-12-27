@@ -28,9 +28,10 @@
  * enumerate, which is a tell and breaks rule 12.
  *
  * ⛔ WHY IT CAN WORK AT ALL. Juggler dispatches the mouse INTO THE CHROME
- * WINDOW: `Page.dispatchMouseEvent` takes the `<browser>` bounding box and
- * calls `win.windowUtils.jugglerSendMouseEvent(...)` with page coordinates
- * offset into chrome space (`protocol/PageHandler.js`). So a `mousemove`
+ * WINDOW: `Page.dispatchMouseEvent` calls
+ * `win.windowUtils.jugglerSendMouseEvent(...)` with page coordinates relative
+ * to the `<browser>`, which the door puts into chrome space
+ * (`protocol/PageHandler.js`, dom/base/StealthJugglerInput.h). So a `mousemove`
  * listener on the chrome document sees automated movement in exactly the
  * coordinates this overlay needs. ⛔ THAT IS THE LOAD-BEARING ASSUMPTION of
  * this file and it is VERIFIED, not assumed: `tests/gates/chrome_cursor.py`

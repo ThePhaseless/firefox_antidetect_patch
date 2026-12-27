@@ -159,34 +159,30 @@ test('F4 the roots of a crashed frame and of the frames below it end; the others
   assert.deepEqual(Array.from(w.mux.rootIds()).sort(), [MAIN, 4]);
 });
 
-test('F5 an actor that is destroyed refuses the name of an <iframe> and the barrier asked of it, and keeps what a new actor can answer', async () => {
+test('F5 an actor that is destroyed refuses the barrier asked of it, and keeps what a new actor can answer', async () => {
   const w = world();
   const t = w.frame('ft', bc(MAIN, null, true));
   const x = w.frame('fx', bc(2, t, true));
   w.frame('fy', bc(3, x, true));
   await w.root(MAIN, {isMain: true});
   const other = await w.root(2);
-  other.behavior.frameName = never;
   other.behavior.barrier = never;
   other.behavior.getFrameQuads = never;
-  const name = w.page.send('frameName', {childFrameId: 'fy'});      // asked of the root of fy's parent, fx's
   const barrier = w.page.send('barrier', {frameId: 'fx'});
   const quads = w.page.send('getFrameQuads', {frameId: 'fx'});
   let quadsSettled = false;
   quads.then(() => { quadsSettled = true; }, () => { quadsSettled = true; });
   await settle();
-  assert.deepEqual(other.methods(), ['frameName', 'barrier', 'getFrameQuads']);
+  assert.deepEqual(other.methods(), ['barrier', 'getFrameQuads']);
   // a refusal is read as a state, so a request that is never answered fails the test instead of hanging it
   const stateOf = promise => {
     const state = {value: 'pending'};
     promise.then(() => { state.value = 'answered'; }, e => { state.value = e.message; });
     return state;
   };
-  const nameState = stateOf(name);
   const barrierState = stateOf(barrier);
   w.mux.unbindRoot(2, other.actor);                                  // the document of fx goes: its actor is destroyed
   await settle();
-  assert.equal(nameState.value, 'Failed to find frame with id = fy');
   assert.equal(barrierState.value, 'Failed to find frame with id = fx');
   assert.equal(quadsSettled, false, 'a read of a frame is kept for the next actor, as it was');
 });

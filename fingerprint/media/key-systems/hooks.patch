@@ -1,0 +1,55 @@
+diff --git a/dom/media/eme/MediaKeySystemAccess.cpp b/dom/media/eme/MediaKeySystemAccess.cpp
+index e77fb05131cef6724939a7eead195c0035016598..b2d0eaf9f2600bc5ef438982cf28fd8c5660b4cb 100644
+--- a/dom/media/eme/MediaKeySystemAccess.cpp
++++ b/dom/media/eme/MediaKeySystemAccess.cpp
+@@ -36,6 +36,8 @@
+ #  include "mozilla/gfx/gfxVars.h"
+ #endif
+ 
++#include "StealthPlayReadyNames.h"  // STEALTH-HOOK(fingerprint/media/key-systems)
++
+ namespace mozilla::dom {
+ 
+ #ifdef MOZ_WMF_CDM
+@@ -129,6 +131,7 @@ static MediaKeySystemStatus EnsureCDMInstalled(const nsAString& aKeySystem,
+ /* static */
+ MediaKeySystemStatus MediaKeySystemAccess::GetKeySystemStatus(
+     const MediaKeySystemAccessRequest& aRequest, nsACString& aOutMessage) {
++  if (StealthIsPlayReadyNameWithoutCdm(aRequest.mKeySystem)) return MediaKeySystemStatus::Available;  // STEALTH-HOOK(fingerprint/media/key-systems)
+   const nsString& keySystem = aRequest.mKeySystem;
+ 
+   MOZ_ASSERT(StaticPrefs::media_eme_enabled() ||
+diff --git a/dom/media/eme/MediaKeySystemAccessManager.cpp b/dom/media/eme/MediaKeySystemAccessManager.cpp
+index aaa3ff25b64f1f51f8f70f980f30d8b649f9cdc1..bf981d63b2c8a6130e46d60e4339f44c747e2655 100644
+--- a/dom/media/eme/MediaKeySystemAccessManager.cpp
++++ b/dom/media/eme/MediaKeySystemAccessManager.cpp
+@@ -23,6 +23,8 @@
+ #include "nsServiceManagerUtils.h"
+ #include "nsTHashMap.h"
+ 
++#include "StealthPlayReadyNames.h"  // STEALTH-HOOK(fingerprint/media/key-systems)
++
+ namespace mozilla::dom {
+ 
+ MediaKeySystemAccessManager::PendingRequest::PendingRequest(
+@@ -411,7 +413,7 @@ void MediaKeySystemAccessManager::RequestMediaKeySystemAccess(
+       !IsPlayReadyKeySystemAndSupported(aRequest->mKeySystem) &&
+       !IsWidevineExperimentKeySystemAndSupported(aRequest->mKeySystem) &&
+ #endif
+-      !IsClearkeyKeySystem(aRequest->mKeySystem)) {
++      !StealthKnowsKeySystem(aRequest->mKeySystem, IsClearkeyKeySystem(aRequest->mKeySystem))) {  // STEALTH-HOOK(fingerprint/media/key-systems)
+     // Not to inform user, because nothing to do if the keySystem is not
+     // supported.
+     aRequest->RejectPromiseWithNotSupportedError(
+diff --git a/dom/media/gtest/moz.build b/dom/media/gtest/moz.build
+index 33ea9f52e5a4930140aa10317bbc228193b7ff2c..c93a9176d02019c1eeb86d12523de9fab6369aef 100644
+--- a/dom/media/gtest/moz.build
++++ b/dom/media/gtest/moz.build
+@@ -107,6 +107,7 @@ SOURCES += ["TestStealthAudioOutputLatency.cpp"]  # STEALTH-HOOK(fingerprint/aud
+ SOURCES += ["TestStealthMediaDeclaration.cpp"]  # STEALTH-HOOK(fingerprint/media/decode-declaration)
+ SOURCES += ["TestStealthMediaEnumeration.cpp"]  # STEALTH-HOOK(fingerprint/media/enumeration)
+ SOURCES += ["TestStealthSilentCubeb.cpp"]  # STEALTH-HOOK(fingerprint/audio/silent-output)
++SOURCES += ["TestStealthPlayReadyNames.cpp"]  # STEALTH-HOOK(fingerprint/media/key-systems)
+ 
+ if CONFIG["MOZ_WEBRTC"]:
+     LOCAL_INCLUDES += [

@@ -4,10 +4,6 @@
   "docshell/base/moz.build",
   "docshell/base/nsDocShell.cpp",
   "docshell/base/test/gtest/moz.build",
-  "netwerk/base/LoadInfo.cpp",
-  "netwerk/base/LoadInfo.h",
-  "netwerk/base/moz.build",
-  "netwerk/base/nsILoadInfo.idl",
   "netwerk/ipc/DocumentLoadListener.cpp"
  ],
  "added": {
@@ -16,19 +12,19 @@
   "docshell/base/StealthNavigationEvents.h": "100644",
   "docshell/base/test/gtest/TestStealthNavigation.cpp": "100644",
   "docshell/base/test/gtest/stealth.build": "100644",
+  "juggler/tests/a_page_navigation_waits_for_the_commit_of_the_document_that_started_it.test.mjs": "100644",
   "juggler/tests/navigation_hook_runs_only_for_a_load_that_leaves_the_document.test.mjs": "100644",
-  "netwerk/base/StealthLoadInfo.cpp": "100644",
-  "netwerk/base/StealthLoadInfo.h": "100644"
+  "juggler/tests/the_navigation_id_of_a_request_is_read_from_the_property_of_its_channel.test.mjs": "100644"
  },
  "sha256": {
-  "docshell/base/StealthNavigation.cpp": "e09ca4e758d3b7e45fa4ddfc78898fc6d5d41d0f8252d6ffece7fd6cd9ef835f",
-  "docshell/base/StealthNavigation.h": "523b90298b52c3b62525665153ccf0558a5f89790ab25129a63fb40c42f72dee",
-  "docshell/base/StealthNavigationEvents.h": "435bec0272248278c522f13791cf6511deb0d1946ccf8495437ab8af0c9ecb0e",
-  "docshell/base/test/gtest/TestStealthNavigation.cpp": "4afb64a3f3a89a0a9081fcc345a528085095f5c368048c00de1bc6777016032f",
-  "docshell/base/test/gtest/stealth.build": "a5e1bfca9f349c4ebdbe50d09c0708280ce2715f71faa62720cf95b0dffbbc24",
+  "docshell/base/StealthNavigation.cpp": "d0a9b4b4c09438e19f74599f9ae76276ed4045594ad11f6d057d05c0ee4ee7e3",
+  "docshell/base/StealthNavigation.h": "a3a2d1686a6fc87aefbcc34fc7fb0fe3a01772b92b89e842a165cb76047131b5",
+  "docshell/base/StealthNavigationEvents.h": "8e24f37068acd981fccb80bff79782072dfe687997b6ec951c18c390cac2c660",
+  "docshell/base/test/gtest/TestStealthNavigation.cpp": "595970435c0418ca154341889db57196458b8a93f6e783047c8d7011e796dc8f",
+  "docshell/base/test/gtest/stealth.build": "6f01756e92c916ea13b7314ed66d65040cf22e1fa68a2e04c7b186437e7999f7",
+  "juggler/tests/a_page_navigation_waits_for_the_commit_of_the_document_that_started_it.test.mjs": "0f257a937ec0d4043040915e79803dcdf1d9a5c9120b7585c93ab43508dc14a1",
   "juggler/tests/navigation_hook_runs_only_for_a_load_that_leaves_the_document.test.mjs": "ea5bb4a50350eb587acb650b94b3880b5a4ad4b1a2db13c42ba9736467ae2858",
-  "netwerk/base/StealthLoadInfo.cpp": "119bfcc83fda56d2428d461436a082ba324b2b54a57fd20234c0c211ba0d8d84",
-  "netwerk/base/StealthLoadInfo.h": "e301fa12403f44220565bb8d509dd691b55e47cfb0ce77c90f546cff0298f45e"
+  "juggler/tests/the_navigation_id_of_a_request_is_read_from_the_property_of_its_channel.test.mjs": "cb9eafd7261277a493768d707aefb17f7bdc125a10ae0c2031f2a3019ac14138"
  },
  "inventory": [
   {
@@ -36,9 +32,9 @@
    "category": "juggler",
    "feature": "juggler-navigation-events",
    "prefs": [],
-   "added": 4,
+   "added": 3,
    "removed": 0,
-   "hunks": 3,
+   "hunks": 2,
    "inline_logic_lines": 0,
    "hookable": "movable",
    "anchor": "CanonicalBrowsingContext::LoadURI; CanonicalBrowsingContext::FixupAndLoadURIString",
@@ -66,9 +62,9 @@
    "category": "juggler",
    "feature": "juggler-link-click-events",
    "prefs": [],
-   "added": 10,
+   "added": 6,
    "removed": 0,
-   "hunks": 7,
+   "hunks": 5,
    "inline_logic_lines": 0,
    "hookable": "movable",
    "anchor": "nsDocShell::nsDocShell (constructor); nsDocShell::Get/SetFileInputInterceptionEnabled; nsDocShell::Get/SetBypassCSPEnabled; nsDocShell::InternalLoad; NotifyJugglerLinkClick (static); OnLinkClickEvent::Run / Cancel / NotifyJugglerDone; nsDocShell::OnLinkClickWithLoadState",
@@ -98,79 +94,13 @@
    }
   },
   {
-   "file": "netwerk/base/LoadInfo.cpp",
-   "category": "juggler",
-   "feature": "juggler-load-identifier",
-   "prefs": [],
-   "added": 3,
-   "removed": 0,
-   "hunks": 2,
-   "inline_logic_lines": 0,
-   "hookable": "already-hook",
-   "anchor": "LoadInfo::LoadInfo(const LoadInfo& rhs) (copy-constructor init list); LoadInfo::GetJugglerLoadIdentifier / SetJugglerLoadIdentifier appended after LoadInfo::UpdateParentAddressSpaceInfo",
-   "notes": "Implements the nsILoadInfo.jugglerLoadIdentifier attribute from nsILoadInfo.idl. The copy constructor carries the value. In this diff only DocumentLoadListener.cpp sets it. The accessors must stay in LoadInfo because it implements the interface.",
-   "verifier": {
-    "changed": [],
-    "why": "All fields and cited facts checked against the diff and source; no change."
-   }
-  },
-  {
-   "file": "netwerk/base/LoadInfo.h",
-   "category": "juggler",
-   "feature": "juggler-load-identifier",
-   "prefs": [],
-   "added": 1,
-   "removed": 0,
-   "hunks": 1,
-   "inline_logic_lines": 0,
-   "hookable": "already-hook",
-   "anchor": "class LoadInfo final (member block after mSkipHTTPSUpgrade)",
-   "notes": "Member declaration only. Zero is the default, so loads that never receive an id report 0.",
-   "verifier": {
-    "changed": [],
-    "why": "All fields and cited facts checked against the diff and source; no change."
-   }
-  },
-  {
-   "file": "netwerk/base/moz.build",
-   "category": "build",
-   "feature": "juggler-load-identifier",
-   "prefs": [],
-   "added": 1,
-   "removed": 0,
-   "hunks": 1,
-   "inline_logic_lines": 0,
-   "hookable": "already-hook",
-   "anchor": "UNIFIED_SOURCES of netwerk/base (StealthLoadInfo.cpp, after the StealthIPv6Literal.cpp line)",
-   "notes": "Registers StealthLoadInfo.cpp, which holds the load info side of the navigation identifier (the copy of the load identifier between load infos) and the setter of the origin attributes of TRRLoadInfo."
-  },
-  {
-   "file": "netwerk/base/nsILoadInfo.idl",
-   "category": "juggler",
-   "feature": "juggler-load-identifier",
-   "prefs": [],
-   "added": 1,
-   "removed": 0,
-   "hunks": 1,
-   "inline_logic_lines": 0,
-   "hookable": "already-hook",
-   "anchor": "interface nsILoadInfo (end of interface, after the %{ C++ block)",
-   "notes": "IDL attribute declaration only. Declared [infallible]; TRRLoadInfo returns NS_ERROR_NOT_IMPLEMENTED for it, which is the existing upstream pattern for other [infallible] attributes (TRRLoadInfo.cpp:132-155), so not a new risk.",
-   "verifier": {
-    "changed": [
-     "notes"
-    ],
-    "why": "The infallible-vs-TRRLoadInfo risk is refuted (same pattern as upstream)."
-   }
-  },
-  {
    "file": "netwerk/ipc/DocumentLoadListener.cpp",
    "category": "juggler",
    "feature": "juggler-load-identifier",
    "prefs": [],
-   "added": 4,
+   "added": 5,
    "removed": 0,
-   "hunks": 3,
+   "hunks": 4,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "CreateDocumentLoadInfo (static function)",

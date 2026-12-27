@@ -2,18 +2,19 @@
  "modified": [
   "uriloader/exthandler/moz.build",
   "uriloader/exthandler/nsExternalHelperAppService.cpp",
-  "uriloader/exthandler/nsExternalHelperAppService.h",
-  "uriloader/exthandler/nsIExternalHelperAppService.idl"
+  "uriloader/exthandler/nsExternalHelperAppService.h"
  ],
  "added": {
+  "juggler/tests/the_download_interceptor_is_the_service_the_engine_asks_for.test.mjs": "100644",
   "uriloader/exthandler/StealthDownloadIntercept.cpp": "100644",
   "uriloader/exthandler/StealthDownloadIntercept.h": "100644",
   "uriloader/exthandler/StealthDownloadInterceptor.idl": "100644"
  },
  "sha256": {
-  "uriloader/exthandler/StealthDownloadIntercept.cpp": "d1ba7830199c28c3c72b2e00cba2775796db5ee856458f0ce541adf066ccf5b0",
-  "uriloader/exthandler/StealthDownloadIntercept.h": "18f7f0948fb446e9a817bf24da6007fc351a8fd6fac56ae0bf76ac749e07db0a",
-  "uriloader/exthandler/StealthDownloadInterceptor.idl": "5caa9b26c429d8f4cef234352b17b8308ef1614f75426416eea01648af0458e0"
+  "juggler/tests/the_download_interceptor_is_the_service_the_engine_asks_for.test.mjs": "ca65527947fd81897dd4f3f7905255e1934943da5cdcf175c95d50d20dffdcbd",
+  "uriloader/exthandler/StealthDownloadIntercept.cpp": "864edc66c9bb6283d60442061c1f665655714d43ec891cf51bdec43cc9b8a79c",
+  "uriloader/exthandler/StealthDownloadIntercept.h": "d7edd5dafadd1810307aa58b0bea120acc72dbc4c1cc0c3de29cacb8ddcfacb0",
+  "uriloader/exthandler/StealthDownloadInterceptor.idl": "264d21a881c80122801e40d466883fbe0570db4f07e2f16f82a3cba205a1f591"
  },
  "inventory": [
   {
@@ -57,9 +58,9 @@
    "category": "juggler",
    "feature": "juggler-download-interceptor",
    "prefs": [],
-   "added": 4,
+   "added": 2,
    "removed": 0,
-   "hunks": 2,
+   "hunks": 1,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "class nsExternalHelperAppService, new member after the last declared member (hunk header line 302)",
@@ -69,25 +70,6 @@
      "notes"
     ],
     "why": "Confirmed the member is never read anywhere in the tree."
-   }
-  },
-  {
-   "file": "uriloader/exthandler/nsIExternalHelperAppService.idl",
-   "category": "juggler",
-   "feature": "juggler-download-interceptor",
-   "prefs": [],
-   "added": 3,
-   "removed": 0,
-   "hunks": 2,
-   "inline_logic_lines": 0,
-   "hookable": "movable",
-   "anchor": "file level: new interface nsIDownloadInterceptor (hunk 1, before the nsIExternalHelperAppService comment); interface nsIExternalHelperAppService, new method setDownloadInterceptor (hunk 2)",
-   "notes": "The interface body can move to our own .idl registered by our own moz.build, leaving one method line in Mozilla's file. The uuid is hard-coded and was copied from an earlier patch series; uniqueness was not checked. The comment says it was restored from an FF146 series. Nothing in this list calls onDownloadComplete or the interceptor. Verified: the IDL onDownloadComplete(aHandler, aErrorName) has 2 args while juggler/TargetRegistry.js:83 implements onDownloadComplete(externalAppHandler, canceled, errorName) with 3; harmless today because no C++ calls either method (whole-tree git grep), but it would break the day the dispatch is implemented.",
-   "verifier": {
-    "changed": [
-     "notes"
-    ],
-    "why": "Found an interface/consumer signature mismatch and confirmed nothing calls the interface methods."
    }
   }
  ]

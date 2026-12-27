@@ -1,0 +1,54 @@
+{
+ "modified": [
+  "toolkit/components/nimbus/ExperimentAPI.sys.mjs",
+  "toolkit/modules/FirstStartup.sys.mjs"
+ ],
+ "added": {
+  "juggler/StealthFirstPage.sys.mjs": "100644",
+  "juggler/tests/the_end_of_first_startup_is_told_to_juggler_when_init_returns.test.mjs": "100644",
+  "juggler/tests/the_end_of_onstartup_is_told_to_juggler_whether_it_succeeded_or_failed.test.mjs": "100644",
+  "juggler/tests/the_reply_to_the_first_newpage_waits_for_the_first_startup_and_for_nimbus.test.mjs": "100644"
+ },
+ "sha256": {
+  "juggler/StealthFirstPage.sys.mjs": "cc1396bb07b27d17836e6169f566f5d56b30b186236956b06942bada6171c4ff",
+  "juggler/tests/the_end_of_first_startup_is_told_to_juggler_when_init_returns.test.mjs": "46b1156fbf72c80af8412838a533b03c85d4ff063ae9d18cc5db6822acfff22c",
+  "juggler/tests/the_end_of_onstartup_is_told_to_juggler_whether_it_succeeded_or_failed.test.mjs": "38303a72d674c164f37c14415f6363ebd078eba61e203234eca956ae91a22dc9",
+  "juggler/tests/the_reply_to_the_first_newpage_waits_for_the_first_startup_and_for_nimbus.test.mjs": "21ef0c319812337e36e00f16ca60ad448ad6bf64147a58772066902b5fdd0bbd"
+ },
+ "inventory": [
+  {
+   "file": "toolkit/components/nimbus/ExperimentAPI.sys.mjs",
+   "category": "juggler",
+   "feature": "first-page-after-nimbus",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "right after the try/catch around `await this.manager.onStartup(extraContext);` in ExperimentAPI #init, before `if (this.#firstStartupTimestamps) {`",
+   "notes": "The end of ExperimentManager.onStartup, where Nimbus has put back the prefs of the enrolled experiments, is told to Juggler (StealthFirstPage.sys.mjs, stealthExperimentManagerStarted), whether onStartup succeeded or failed: the reply to the first Browser.newPage waits for it. Mozilla's line is unchanged.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "toolkit/modules/FirstStartup.sys.mjs",
+   "category": "juggler",
+   "feature": "first-page-after-nimbus",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "right after the if/else that ends the spin of the event loop in FirstStartup.init, before `if (AppConstants.MOZ_NORMANDY) {`",
+   "notes": "The end of FirstStartup.init, with its final state, is told to Juggler (StealthFirstPage.sys.mjs, stealthFirstStartupEnded): on the first launch of a profile Browser.newPage opens no window before it, as the retail first window is opened after init has returned.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  }
+ ]
+}

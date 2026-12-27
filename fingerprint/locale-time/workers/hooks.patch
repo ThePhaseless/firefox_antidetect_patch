@@ -1,16 +1,15 @@
-diff --git a/dom/base/test/browser.toml b/dom/base/test/browser.toml
-index 9ffd6897ad21f3a0ab87c2bddd09a9614d3325d9..65be9a24ccdb543d0cc32238a2661f14d3b7bfde 100644
---- a/dom/base/test/browser.toml
-+++ b/dom/base/test/browser.toml
-@@ -319,6 +319,8 @@ skip-if = [
-   "true", # Bug 1271028
+diff --git a/dom/base/test/gtest/moz.build b/dom/base/test/gtest/moz.build
+index 8c9e4d5ea658bf564fe3412c3a410a0308591ae8..b73e9333896bf1983655626a4a9130876a0d409c 100644
+--- a/dom/base/test/gtest/moz.build
++++ b/dom/base/test/gtest/moz.build
+@@ -14,6 +14,7 @@ UNIFIED_SOURCES += [
+     "TestXPathGenerator.cpp",
  ]
- 
-+["browser_stealth_language_workers.js"]  # STEALTH-HOOK(fingerprint/locale-time/workers)
-+
- ["browser_timeout_throttling_with_audio_playback.js"]
- 
- ["browser_timezone_override.js"]
+ UNIFIED_SOURCES += ["TestStealthCallerObject.cpp"]  # STEALTH-HOOK(automation/hybrid-xrays)
++UNIFIED_SOURCES += ["TestStealthContainerTimezone.cpp"]  # STEALTH-HOOK(fingerprint/locale-time/workers)
+ UNIFIED_SOURCES += ["TestStealthDocumentLanguage.cpp"]  # STEALTH-HOOK(fingerprint/locale-time/session-declaration)
+ UNIFIED_SOURCES += ["TestStealthHardwareConcurrency.cpp"]  # STEALTH-HOOK(fingerprint/hardware/concurrency)
+ UNIFIED_SOURCES += ["TestStealthInputEventBirth.cpp"]  # STEALTH-HOOK(fingerprint/input/event-birth)
 diff --git a/dom/serviceworkers/ServiceWorkerPrivate.cpp b/dom/serviceworkers/ServiceWorkerPrivate.cpp
 index cc6ab40b50f278f95aebf38d5b35ac2cc7d40aa3..5d74fdd0f4adb50af34553a8e7547aa262012145 100644
 --- a/dom/serviceworkers/ServiceWorkerPrivate.cpp
@@ -44,20 +43,60 @@ index ced898d0af8b48a5bbd188681a9fdac9b3689310..983106654cf6e2f92ba2c4e736405b37
  
  IPDL_SOURCES += [
      "IPCNavigationPreloadState.ipdlh",
+diff --git a/dom/workers/RuntimeService.cpp b/dom/workers/RuntimeService.cpp
+index 8ba829cd4d3eb571b93f0716d4710aade2290d11..bf5d2d366f3bac65605dffa01a63742976299ee1 100644
+--- a/dom/workers/RuntimeService.cpp
++++ b/dom/workers/RuntimeService.cpp
+@@ -88,6 +88,7 @@
+ #  include "nsICookieJarSettings.h"
+ #endif
+ 
++#include "StealthContainerTimezone.h"  // STEALTH-HOOK(fingerprint/locale-time/workers)
+ #include "StealthHardwareConcurrency.h"  // STEALTH-HOOK(fingerprint/hardware/concurrency)
+ 
+ #define WORKERS_SHUTDOWN_TOPIC "web-workers-shutdown"
+@@ -1539,6 +1540,7 @@ bool RuntimeService::ScheduleWorker(WorkerPrivate& aWorkerPrivate) {
+ }
+ 
+ nsresult RuntimeService::Init() {
++  StealthRegisterContainerTimezone();  // STEALTH-HOOK(fingerprint/locale-time/workers)
+   AssertIsOnMainThread();
+ 
+   nsLayoutStatics::AddRef();
+@@ -1792,6 +1794,7 @@ Maybe<nsCString> RuntimeService::GetHangingWorkersInfo() {
+ // This spins the event loop until all workers are finished and their threads
+ // have been joined.
+ void RuntimeService::Cleanup() {
++  StealthUnregisterContainerTimezone();  // STEALTH-HOOK(fingerprint/locale-time/workers)
+   AssertIsOnMainThread();
+ 
+   if (mCleanedUp) {
+diff --git a/dom/workers/RuntimeService.h b/dom/workers/RuntimeService.h
+index f4c9fc969b977f32b16eaadc4fcef71c32c02d7a..3dd20cf14b30db36da931de1f3f274cfb33dcc36 100644
+--- a/dom/workers/RuntimeService.h
++++ b/dom/workers/RuntimeService.h
+@@ -212,6 +212,8 @@ class RuntimeService final : public nsIObserver {
+ 
+   bool ScheduleWorker(WorkerPrivate& aWorkerPrivate);
+ 
++  friend class StealthContainerTimezone;  // STEALTH-HOOK(fingerprint/locale-time/workers)
++
+   template <typename Func>
+   void BroadcastAllWorkers(const Func& aFunc);
+ };
 diff --git a/dom/workers/WorkerPrivate.cpp b/dom/workers/WorkerPrivate.cpp
-index dc8cf215235fa3866072ffcf62404bb31c304956..082e9c866bab9e760ccd71e190354a3e38502eab 100644
+index dc8cf215235fa3866072ffcf62404bb31c304956..a56fc5a2de13a0592114b3a989bd9686a5916028 100644
 --- a/dom/workers/WorkerPrivate.cpp
 +++ b/dom/workers/WorkerPrivate.cpp
-@@ -122,6 +122,8 @@
+@@ -122,6 +122,7 @@
  #include "nsThreadUtils.h"
  #include "nsUTF8Utils.h"
  
 +#include "StealthWorkerDeclaration.h"  // STEALTH-HOOK(fingerprint/locale-time/workers)
-+
  #ifdef XP_WIN
  #  undef PostMessage
  #endif
-@@ -2982,6 +2984,7 @@ WorkerPrivate::WorkerPrivate(
+@@ -2982,6 +2983,7 @@ WorkerPrivate::WorkerPrivate(
    } else {
      AssertIsOnMainThread();
  
@@ -65,12 +104,20 @@ index dc8cf215235fa3866072ffcf62404bb31c304956..082e9c866bab9e760ccd71e190354a3e
      RuntimeService::GetDefaultJSSettings(mJSSettings);
  
      {
+@@ -6341,6 +6343,7 @@ void WorkerPrivate::UpdateContextOptionsInternal(
+ void WorkerPrivate::UpdateLanguageOverrideInternal(
+     const nsCString& aLanguageOverride,
+     const nsTArray<nsString>& aResolvedLanguages) {
++  StealthWorkerLanguageEventScope stealthLanguageEvent(this, aLanguageOverride);  // STEALTH-HOOK(fingerprint/locale-time/workers)
+   mLoadInfo.mLanguageOverrideLocale = aLanguageOverride;
+   if (aLanguageOverride.IsEmpty()) {
+     mLoadInfo.mLanguageOverride.Clear();
 @@ -6357,7 +6360,7 @@ void WorkerPrivate::UpdateLanguageOverrideInternal(
          if (aLanguageOverride.IsEmpty()) {
            JS::SetRealmLocaleOverride(realm, nullptr);
          } else {
 -          JS::SetRealmLocaleOverride(realm, aLanguageOverride.get());
-+          JS::SetRealmLocaleOverride(realm, StealthWorkerRealmLocale(aLanguageOverride.get()));  // STEALTH-HOOK(fingerprint/locale-time/workers)
++          JS::SetRealmLocaleOverride(realm, intl::StealthPrimaryLanguageTag(aLanguageOverride).get());  // STEALTH-HOOK(fingerprint/locale-time/workers)
          }
        }
      }
@@ -82,6 +129,18 @@ index dc8cf215235fa3866072ffcf62404bb31c304956..082e9c866bab9e760ccd71e190354a3e
    WorkerGlobalScope* globalScope = GlobalScope();
    RefPtr<WorkerNavigator> nav = globalScope->GetExistingNavigator();
    if (nav) {
+diff --git a/dom/workers/moz.build b/dom/workers/moz.build
+index f5ec1301a77bbe9b71ddf2a80dc52cd766c4172e..6f84bc1529f92263ce8931a4f2e215d4b0d5f8a8 100644
+--- a/dom/workers/moz.build
++++ b/dom/workers/moz.build
+@@ -74,6 +74,7 @@ UNIFIED_SOURCES += [
+     "WorkerTestUtils.cpp",
+     "WorkerThread.cpp",
+ ]
++UNIFIED_SOURCES += ["StealthContainerTimezone.cpp"]  # STEALTH-HOOK(fingerprint/locale-time/workers)
+ 
+ LOCAL_INCLUDES += [
+     "/caps",
 diff --git a/dom/worklet/WorkletGlobalScope.cpp b/dom/worklet/WorkletGlobalScope.cpp
 index 10c6b713cc1e0f626b47c6b9488d193515ed2384..164f23440a5d7adc8bd92e672b6121790672636a 100644
 --- a/dom/worklet/WorkletGlobalScope.cpp

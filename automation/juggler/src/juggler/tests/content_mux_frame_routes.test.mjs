@@ -2,7 +2,7 @@
 // the way the parent loads it, with the routes read from the real table.
 //
 //   describeNode, getFrameQuads, frameViewport   -> the process of the frame
-//   frameBoxTransform, frameName                 -> the process of the PARENT of the child frame: the box and the
+//   frameBoxTransform                            -> the process of the PARENT of the child frame: the box and the
 //                                                   attributes of an <iframe> are measured where the element is
 //   adoptNode without an object                  -> the process of the execution context (the parent's world)
 //   adoptNode with an object                     -> the process of the frame, and nothing is sent when the
@@ -35,9 +35,8 @@ test('describeNode, getFrameQuads and frameViewport go to the frame', () => {
     assert.deepEqual(plain(routeOf(method, { frameId: 'subframe-5' })), { kind: 'frame', id: 'subframe-5' }, method);
 });
 
-test('frameBoxTransform and frameName go to the parent of the child frame', () => {
-  for (const method of ['frameBoxTransform', 'frameName'])
-    assert.deepEqual(plain(routeOf(method, { childFrameId: 'subframe-5' })), { kind: 'parentOf', id: 'subframe-5' }, method);
+test('frameBoxTransform goes to the parent of the child frame', () => {
+  assert.deepEqual(plain(routeOf('frameBoxTransform', { childFrameId: 'subframe-5' })), { kind: 'parentOf', id: 'subframe-5' });
 });
 
 test('getContentQuads is not routed: the parent assembles it from getFrameQuads and frameBoxTransform', () => {
@@ -82,15 +81,14 @@ test('the box of an out-of-process child is asked of the root of its parent, the
   await page.send('frameBoxTransform', { childFrameId: 'subframe-20' });
   await page.send('getFrameQuads', { frameId: 'subframe-20', objectId: 'o' });
   await page.send('frameViewport', { frameId: 'subframe-21' });
-  await page.send('frameName', { childFrameId: 'subframe-20' });
   assert.deepEqual(sent.map(s => [s.method, s.rootId]),
-                   [['frameBoxTransform', 14], ['getFrameQuads', 20], ['frameViewport', 20], ['frameName', 14]]);
+                   [['frameBoxTransform', 14], ['getFrameQuads', 20], ['frameViewport', 20]]);
 });
 
 test('a child that is in the process of its own parent is asked in that process', async () => {
   const { m, sent } = mux();
-  await m.connect('page').send('frameName', { childFrameId: 'subframe-21' });
-  assert.deepEqual(sent.map(s => [s.method, s.rootId]), [['frameName', 20]], 'the parent of subframe-21 is in root 20');
+  await m.connect('page').send('frameBoxTransform', { childFrameId: 'subframe-21' });
+  assert.deepEqual(sent.map(s => [s.method, s.rootId]), [['frameBoxTransform', 20]], 'the parent of subframe-21 is in root 20');
 });
 
 test('adoptNode of the <iframe> element goes to the process of the context it is adopted into', async () => {

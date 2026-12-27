@@ -76,30 +76,27 @@ function pageHandlerWithNames() {
   const { PageHandler } = load('protocol/PageHandler.js', scope, ['PageHandler']);
   const events = [];
   const h = Object.create(PageHandler.prototype);
+  h._repliesHeld = new Set();
   h._workersNotToldYet = new Map();
   h._restoreBeingSaid = false;
   h._session = { emitEvent: (name, payload) => events.push([name, plain(payload)]) };
   h._reportedFrameIds = new Set(['subframe-7', 'm']); h._liveFrameIds = new Set(); h._parentOfFrame = new Map();
   h._frameEventsBeforeFrame = new Map(); h._contextFrame = new Map(); h._contextsOfFrame = new Map();
-  h._eventsAfterName = new Map(); h._heldBackFrames = new Map();
+  h.said = new Map(); h._heldBackFrames = new Map();
   h._pageNetwork = null; h._frameLifecycle = { reannounceBelow() {}, framesBelow: () => [] };
+  h._pageTarget = {};
   h._frameNavigations = new FrameNavigations(h._onFrameNavigationEvent.bind(h));
   return { h, events };
 }
 
-test('R4 two commits of a frame whose name is asked of its embedder: the events after the second never go before it', async () => {
+test('R4 two commits of a frame named by its embedder: both leave at once, in order, and the events after the second never go before it', () => {
   const { h, events } = pageHandlerWithNames();
-  const answers = [];
-  h._pageTarget = { frameIdToBrowsingContext: () => ({ id: 7 }) };
+  h._pageTarget = { nameSaidByTheEmbedder: id => h.said.get(id) || '', frameIdToBrowsingContext: () => ({ id: 7 }) };
   h._contentChannel = { frameRootOf: () => 7 };                       // a root of its own: its name is the embedder's
-  h._contentPage = { send: () => new Promise(resolve => answers.push(resolve)) };
+  h.said.set(7, 'f');
   h._onNavigationCommitted({ frameId: 'subframe-7', navigationId: 'nav-a', url: 'http://b.test/a', name: '' });
   h._onNavigationCommitted({ frameId: 'subframe-7', navigationId: 'nav-b', url: 'http://b.test/b', name: '' });
-  answers[0]({ name: 'f' });                                           // the first answer comes
-  await new Promise(r => setTimeout(r, 0));
-  h._emitFrameKeyed('Page.eventFired', { frameId: 'subframe-7', name: 'load' }, 'subframe-7');   // after commit b, before its name
-  answers[1]({ name: 'f' });
-  await new Promise(r => setTimeout(r, 0));
+  h._emitFrameKeyed('Page.eventFired', { frameId: 'subframe-7', name: 'load' }, 'subframe-7');
   const order = events.map(([name, p]) => name === 'Page.navigationCommitted' ? 'commit ' + p.navigationId : name);
   assert.deepEqual(order, ['commit nav-a', 'commit nav-b', 'Page.eventFired']);
 });

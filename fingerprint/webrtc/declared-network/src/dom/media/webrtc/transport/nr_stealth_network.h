@@ -9,21 +9,30 @@
  * The declaration is the environment variable STEALTHFOX_WEBRTC_NETWORK, read where the interfaces are enumerated
  * (the parent: StunAddrsRequestParent::RecvGetStunAddrs -> nr_stun_get_addrs):
  *
- *     v4=<private IPv4>;v6=<0|1>;p6=<the /64 prefix of the exit, empty without IPv6>
+ *     v4=<private IPv4 | none>;v6=<0|1>
  *
- * One adapter, as the modal Windows PC has: one private IPv4 address (RFC 1918), and when the machine has IPv6 the
- * temporary global IPv6 address of that adapter: the exit's /64 prefix and a temporary interface identifier drawn at
- * random (RFC 4941, as Windows does). v6=1 without a prefix is no IPv6, never a fallback. Under the default (no camera
- * or microphone permission) a page sees only the number of host names and their ranks; the addresses are
- * <uuid>.local names. Nothing of the host's adapters is read: the OS enumerators are not built.
+ * Exactly two fields: a p6, or a third field, is malformed. "v4=none" is an exit with no IPv4: no IPv4 entry, so
+ * "v4=none;v6=1" declares the IPv6 placeholder alone, and "v4=none;v6=0" is malformed (no family is no network). One adapter, as the modal Windows PC has: one private IPv4
+ * address (RFC 1918), and when the exit has IPv6 the temporary global IPv6 address of that adapter, which is the public
+ * address of the exit, as it is on a retail Windows PC. That address is not declared and not drawn: it is the IPv6 address
+ * of the exit that the road of the context carries (the token v6:<address> of network.trr.stealth.roads, born once in the
+ * core's measurement of the exit, net::StealthContextIPv6Of, StealthExitReflex.cpp). The interface list carries a placeholder
+ * for it (v6=1): the unspecified address, flag TEMPORARY, the adapter's name, type and speed (nr_stealth_ipv6_placeholder).
+ * The list of the launch is the list of the contexts that have no road of their own. The list of a context that has one is
+ * derived from its road (StealthExitReflex.cpp): with IPv6 on its exit it has the placeholder, whatever the launch declared,
+ * and without IPv6 it has none. The context that gathers replaces the placeholder with the address its road carries
+ * before nICEr's filter judges the list, or drops it when the road carries none (the PeerConnection is IPv4 only).
+ * Under the default (no camera or microphone permission) a page sees only the number of host names and their ranks;
+ * the addresses are <uuid>.local names. Nothing of the host's adapters is read: the OS enumerators are not built.
  *
  * Without a declaration, or with one that does not parse, there is no interface: no host candidate, and an error in
  * the log. Never a fallback to the host.
  *
- * IPv6 is one fact for the whole browser. The same declaration decides network.dns.disableIPv6 in the parent
- * (StealthApplyDeclaredIPFamily, called once from nsIOService::Init): no IPv6 interface declared (v6=0, or v6=1 without
- * a prefix) means no AAAA lookup in any process, so a page is never loaded over an IPv6 address while ICE says there is
- * none. The answer is the parser's own (nr_stealth_declared_has_ipv6), never a second reading of the string.
+ * IPv6 is one fact for the whole browser: no IPv6 interface declared (v6=0) means no IPv6 route on the launch's exit
+ * (netwerk/base/StealthExitFamily). The answer is the parser's own (nr_stealth_declared_has_ipv6), never a second
+ * reading of the string. The IPv4 of the launch's exit is another fact, with a variable of its own
+ * (STEALTHFOX_EXIT_HAS_NO_IPV4, read in netwerk/base/StealthExitFamily): "v4=none" only leaves IPv4 out of the interface
+ * list of WebRTC.
  *
  * The declared address is the identity of this machine (R3, nr_socket_prsock.cpp): a host socket is bound to the
  * wildcard of its family on a port of the connection and reports the declared address with that port, and a datagram
@@ -44,17 +53,22 @@ struct nr_local_addr_;
 struct nr_transport_addr_;
 struct nr_socket_;
 
-/* Parses a declaration into at most `maxaddrs` entries; `iid` is the temporary interface identifier of the IPv6
- * address (8 bytes). 0 and *count = 1 or 2 on success; an error and *count = 0 for a missing or malformed one. */
-int nr_stealth_parse_network(const char* decl, const uint8_t iid[8], struct nr_local_addr_* addrs, int maxaddrs,
-                             int* count);
+/* Parses a declaration into at most `maxaddrs` entries: the IPv4 entry (none with v4=none) and, with v6=1, the IPv6
+ * placeholder (the unspecified address `::`, flag NR_ADDR_FLAG_TEMPORARY, the same interface name, type and speed). 0 and
+ * *count = 1 or 2 on success; an error and *count = 0 for a missing or malformed one (a p6 or a third field is malformed). */
+int nr_stealth_parse_network(const char* decl, struct nr_local_addr_* addrs, int maxaddrs, int* count);
+
+/* The IPv6 placeholder entry: the unspecified address `::`, flag NR_ADDR_FLAG_TEMPORARY, the declared adapter's name, type
+ * and speed. The one place it is made: the list of the launch (nr_stealth_parse_network) and the list of a context
+ * (nr_stealth_exit_addrs_guard) both take it from here. 0 on success, an error otherwise (*out is then not usable). */
+int nr_stealth_ipv6_placeholder(struct nr_local_addr_* out);
 
 /* The IPv6 fact of a declaration, from the parser's own answer: 0 and *has = 1 when nr_stealth_parse_network accepts
  * `decl` and returns an IPv6 interface, *has = 0 when it accepts it and returns none; an error and *has = 0 for a
  * missing or malformed one. Quiet: it writes no log (the interface list is the one that reports a bad declaration). */
 int nr_stealth_declared_has_ipv6(const char* decl, int* has);
 
-/* R1: the interface list, from STEALTHFOX_WEBRTC_NETWORK, with this process's temporary identifier. */
+/* R1: the interface list, from STEALTHFOX_WEBRTC_NETWORK. */
 int nr_stealth_declared_addrs(struct nr_local_addr_* addrs, int maxaddrs, int* count);
 
 /* R2: the default address of `ip_version` is the first declared entry of that family among `addrs`; R_NOT_FOUND when
@@ -91,15 +105,6 @@ class nsISocketTransport;
 class nsIProxyInfo;
 
 namespace mozilla {
-
-/* Parent process, once, before any lookup: sets network.dns.disableIPv6 from the IPv6 fact of `aDecl` (the value of
- * STEALTHFOX_WEBRTC_NETWORK). As a DEFAULT value (never written to the profile) and the user value is cleared, so the
- * declaration is the only source. Returns true when it applied; false, and nothing touched, when there is no
- * declaration or it does not parse (a build run by hand keeps Firefox's behaviour). */
-bool StealthApplyDeclaredIPFamily(const char* aDecl);
-
-/* The same, for the declaration of this process's environment (STEALTHFOX_WEBRTC_NETWORK). */
-bool StealthApplyDeclaredIPFamilyFromEnvironment();
 
 /* The parent's mDNS responder (StunAddrsRequestParent::SendStunAddrs). Mozilla builds a list of the IPv4 addresses of the
  * adapters it was given, and starts the responder when the list is not empty. The responder here is started on the
@@ -154,6 +159,7 @@ class StealthHostPorts final {
 /* R3: the ports this process's declared host sockets are bound to, per family. A datagram TO our declared address and
  * one of these ports goes to the loopback of the family (the declared address is not the host's; the kernel would
  * route it away); one FROM the loopback and one of these ports is reported as coming from our declared address.
+ * Each StealthNrSocket keeps a second set of the same kind, the ports it has exchanged with, which outlives the peer.
  * Nothing else is touched: a server on localhost (a page's STUN server on 127.0.0.1) keeps its address. */
 class StealthOwnPorts final {
  public:
@@ -177,54 +183,9 @@ class StealthOwnPorts final {
  * parse as an address. `aNicerPort` is the port nICEr proposed, only logged (WebrtcTCPSocket log module). */
 bool StealthTcpBindAddress(const char* aDeclaredAddress, uint16_t aNicerPort, union PRNetAddr* aOut);
 
-/* R3, NrSocket (nr_socket_prsock.cpp): the hooks of NrSocket::create, ::sendto, ::recvfrom and ::close call these. The private state of the socket (its address, the port registered as one of ours) is
- * passed as those fields, never by a friend of ours: the hook line names the field. */
-
 /* The declared host sockets of this process: the ports their datagrams to our own declared address must reach on the
  * loopback. Every NrSocket lives on the socket transport thread, so no lock. A function-local static, as it was inline. */
 StealthOwnPorts& StealthOwnPortsOfThisProcess();
-
-/* NrSocket::create, right after Mozilla's nr_transport_addr_to_praddr(addr, &naddr): the address of a candidate is declared,
- * not the host's, so unless it is the wildcard or the loopback the kernel socket is bound to the wildcard of the candidate's
- * family on the candidate's port: `aNaddr` becomes that. True on failure (the port cannot be read or the address set): the
- * caller aborts with R_INTERNAL. */
-bool StealthBindAddress(const struct nr_transport_addr_* aAddr, union PRNetAddr* aNaddr);
-
-/* NrSocket::create, first line inside the failed bind: the port is not available (another socket holds it, or the system
- * keeps it: Windows reserves ranges of the dynamic range and answers "access denied"), by the NSPR error of the bind. The
- * caller aborts with R_ALREADY and nr_socket_local_create takes the next port, as the kernel would. */
-bool StealthBindPortNotAvailable();
-
-/* NrSocket::create, around Mozilla's nr_praddr_to_transport_addr(..., &my_addr_, ...) of the wildcard-port block: `aMozillaResult`
- * is its answer, returned unchanged when it failed or when the candidate is the wildcard (the kernel's address is then the
- * socket's). For a declared address the kernel's port is taken, and the socket reports the declared address with it: `aMyAddr`
- * (the socket's my_addr_) is the declared address `aAddr` with the port it now holds. */
-int StealthDeclaredAddressKept(struct nr_transport_addr_* aMyAddr, const struct nr_transport_addr_* aAddr, int aMozillaResult);
-
-/* NrSocket::create, before Mozilla's AttachSocket: tests only, the next UDP create (once) finds the socket transport service
- * refusing the socket (StealthFailNextSocketAttachForTests). True = abort with R_INTERNAL. */
-bool StealthSocketAttachRefusedForTests(const struct nr_transport_addr_* aAddr);
-
-/* NrSocket::create, around Mozilla's `stservice->AttachSocket(fd_, this)`: `aMozillaResult` is its answer, returned unchanged. A
- * declared UDP host socket is one of ours once the socket transport service took it, as the LAST step of create: when the answer
- * succeeded and `aAddr` is UDP and the socket's address `aMyAddr` is neither wildcard nor loopback and has a port, the port is
- * registered (StealthOwnPortsOfThisProcess) and kept in `aOwnPort` (the socket's stealth_own_port_). A create that aborts before
- * leaves nothing in the set. */
-nsresult StealthSocketAttached(const struct nr_transport_addr_* aMyAddr, uint16_t* aOwnPort,
-                               const struct nr_transport_addr_* aAddr, nsresult aMozillaResult);
-
-/* NrSocket::sendto, first statement: `to = StealthOwnPeerToKernel(&my_addr_, to);`. The destination as the kernel needs it: to
- * another socket of this browser at our declared address (`aMyAddr` is the socket's my_addr_) it is the loopback, same port, in a
- * buffer of this thread valid until the next call; else `aTo` itself. */
-const struct nr_transport_addr_* StealthOwnPeerToKernel(const struct nr_transport_addr_* aMyAddr,
-                                                        const struct nr_transport_addr_* aTo);
-
-/* NrSocket::recvfrom, after Mozilla's conversion of the sender into `aFrom`: from the loopback and one of our ports, the peer is
- * our declared address. */
-void StealthOwnPeerFromKernel(const struct nr_transport_addr_* aMyAddr, struct nr_transport_addr_* aFrom);
-
-/* NrSocket::close: the port registered by StealthSocketAttached is removed and `aOwnPort` is zeroed. */
-void StealthOwnPortReleased(const struct nr_transport_addr_* aMyAddr, uint16_t* aOwnPort);
 
 namespace net {
 class WebrtcProxyConfig;
@@ -250,7 +211,7 @@ bool StealthTcpDirectRefused(bool aHasProxyConfig, bool aLookupFailed, nsIProxyI
 bool StealthTcpSocketBorn(nsISocketTransport* aTransport, const net::WebrtcProxyConfig* aConfig, const char* aDeclaredAddress,
                           uint16_t aNicerPort, union PRNetAddr* aOut);
 
-/* Tests only: the next NrSocket::create (once) finds the socket transport service refusing the socket, at the step just before a declared
+/* Tests only: the next create of a UDP StealthNrSocket (once) fails at its last step, just before a declared
  * host socket is registered as one of ours (R3). A create that fails there must leave nothing in the set of our ports. */
 void StealthFailNextSocketAttachForTests(bool aFail);
 bool StealthTakeFailNextSocketAttachForTests();

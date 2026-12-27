@@ -9,7 +9,7 @@
 // (StealthBundleFontList::NeedsPlatformBundledCollection).
 //
 // It also holds the tests of the other bundle-only font-list functions that
-// need no bundle on disk: the host substitute tables, the declared generics,
+// need no bundle on disk: the host substitute tables, the declared system-ui font,
 // the Windows fallback names and the face selection inside a .ttc.
 
 #include "gtest/gtest.h"
@@ -33,21 +33,15 @@
 #include "nsString.h"
 #include "nsTArray.h"
 
-TEST(StealthBundledCollection, ContentProcessUnderBundleOnlyBuildsNone)
+TEST(StealthBundledCollection, ContentProcessBuildsNone)
 {
   EXPECT_FALSE(StealthBundleFontList::NeedsPlatformBundledCollection(
-      /* aBundleOnly */ true, /* aIsParentProcess */ false));
+      /* aIsParentProcess */ false));
 }
 
 TEST(StealthBundledCollection, ParentKeepsItForTheFontInfoLoader)
 {
-  EXPECT_TRUE(StealthBundleFontList::NeedsPlatformBundledCollection(true, true));
-}
-
-TEST(StealthBundledCollection, WithoutBundleOnlyEveryProcessBuildsItAsUpstream)
-{
-  EXPECT_TRUE(StealthBundleFontList::NeedsPlatformBundledCollection(false, false));
-  EXPECT_TRUE(StealthBundleFontList::NeedsPlatformBundledCollection(false, true));
+  EXPECT_TRUE(StealthBundleFontList::NeedsPlatformBundledCollection(true));
 }
 
 // The hook in CreateBundledFontsCollection skips the collection only while the
@@ -55,76 +49,11 @@ TEST(StealthBundledCollection, WithoutBundleOnlyEveryProcessBuildsItAsUpstream)
 TEST(StealthBundledCollection, SkippedOnlyForTheSharedListOfAContentProcess)
 {
   EXPECT_TRUE(StealthBundleFontList::SkipsPlatformBundledCollection(
-      /* aBuildingSharedList */ true, /* aBundleOnly */ true,
-      /* aIsParentProcess */ false));
-  EXPECT_FALSE(StealthBundleFontList::SkipsPlatformBundledCollection(
-      false, true, false));
+      /* aBuildingSharedList */ true, /* aIsParentProcess */ false));
   EXPECT_FALSE(
-      StealthBundleFontList::SkipsPlatformBundledCollection(true, true, true));
+      StealthBundleFontList::SkipsPlatformBundledCollection(false, false));
   EXPECT_FALSE(
-      StealthBundleFontList::SkipsPlatformBundledCollection(true, false, false));
-}
-
-TEST(StealthBundledCollection, HostSubstitutesApplyAsUpstreamWithoutBundleOnly)
-{
-  EXPECT_TRUE(StealthBundleFontList::UsesHostSubstitutes(false));
-}
-
-namespace {
-
-void StealthSetGenerics(const char* aSpec) {
-  mozilla::Preferences::SetCString("zoom.stealth.fonts.generics", aSpec);
-}
-
-}  // namespace
-
-TEST(StealthFontList, ExactLangGroupBeatsDefaultWhateverTheOrder)
-{
-  for (const char* spec : {"serif||Times New Roman\nserif|ja|MS Mincho",
-                           "serif|ja|MS Mincho\nserif||Times New Roman"}) {
-    StealthSetGenerics(spec);
-    nsAutoCString out;
-    EXPECT_TRUE(StealthDeclaredGenericFont(mozilla::StyleGenericFontFamily::Serif,
-                                           "ja", out));
-    EXPECT_TRUE(out.EqualsLiteral("MS Mincho"));
-    EXPECT_TRUE(StealthDeclaredGenericFont(mozilla::StyleGenericFontFamily::Serif,
-                                           "x-western", out));
-    EXPECT_TRUE(out.EqualsLiteral("Times New Roman"));
-  }
-  mozilla::Preferences::ClearUser("zoom.stealth.fonts.generics");
-}
-
-TEST(StealthFontList, EmptyDeclarationAndNonForcedGenericsDeclareNothing)
-{
-  nsAutoCString out;
-  StealthSetGenerics("");
-  EXPECT_FALSE(StealthDeclaredGenericFont(mozilla::StyleGenericFontFamily::Serif,
-                                          "ja", out));
-  StealthSetGenerics("serif||Times New Roman");
-  EXPECT_FALSE(StealthDeclaredGenericFont(
-      mozilla::StyleGenericFontFamily::Fantasy, "", out));
-  EXPECT_FALSE(StealthDeclaredGenericFont(
-      mozilla::StyleGenericFontFamily::MozEmoji, "", out));
-  mozilla::Preferences::ClearUser("zoom.stealth.fonts.generics");
-}
-
-TEST(StealthFontList, PrependGoesToIndexZeroOnlyUnderBundleOnly)
-{
-  StealthSetGenerics("monospace||Consolas");
-  AutoTArray<nsCString, 4> fams;
-  fams.AppendElement("Courier New"_ns);
-  StealthPrependDeclaredGeneric(
-      false, mozilla::StyleGenericFontFamily::Monospace, "", fams);
-  StealthPrependEmojiFamily(false, fams);
-  ASSERT_EQ(fams.Length(), 1u);
-  StealthPrependDeclaredGeneric(
-      true, mozilla::StyleGenericFontFamily::Monospace, "", fams);
-  StealthPrependEmojiFamily(true, fams);
-  ASSERT_EQ(fams.Length(), 3u);
-  EXPECT_TRUE(fams[0].EqualsLiteral("Segoe UI Emoji"));
-  EXPECT_TRUE(fams[1].EqualsLiteral("Consolas"));
-  EXPECT_TRUE(fams[2].EqualsLiteral("Courier New"));
-  mozilla::Preferences::ClearUser("zoom.stealth.fonts.generics");
+      StealthBundleFontList::SkipsPlatformBundledCollection(true, true));
 }
 
 // font-family: system-ui is the family of the declared ui.font.menu, which
@@ -175,13 +104,6 @@ TEST(StealthFontList, SystemUiIsTheDeclaredMenuFontAndNothingElse)
   EXPECT_FALSE(first[0].Equals(second[0]));
 }
 
-TEST(StealthFontList, AliasIsIdentityWhenNotBundleOnly)
-{
-  nsAutoCString key("helv");
-  StealthApplyAlias(false, key);  // must not touch the bundle
-  EXPECT_TRUE(key.EqualsLiteral("helv"));
-}
-
 TEST(StealthFallbackNames, ColorPreferredLeadsWithSegoeUIEmoji)
 {
   nsTArray<const char*> list;
@@ -214,7 +136,7 @@ TEST(StealthFallbackNames, AppendsAfterWhatIsAlreadyInTheList)
   EXPECT_STREQ(list[0], "Keep");
 }
 
-// Face selection inside a .ttc collection (gfxFontUtils::FindSfntOffset,
+// Face selection inside a .ttc collection (StealthFindSfntOffset,
 // FindTableDirEntry, GetTableFromFontData with a face index): the table of the
 // requested face is returned, an out-of-range face returns nothing, and a
 // single-face font ignores the index.
@@ -272,9 +194,9 @@ TEST(StealthTtcFace, FindSfntOffsetPicksTheRequestedFace)
 {
   uint8_t buf[84];
   TtcBuild(buf);
-  EXPECT_EQ(reinterpret_cast<const void*>(gfxFontUtils::FindSfntOffset(buf, 0)),
+  EXPECT_EQ(reinterpret_cast<const void*>(StealthFindSfntOffset(buf, 0)),
             static_cast<const void*>(buf + kTtcFace0));
-  EXPECT_EQ(reinterpret_cast<const void*>(gfxFontUtils::FindSfntOffset(buf, 1)),
+  EXPECT_EQ(reinterpret_cast<const void*>(StealthFindSfntOffset(buf, 1)),
             static_cast<const void*>(buf + kTtcFace1));
 }
 
@@ -282,8 +204,8 @@ TEST(StealthTtcFace, FindSfntOffsetOutOfRangeIsNull)
 {
   uint8_t buf[84];
   TtcBuild(buf);
-  EXPECT_EQ(gfxFontUtils::FindSfntOffset(buf, 2), nullptr);
-  EXPECT_EQ(gfxFontUtils::FindSfntOffset(buf, 0xFFFFFFFFu), nullptr);
+  EXPECT_EQ(StealthFindSfntOffset(buf, 2), nullptr);
+  EXPECT_EQ(StealthFindSfntOffset(buf, 0xFFFFFFFFu), nullptr);
 }
 
 TEST(StealthTtcFace, TableComesFromTheRequestedFace)
@@ -292,7 +214,7 @@ TEST(StealthTtcFace, TableComesFromTheRequestedFace)
   TtcBuild(buf);
   const uint32_t tag = TRUETYPE_TAG('n', 'a', 'm', 'e');
   for (uint32_t face = 0; face < 2; ++face) {
-    hb_blob_t* blob = gfxFontUtils::GetTableFromFontData(buf, tag, face);
+    hb_blob_t* blob = StealthGetTableFromFontData(buf, tag, face);
     ASSERT_NE(blob, nullptr);
     unsigned int len = 0;
     const char* data = hb_blob_get_data(blob, &len);
@@ -303,8 +225,8 @@ TEST(StealthTtcFace, TableComesFromTheRequestedFace)
                                                          : kTtcTable1)));
     hb_blob_destroy(blob);
   }
-  EXPECT_EQ(gfxFontUtils::GetTableFromFontData(buf, tag, 2), nullptr);
-  EXPECT_EQ(gfxFontUtils::FindTableDirEntry(buf, tag, 2), nullptr);
+  EXPECT_EQ(StealthGetTableFromFontData(buf, tag, 2), nullptr);
+  EXPECT_EQ(StealthFindTableDirEntry(buf, tag, 2), nullptr);
 }
 
 TEST(StealthTtcFace, SingleFaceFontIgnoresTheIndex)
@@ -314,10 +236,10 @@ TEST(StealthTtcFace, SingleFaceFontIgnoresTheIndex)
   TtcWriteFace(buf, 0, 28);
   memcpy(buf + 28, "CCCC", 4);
   const uint32_t tag = TRUETYPE_TAG('n', 'a', 'm', 'e');
-  EXPECT_EQ(reinterpret_cast<const void*>(gfxFontUtils::FindSfntOffset(buf, 7)),
+  EXPECT_EQ(reinterpret_cast<const void*>(StealthFindSfntOffset(buf, 7)),
             static_cast<const void*>(buf));
   for (uint32_t face : {0u, 7u}) {
-    hb_blob_t* blob = gfxFontUtils::GetTableFromFontData(buf, tag, face);
+    hb_blob_t* blob = StealthGetTableFromFontData(buf, tag, face);
     ASSERT_NE(blob, nullptr);
     unsigned int len = 0;
     EXPECT_EQ(0, memcmp(hb_blob_get_data(blob, &len), "CCCC", 4));
@@ -459,7 +381,7 @@ TEST(StealthBundleDWrite, EntryOnOurFileAnalysesAndReportsItsSize)
   gfxPlatform::GetPlatform();
   nsCString tried;
   RefPtr<FontData> data = StealthLoadBundledConsolas(tried);
-  ASSERT_TRUE(data) << "the bundled consola7_00.ttf could not be read; looked"
+  ASSERT_TRUE(data) << "the bundled consola.ttf could not be read; looked"
                     << " at:" << tried.get();
   nsTArray<uint8_t> bytes;
   bytes.AppendElements(data->Data(), data->Length());
@@ -482,8 +404,8 @@ TEST(StealthBundleDWrite, EntryOnOurFileAnalysesAndReportsItsSize)
       mozilla::WeightRange(mozilla::FontWeight::NORMAL),
       mozilla::WidthRange(mozilla::FontWidth::NORMAL),
       mozilla::SlantStyleRange(mozilla::FontSlantStyle::NORMAL));
-  // The constructor with a stream marks it a data font, which is what the
-  // bundle's cmap publication needs.
+  // The constructor with a stream marks it a data font; the bundle's list
+  // takes the mark off (StealthFontListHooks.ABundleFaceIsAnInstalledFont).
   EXPECT_TRUE(entry->IsUserFont());
   (void)entry->ComputedSizeOfExcludingThis(StealthOneByteEach);
 }

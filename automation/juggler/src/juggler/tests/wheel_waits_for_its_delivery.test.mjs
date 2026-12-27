@@ -19,7 +19,7 @@ const source = fs.readFileSync(path.join(JUGGLER, 'protocol/PageHandler.js'), 'u
 const strip = text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 
 function methodText(name) {
-  const at = source.search(new RegExp('^  ' + name.replace(/[[\]'.]/g, '\\$&') + '\\(', 'm'));
+  const at = source.search(new RegExp('^  ' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\(', 'm'));
   assert.ok(at >= 0, name + ' is a method of PageHandler');
   const open = source.indexOf('{', source.indexOf(')', at));
   let depth = 0;
@@ -39,9 +39,9 @@ function bounded({dialogs = [], timers}) {
     on: (target, event, fn) => { const l = {event, fn}; listeners.push(l); return l; },
     removeListeners: offs => { for (const l of offs) listeners.splice(listeners.indexOf(l), 1); },
   };
-  const make = new Function('helper', 'PageTarget', 'setTimeout', 'clearTimeout',
+  const make = new Function('helper', 'PageTarget', 'setTimeout', 'clearTimeout', 'ChromeUtils',
       'return {\n' + methodText('async _awaitBounded') + '\n};');
-  const object = make(helper, PageTarget, timers.setTimeout, timers.clearTimeout);
+  const object = make(helper, PageTarget, timers.setTimeout, timers.clearTimeout, {now: () => 0});
   object._pageTarget = {dialogs: () => dialogs};
   return {object, listeners, openDialog: () => listeners.filter(l => l.event === 'dialog').forEach(l => l.fn())};
 }
@@ -63,17 +63,19 @@ test('what is waited for resolves the wait, and nothing is left behind', async (
   const waiting = object._awaitBounded(new Promise(r => { resolve = r; }), 'the wheel event');
   resolve();
   assert.equal(await waiting, 'done');
-  assert.equal(timers.pending.size, 0, 'the 5 s timer is cleared');
+  assert.equal(timers.pending.size, 0, 'the timer is cleared');
   assert.equal(listeners.length, 0, 'the dialog listener is removed');
 });
 
-test('five seconds without it is an error that names what did not happen', async () => {
+test('thirty seconds without it, the time a client gives an action, is an error that names what did not happen', async () => {
   const timers = fakeTimers();
   const {object} = bounded({timers});
   const waiting = object._awaitBounded(new Promise(() => {}), 'the wheel event');
-  assert.equal([...timers.pending][0].ms, 5000);
-  timers.fire();
-  await assert.rejects(waiting, /the page did not handle the wheel event within 5 s/);
+  for (let turn = 1; turn <= 30; turn++) {
+    assert.deepEqual([...timers.pending].map(t => t.ms), [1000], 'turn ' + turn + ' of 30 is armed');
+    timers.fire();
+  }
+  await assert.rejects(waiting, /the page did not handle the wheel event within 30 s/);
 });
 
 test('a dialog ends the wait, open already or opening', async () => {
@@ -92,7 +94,7 @@ test('the wheel is sent through the APZ route with the delivery callback, and aw
   const wheel = code.slice(code.indexOf("['Page.dispatchWheelEvent']"));
   const body = wheel.slice(0, wheel.indexOf("['Page.insertText']"));
   assert.match(body, /win\.windowUtils\.WHEEL_EVENT_ASYNC_ENABLED/);
-  assert.match(body, /WHEEL_EVENT_ASYNC_ENABLED\s*,\s*delivered\s*,\s*ticket\.tagged \? ticket\.latency\(\) : \(latency \|\| 0\)/);
+  assert.match(body, /WHEEL_EVENT_ASYNC_ENABLED\s*,\s*delivered\s*,\s*ticket\.birthToDeclare\(latency\)/);
   const activation = body.indexOf('activateAndRun');
   const closing = body.indexOf('{ muteNotificationsPopup: true }');
   const wait = body.indexOf("this._awaitBounded(deliveredP, 'the wheel event')");

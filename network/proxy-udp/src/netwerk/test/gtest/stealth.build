@@ -1,0 +1,43 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+# The gtests of the engine's own network code: the SOCKS5 UDP layer and its pool, the DoH context, the session resolver and
+# the IPv6 literal rule. One line in moz.build includes this file, so the tests of the network line are listed here and
+# not one line each in Mozilla's file. The test of the copy of a response body that Juggler keeps is here too, under the
+# condition with which Juggler is built.
+
+SOURCES += [
+    "TestStealthExitFamily.cpp",
+    "TestStealthExitOfAContext.cpp",
+    "TestStealthFileDriveURL.cpp",
+    "TestStealthIPv6Literal.cpp",
+    "TestStealthLateRequest.cpp",
+    "TestStealthRequestTRRMode.cpp",
+    "TestStealthSessionResolver.cpp",
+    "TestStealthSocksUdp.cpp",
+    "TestStealthTRRContext.cpp",
+]
+SOURCES += ["TestStealthHttp3Socks.cpp"]  # STEALTH-HOOK(network/proxy-udp)
+SOURCES += ["TestStealthLookupLoadInfo.cpp"]  # STEALTH-HOOK(network/proxy-udp)
+SOURCES += ["TestStealthCoalescing.cpp"]  # STEALTH-HOOK(network/doh)
+SOURCES += ["TestStealthConnectTarget.cpp"]  # STEALTH-HOOK(network/doh)
+SOURCES += ["TestStealthProxyName.cpp"]  # STEALTH-HOOK(network/doh)
+SOURCES += ["TestStealthRouteOfAConnection.cpp"]  # STEALTH-HOOK(network/doh)
+SOURCES += ["TestStealthHandshakeDonePriority.cpp"]  # STEALTH-HOOK(network/doh)
+SOURCES += ["TestStealthTunnelSpeculation.cpp"]  # STEALTH-HOOK(network/doh)
+SOURCES += ["TestStealthTunnelTimings.cpp"]  # STEALTH-HOOK(network/doh)
+SOURCES += ["TestStealthTunnelCost.cpp"]  # STEALTH-HOOK(network/doh)
+SOURCES += ["TestStealthTRRWarm.cpp"]  # STEALTH-HOOK(network/doh)
+SOURCES += ["TestStealthProxyAuthRetry.cpp"]  # STEALTH-HOOK(network/doh)
+SOURCES += ["TestStealthSessionClosed.cpp"]  # STEALTH-HOOK(network/doh)
+SOURCES += ["TestStealthRefusedUdp.cpp"]  # STEALTH-HOOK(network/ipv6-literal)
+SOURCES += ["TestStealthRoute.cpp"]  # STEALTH-HOOK(network/route)
+SOURCES += ["TestStealthAcceptLanguageOfALoadWithNoContext.cpp"]  # STEALTH-HOOK(fingerprint/locale-time/accept-language)
+
+# TestJugglerBodyTee.cpp tests the copy of a response body that Juggler keeps (juggler/bodytee), through its C++ side. It is
+# built only with WebDriver: toolkit/toolkit.mozbuild adds /juggler to DIRS only under this condition, so a build without
+# WebDriver has no juggler/bodytee to include and nothing to link the test with.
+if CONFIG["ENABLE_WEBDRIVER"]:
+    SOURCES += ["TestJugglerBodyTee.cpp"]
+    LOCAL_INCLUDES += ["/juggler/bodytee"]

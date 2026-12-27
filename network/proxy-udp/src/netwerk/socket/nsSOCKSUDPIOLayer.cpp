@@ -82,9 +82,10 @@ Atomic<bool> sNoSocketThreadForTests{false};
 // Test only: the next nsSOCKSUDPIOLayerAddToSocket is refused (the layer could not be pushed), once.
 Atomic<bool> sFailNextPushForTests{false};
 // Test only: how many associations began their handshake (Begin, not cancelled before it), and how many were made (the proxy
-// answered the ASSOCIATE), in this process.
+// answered the ASSOCIATE), and how many failed (moved to Failed from another state), in this process.
 Atomic<uint32_t> sBegunForTests{0};
 Atomic<uint32_t> sMadeForTests{0};
+Atomic<uint32_t> sFailedForTests{0};
 PRIOMethods gMethods;
 
 // ── The association ─────────────────────────────────────────────────────────
@@ -124,27 +125,15 @@ bool RelayForSocket(const PRNetAddr& aRelay, PRUint16 aSocketFamily, PRNetAddr* 
 
 class SocksUdpAssociation;
 
-// The proxy an association is made with, and the identity of a pool of them: what Firefox learns when it opens a SOCKS5
-// connection (nsSOCKSIOLayer.cpp) and what the lookup of a PeerConnection answers are the same four strings.
-struct ProxyKey {
-  nsCString mHost;
-  int32_t mPort = 0;
-  nsCString mUser;
-  nsCString mPass;
-  bool operator==(const ProxyKey& aOther) const {
-    return mPort == aOther.mPort && mHost == aOther.mHost && mUser == aOther.mUser && mPass == aOther.mPass;
-  }
-};
-
 // The pool of associations (below the association): what the association tells it.
 class SocksUdpPool {
  public:
-  static already_AddRefed<SocksUdpAssociation> Take(const ProxyKey& aKey);
-  static void Warm(const ProxyKey& aKey);
-  static void Refused(const ProxyKey& aKey);
-  static void Answered(const ProxyKey& aKey);
+  static already_AddRefed<SocksUdpAssociation> Take(const PcUdpSocks5Info& aKey);
+  static void Warm(const PcUdpSocks5Info& aKey);
+  static void Refused(const PcUdpSocks5Info& aKey);
+  static void Answered(const PcUdpSocks5Info& aKey);
   // An association that had been made is over (the proxy closed its control connection): if it waited in the pool, it is replaced.
-  static void Ended(const ProxyKey& aKey, SocksUdpAssociation* aEnded);
+  static void Ended(const PcUdpSocks5Info& aKey, SocksUdpAssociation* aEnded);
 };
 
 
@@ -252,7 +241,7 @@ class SocksUdpAssociation final : public nsASocketHandler,
   NS_DECL_THREADSAFE_ISUPPORTS
   NS_DECL_NSIDNSLISTENER
 
-  explicit SocksUdpAssociation(const ProxyKey& aKey)
+  explicit SocksUdpAssociation(const PcUdpSocks5Info& aKey)
       : mKey(aKey), mHost(aKey.mHost), mPort(static_cast<uint16_t>(aKey.mPort)), mUser(aKey.mUser), mPass(aKey.mPass) {}
 
   // Any thread: the socket this association was given to. If the association is already made the socket is ready at
@@ -721,7 +710,7 @@ class SocksUdpAssociation final : public nsASocketHandler,
   // aProxyRefused: the proxy did not make it (told to the pool); false when it was never asked.
   void Failed(bool aProxyRefused = true);
 
-  const ProxyKey mKey;
+  const PcUdpSocks5Info mKey;
   Mutex mMutex{"SocksUdpAssociation"};
   State mState = State::Pending;  // Pending | Ready | Failed
   PRNetAddr mRelay;
@@ -807,6 +796,9 @@ void SocksUdpAssociation::Failed(bool aProxyRefused) {
     mState = State::Failed;
     shared = mShared;
   }
+  if (before != State::Failed) {
+    ++sFailedForTests;
+  }
   if (shared) {
     shared->Fail();
   }
@@ -873,7 +865,7 @@ constexpr size_t kPoolKeys = 16;  // proxies kept; the one used longest ago is l
 constexpr uint32_t kPoolReplacementsWithoutUse = 8;
 
 struct PoolEntry {
-  ProxyKey mKey;
+  PcUdpSocks5Info mKey;
   nsTArray<RefPtr<SocksUdpAssociation>> mIdle;
   bool mWarmed = false;   // a SOCKS5 connection of this proxy was opened (or the parent said so): keep kPoolReady ready
   bool mRefused = false;  // the last association asked of this proxy was not made: warming does not ask again
@@ -922,7 +914,7 @@ void RegisterPoolShutdown() {
 
 // The entry of a proxy, the most recently used last; the ones pushed out are returned to be let go of outside the lock. Null once the pool
 // is shut down or the application is: nothing is kept then, a socket makes its own association.
-PoolEntry* PoolEntryFor(const ProxyKey& aKey, nsTArray<RefPtr<SocksUdpAssociation>>& aEvicted) MOZ_REQUIRES(sPoolMutex) {
+PoolEntry* PoolEntryFor(const PcUdpSocks5Info& aKey, nsTArray<RefPtr<SocksUdpAssociation>>& aEvicted) MOZ_REQUIRES(sPoolMutex) {
   if (sPoolShutDown || ApplicationIsShuttingDown()) {
     return nullptr;
   }
@@ -949,7 +941,7 @@ PoolEntry* PoolEntryFor(const ProxyKey& aKey, nsTArray<RefPtr<SocksUdpAssociatio
   return &sPool->LastElement();
 }
 
-PoolEntry* PoolFind(const ProxyKey& aKey) MOZ_REQUIRES(sPoolMutex) {
+PoolEntry* PoolFind(const PcUdpSocks5Info& aKey) MOZ_REQUIRES(sPoolMutex) {
   if (sPool) {
     for (PoolEntry& entry : *sPool) {
       if (entry.mKey == aKey) {
@@ -971,7 +963,7 @@ void PoolFill(PoolEntry& aEntry) MOZ_REQUIRES(sPoolMutex) {
 }
 
 
-already_AddRefed<SocksUdpAssociation> SocksUdpPool::Take(const ProxyKey& aKey) {
+already_AddRefed<SocksUdpAssociation> SocksUdpPool::Take(const PcUdpSocks5Info& aKey) {
   RefPtr<SocksUdpAssociation> taken;
   nsTArray<RefPtr<SocksUdpAssociation>> evicted;
   {
@@ -1017,7 +1009,7 @@ already_AddRefed<SocksUdpAssociation> SocksUdpPool::Take(const ProxyKey& aKey) {
   return taken.forget();
 }
 
-void SocksUdpPool::Warm(const ProxyKey& aKey) {
+void SocksUdpPool::Warm(const PcUdpSocks5Info& aKey) {
   nsTArray<RefPtr<SocksUdpAssociation>> evicted;
   {
     StaticMutexAutoLock lock(sPoolMutex);
@@ -1035,7 +1027,7 @@ void SocksUdpPool::Warm(const ProxyKey& aKey) {
   }
 }
 
-void SocksUdpPool::Ended(const ProxyKey& aKey, SocksUdpAssociation* aEnded) {
+void SocksUdpPool::Ended(const PcUdpSocks5Info& aKey, SocksUdpAssociation* aEnded) {
   StaticMutexAutoLock lock(sPoolMutex);
   // Shutting down the associations close on their own and nothing is replaced: the pool may be gone or going.
   if (sPoolShutDown || ApplicationIsShuttingDown()) {
@@ -1056,14 +1048,14 @@ void SocksUdpPool::Ended(const ProxyKey& aKey, SocksUdpAssociation* aEnded) {
 }
 
 // What the proxy did with an association asked of it; a proxy the pool does not hold (it was pushed out) is not made one.
-void SocksUdpPool::Refused(const ProxyKey& aKey) {
+void SocksUdpPool::Refused(const PcUdpSocks5Info& aKey) {
   StaticMutexAutoLock lock(sPoolMutex);
   if (PoolEntry* entry = PoolFind(aKey)) {
     entry->mRefused = true;
   }
 }
 
-void SocksUdpPool::Answered(const ProxyKey& aKey) {
+void SocksUdpPool::Answered(const PcUdpSocks5Info& aKey) {
   StaticMutexAutoLock lock(sPoolMutex);
   if (PoolEntry* entry = PoolFind(aKey)) {
     entry->mRefused = false;
@@ -1091,11 +1083,7 @@ void BindSocket(SocksUdpShared* aShared, PcUdpProxy* aProxy) {
     case PcUdpProxy::Kind::Socks5:
       break;
   }
-  ProxyKey key;
-  key.mHost = info.mHost;
-  key.mPort = info.mPort;
-  key.mUser = info.mUser;
-  key.mPass = info.mPass;
+  const PcUdpSocks5Info& key = info;
   if (aShared->IsDetached()) {
     return;  // the socket was closed meanwhile: it does not use one up
   }
@@ -1212,7 +1200,7 @@ PRStatus PR_CALLBACK SocksUdpClose(PRFileDesc* fd) {
   // Lets the proxy go, takes our layer off the stack, frees it, and closes
   // what is below. The layer used to free itself and return, so the UDP socket
   // under it was never closed: one operating-system socket left behind per
-  // socket that had the layer (netwerk/test/gtest/TestStealthSocksCredentials.cpp).
+  // socket that had the layer (netwerk/test/gtest/TestStealthSocksUdp.cpp).
   auto* data = reinterpret_cast<SocksUdpLayerData*>(fd->secret);
   if (data) {
     data->mShared->Detach();
@@ -1549,11 +1537,7 @@ void nsSOCKSUDPIOLayerWarm(const nsACString& aHost, int32_t aPort, const nsACStr
   if (aHost.IsEmpty() || aPort <= 0 || aPort > 65535) {
     return;
   }
-  ProxyKey key;
-  key.mHost = aHost;
-  key.mPort = aPort;
-  key.mUser = aUser;
-  key.mPass = aPass;
+  PcUdpSocks5Info key{nsCString(aHost), aPort, nsCString(aUser), nsCString(aPass)};
   SocksUdpPool::Warm(key);
 }
 
@@ -1562,21 +1546,21 @@ namespace {
 // The proxies the parent told the socket process about, with the id of that process. Main thread only.
 struct WarmSent {
   uint64_t mProcessId = 0;
-  nsTArray<ProxyKey> mKeys;
+  nsTArray<PcUdpSocks5Info> mKeys;
 };
 StaticAutoPtr<WarmSent> sWarmSent;
 
 // The proxies whose message to the socket process is queued on the main thread and not yet decided: a page that opens a hundred
 // SOCKS connections queues one message, not a hundred. Taken off when the main thread has decided (told, or not needed). Any thread.
 StaticMutex sWarmQueuedMutex;
-StaticAutoPtr<nsTArray<ProxyKey>> sWarmQueued MOZ_GUARDED_BY(sWarmQueuedMutex);
+StaticAutoPtr<nsTArray<PcUdpSocks5Info>> sWarmQueued MOZ_GUARDED_BY(sWarmQueuedMutex);
 bool sWarmQueuedShutDown MOZ_GUARDED_BY(sWarmQueuedMutex) = false;
 
 void RegisterWarmQueuedShutdown() {
   auto hook = [] {
     RunOnShutdown(
         [] {
-          nsTArray<ProxyKey> doomed;
+          nsTArray<PcUdpSocks5Info> doomed;
           StaticMutexAutoLock lock(sWarmQueuedMutex);
           sWarmQueuedShutDown = true;
           if (sWarmQueued) {
@@ -1595,13 +1579,13 @@ void RegisterWarmQueuedShutdown() {
   }));
 }
 
-bool WarmQueueEnter(const ProxyKey& aKey) {
+bool WarmQueueEnter(const PcUdpSocks5Info& aKey) {
   StaticMutexAutoLock lock(sWarmQueuedMutex);
   if (sWarmQueuedShutDown || ApplicationIsShuttingDown()) {
     return false;
   }
   if (!sWarmQueued) {
-    sWarmQueued = new nsTArray<ProxyKey>();
+    sWarmQueued = new nsTArray<PcUdpSocks5Info>();
     RegisterWarmQueuedShutdown();
   }
   if (sWarmQueued->Contains(aKey)) {
@@ -1614,7 +1598,7 @@ bool WarmQueueEnter(const ProxyKey& aKey) {
   return true;
 }
 
-void WarmQueueLeave(const ProxyKey& aKey) {
+void WarmQueueLeave(const PcUdpSocks5Info& aKey) {
   StaticMutexAutoLock lock(sWarmQueuedMutex);
   if (sWarmQueued) {
     sWarmQueued->RemoveElement(aKey);
@@ -1634,11 +1618,7 @@ bool nsSOCKSUDPIOLayerFirstWarmForProcess(uint64_t aProcessId, const nsACString&
     sWarmSent->mProcessId = aProcessId;
     sWarmSent->mKeys.Clear();
   }
-  ProxyKey key;
-  key.mHost = aHost;
-  key.mPort = aPort;
-  key.mUser = aUser;
-  key.mPass = aPass;
+  PcUdpSocks5Info key{nsCString(aHost), aPort, nsCString(aUser), nsCString(aPass)};
   if (sWarmSent->mKeys.Contains(key)) {
     return false;
   }
@@ -1661,11 +1641,7 @@ bool nsSOCKSUDPIOLayerWarmTheSocketProcess(uint64_t aProcessId, const nsACString
   // The message did not go out (the channel is not open yet, or is closing): the proxy is not told, so it is not counted told. The next
   // SOCKS5 connection to it comes through here again and tells the process.
   if (sWarmSent && sWarmSent->mProcessId == aProcessId) {
-    ProxyKey key;
-    key.mHost = aHost;
-    key.mPort = aPort;
-    key.mUser = aUser;
-    key.mPass = aPass;
+    PcUdpSocks5Info key{nsCString(aHost), aPort, nsCString(aUser), nsCString(aPass)};
     sWarmSent->mKeys.RemoveElement(key);
   }
   return false;
@@ -1691,11 +1667,7 @@ void WarmTheSocketProcess(const nsACString& aHost, int32_t aPort, const nsACStri
   if (!XRE_IsParentProcess()) {
     return;
   }
-  ProxyKey key;
-  key.mHost = aHost;
-  key.mPort = aPort;
-  key.mUser = aUser;
-  key.mPass = aPass;
+  PcUdpSocks5Info key{nsCString(aHost), aPort, nsCString(aUser), nsCString(aPass)};
   if (!WarmQueueEnter(key)) {
     return;
   }
@@ -1725,8 +1697,8 @@ void WarmTheSocketProcess(const nsACString& aHost, int32_t aPort, const nsACStri
 
 }  // namespace
 
-void nsSOCKSUDPIOLayerWarm(nsIProxyInfo* aProxy) {
-  if (!aProxy) {
+void nsSOCKSUDPIOLayerWarm(nsIProxyInfo* aProxy, int32_t aSocksVersion) {
+  if (aSocksVersion != 5 || !aProxy) {
     return;
   }
   // Only a proxy the session measured coherent carries UDP (nsIProxyInfo::CARRIES_COHERENT_UDP): any other is not asked for an
@@ -1784,6 +1756,8 @@ bool nsSOCKSUDPIOLayerIsReady(PRFileDesc* aFd) {
 uint32_t nsSOCKSUDPIOLayerAssociationsBegunForTests() { return sBegunForTests; }
 
 uint32_t nsSOCKSUDPIOLayerAssociationsMadeForTests() { return sMadeForTests; }
+
+uint32_t nsSOCKSUDPIOLayerAssociationsFailedForTests() { return sFailedForTests; }
 
 bool nsSOCKSUDPIOLayerHasFailed(PRFileDesc* aFd) {
   SocksUdpShared* shared = aFd ? SharedOf(PR_GetIdentitiesLayer(aFd, gIdentity)) : nullptr;

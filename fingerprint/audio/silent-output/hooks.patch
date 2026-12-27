@@ -1,0 +1,45 @@
+diff --git a/dom/media/CubebUtils.cpp b/dom/media/CubebUtils.cpp
+index 989b4ebf9e17cb532b2e6003782a5dc9a6c87045..da6be35a9671bf173e8a4a92220bd972e00a4d3c 100644
+--- a/dom/media/CubebUtils.cpp
++++ b/dom/media/CubebUtils.cpp
+@@ -53,6 +53,8 @@
+ #endif
+ 
+ #include "StealthAudioContextValues.h"  // STEALTH-HOOK(fingerprint/audio/context-values)
++#include "StealthSilentCubeb.h"  // STEALTH-HOOK(fingerprint/audio/silent-output)
++
+ #define AUDIOIPC_STACK_SIZE_DEFAULT (64 * 4096)
+ 
+ #define PREF_VOLUME_SCALE "media.volume_scale"
+@@ -721,6 +723,7 @@ RefPtr<CubebHandle> GetCubebUnlocked() {
+   NS_WARNING_ASSERTION(rv == CUBEB_OK, "Could not get a cubeb context.");
+   sCubebState =
+       (rv == CUBEB_OK) ? CubebState::Initialized : CubebState::Uninitialized;
++  StealthSilentCubeb(sCubebHandle, sCubebState, CubebState::Initialized);  // STEALTH-HOOK(fingerprint/audio/silent-output)
+ 
+   return sCubebHandle;
+ }
+diff --git a/dom/media/gtest/moz.build b/dom/media/gtest/moz.build
+index 156f7a5b161eb1fae0cb2564cfcb1d10b2eb657b..734150344b55ef85c6453b0592dad88a974e60e2 100644
+--- a/dom/media/gtest/moz.build
++++ b/dom/media/gtest/moz.build
+@@ -103,6 +103,7 @@ UNIFIED_SOURCES += [
+ ]
+ SOURCES += ["TestStealthAudioContextValues.cpp"]  # STEALTH-HOOK(fingerprint/audio/context-values)
+ SOURCES += ["TestStealthAudioOutputLatency.cpp"]  # STEALTH-HOOK(fingerprint/audio/context-values)
++SOURCES += ["TestStealthSilentCubeb.cpp"]  # STEALTH-HOOK(fingerprint/audio/silent-output)
+ 
+ if CONFIG["MOZ_WEBRTC"]:
+     LOCAL_INCLUDES += [
+diff --git a/dom/media/moz.build b/dom/media/moz.build
+index af9a8c99f02dcd2ea94b067014503121a7344aca..253eff1c5ce5a38cbf9f3f1aae5782651f71af8d 100644
+--- a/dom/media/moz.build
++++ b/dom/media/moz.build
+@@ -345,6 +345,7 @@ UNIFIED_SOURCES += [
+     "VideoUtils.cpp",
+     "XiphExtradata.cpp",
+ ]
++SOURCES += ["StealthSilentCubeb.cpp"]  # STEALTH-HOOK(fingerprint/audio/silent-output)
+ 
+ if CONFIG["OS_TARGET"] == "Linux":
+     UNIFIED_SOURCES += ["UnderrunHandlerLinux.cpp"]

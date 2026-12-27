@@ -7,17 +7,23 @@
     python3 floors_judge.py check --branch scripts/ci/floors.json --main <main's floors.json> --retired <main's retired-cases.json> --titles <titles.json> --main-titles <main's titles.json>
 
 The judge is main's and the files it compares with are main's, never the branch's. A floor may go DOWN only by entries of main's `scripts/ci/retired-cases.json`, an array of
-{module, case, count, reason, decided_by, date}: `case` is the exact title of a case that is retired, `count` is how much its retirement lowers the floor of `module`. An entry is LIVE for a
-branch only while MAIN still runs the case it names and the branch does not: main's titles for the module hold `case`, the branch's do not. An entry whose case main no longer runs (the merge
-that retired it is done) is inert and allows nothing: it stays in the file, and it cannot excuse another drop of the same size. For each module whose floor is lower than main's:
+{module, case, count, reason, decided_by, date}: `case` is the exact title of a case that is retired, `count` is how much its retirement lowers the floor of `module`. An entry enters main BEFORE
+the removal it excuses (that merge is its own decision: test_ci.py does not refuse an entry whose case it still runs), and has two states, told by main's titles for the module:
+
+  * PENDING: main still runs the case. The entry is LIVE for a branch that does not run the case: it excuses the drop of exactly its count. A branch that still runs the case is no problem
+    (that branch does not do the removal), and the entry excuses nothing for it;
+  * INERT: main no longer runs the case (the merge that removes it is done). The entry stays in the file, allows nothing, and cannot excuse another drop of the same size. A branch that runs
+    the case again is red: the retired case came back.
+
+For each module whose floor is lower than main's:
 
   * the drop must be the sum of the counts of some of that module's LIVE entries (an entry lowers by exactly its count: no part of it, no more than all of them);
   * any other drop is red;
   * a module that is in main's floors and no longer in the branch's is a drop to zero, judged the same way.
 
-And whatever the floors say, an entry whose case the branch still runs is red: a retired case does not run. `--titles` is the file `test_ci.py --titles <file>` writes, {module: [title, ...]},
-run from the branch's tree; `--main-titles` is the same file written by main's test_ci.py, run from main's tree. An entry lowers a floor only from the decision until the merge that removes the
-case from main: the judge itself ends its use, nobody deletes it (git keeps it). A `--main-titles` that is missing or cannot be read is red (main's floors being absent is the one thing only said).
+`--titles` is the file `test_ci.py --titles <file>` writes, {module: [title, ...]}, run from the branch's tree; `--main-titles` is the same file written by main's test_ci.py, run from main's
+tree. An entry lowers a floor only from its decision until the merge that removes the case from main: the judge itself ends its use, nobody deletes it (git keeps it). A `--main-titles` that is
+missing or cannot be read is red (main's floors being absent is the one thing only said).
 
 Main without a floors.json yet is SAID, not failed (the first merge ends this); a file that is there and cannot be read, or an entry that is malformed, is red.
 
@@ -99,8 +105,9 @@ def check(branch: dict, main: dict, retired: list, titles: dict, main_titles: di
     """The problems of a branch's floors against main's, its retired list and the titles the branch and main run; empty when green."""
     why = []
     for entry in retired:
-        if entry["case"] in (titles.get(entry["module"]) or []):
-            why.append("%s: the case %r is retired by main's list (%s, decided by %s on %s) and the branch still runs it"
+        # INERT (main no longer runs the case) and run by the branch: it came back. PENDING (main still runs it) and run by the branch: the branch does not do the removal, nothing to say.
+        if entry["case"] in (titles.get(entry["module"]) or []) and entry["case"] not in (main_titles.get(entry["module"]) or []):
+            why.append("%s: the case %r is retired by main's list (%s, decided by %s on %s), main no longer runs it, and the branch runs it again: the retired case came back"
                        % (entry["module"], entry["case"], entry["reason"], entry["decided_by"], entry["date"]))
     for module, was in sorted(main.items()):
         now = branch.get(module, 0)

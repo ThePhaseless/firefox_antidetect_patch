@@ -1,14 +1,64 @@
 {
  "modified": [
+  "widget/gtk/nsWindow.cpp",
+  "widget/gtk/nsWindow.h",
+  "widget/windows/nsWindow.cpp",
   "xpfe/appshell/AppWindow.cpp"
  ],
  "added": {
+  "widget/gtk/StealthWindowFocusGtk.h": "100644",
+  "widget/windows/StealthWindowFocusWin.h": "100644",
   "xpfe/appshell/StealthAppWindowFocus.h": "100644"
  },
  "sha256": {
+  "widget/gtk/StealthWindowFocusGtk.h": "586b83dd07020753bc1f7efc919b12538d791a2bacc42d16064407806ae1622f",
+  "widget/windows/StealthWindowFocusWin.h": "6e7e0071c99d41d0872158239f17df1ceef8949101b7b557a9cdcc880b7bd973",
   "xpfe/appshell/StealthAppWindowFocus.h": "13b0d80033225321a15850f2bf4e342682434447d54e54e4c78840d0be497dc5"
  },
  "inventory": [
+  {
+   "file": "widget/gtk/nsWindow.cpp",
+   "category": "spoof",
+   "feature": "focus-ignore-os-deactivation",
+   "prefs": [
+    "zoom.stealth.focus.ignore_os_deactivation"
+   ],
+   "added": 5,
+   "removed": 1,
+   "hunks": 4,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "nsWindow::SetFocus, the end of the Raise::Yes branch; nsWindow::OnContainerFocusOutEvent, the roll up of the menus",
+   "notes": "With zoom.stealth.focus.ignore_os_deactivation a raised window is active before SetFocus returns, as on Windows; the late focus-out of the window that was left keeps the menus of the new one. The logic is in widget/gtk/StealthWindowFocusGtk.h."
+  },
+  {
+   "file": "widget/gtk/nsWindow.h",
+   "category": "spoof",
+   "feature": "focus-ignore-os-deactivation",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "class nsWindow, the friend declaration among the private members",
+   "notes": "The class names StealthFocusAccess as a friend, so the raise in widget/gtk/StealthWindowFocusGtk.h can set the private state of the active window. One added line, no Mozilla line changed."
+  },
+  {
+   "file": "widget/windows/nsWindow.cpp",
+   "category": "spoof",
+   "feature": "focus-ignore-os-deactivation",
+   "prefs": [
+    "zoom.stealth.focus.ignore_os_deactivation"
+   ],
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "nsWindow::Show, its last statement",
+   "notes": "With zoom.stealth.focus.ignore_os_deactivation a window of the session that is shown takes the focus, and the next one takes it back, with another application's window in front; the logic is in widget/windows/StealthWindowFocusWin.h"
+  },
   {
    "file": "xpfe/appshell/AppWindow.cpp",
    "category": "spoof",

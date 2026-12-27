@@ -1,0 +1,902 @@
+{
+ "accessible/windows/msaa/Compatibility.cpp": {
+  "IsWin1122H2OrLater": {
+   "count": 2,
+   "reads": "declared",
+   "why": "a11y suppression after clipboard copy/Snap Layouts: only suppresses briefly, no newer API"
+  }
+ },
+ "accessible/windows/msaa/CompatibilityUIA.cpp": {
+  "StealthIsWin11OrLater": {
+   "count": 1,
+   "reads": "host",
+   "why": "UI Automation behaviour of the system that runs"
+  }
+ },
+ "browser/app/winlauncher/LauncherProcessWin.cpp": {
+  "IsWin10Sep2018UpdateOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "inside #if defined(_M_ARM64): not in the x64 build"
+  }
+ },
+ "browser/components/shell/WindowsDefaultBrowser.cpp": {
+  "IsWin11OrLater": {
+   "count": 2,
+   "reads": "declared",
+   "why": "chrome-only default-apps flow (settings URI, button id), HRESULTs checked; no page reads it"
+  },
+  "IsWindows10BuildOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "chrome-only default-apps flow (settings URI, button id), HRESULTs checked; no page reads it"
+  }
+ },
+ "browser/components/shell/nsWindowsShellService.cpp": {
+  "IsWin10Sep2018UpdateOrLater": {
+   "count": 3,
+   "reads": "declared",
+   "why": "chrome-only taskbar pinning; WinRT errors propagate (taskbar/winrt.rs:99,149,215); no page"
+  },
+  "IsWin11OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "chrome-only: picks the image shown in Windows Settings; no newer API"
+  }
+ },
+ "browser/components/shell/test/gtest/WindowsUIElementTests.cpp": {
+  "IsWin11OrLater": {
+   "count": 1,
+   "reads": "declared"
+  }
+ },
+ "browser/components/shell/test/gtest/WindowsUIOverlayImageTests.cpp": {
+  "IsWin11OrLater": {
+   "count": 1,
+   "reads": "declared"
+  }
+ },
+ "config/windows-h-unicode.decls.h": {
+  "GetVersionEx": {
+   "count": 1,
+   "reads": "declared",
+   "why": "prototype declaration, not a call"
+  },
+  "VerifyVersionInfo": {
+   "count": 1,
+   "reads": "declared",
+   "why": "prototype declaration, not a call"
+  }
+ },
+ "dom/base/Navigator.cpp": {
+  "IsWindows10BuildOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "navigator.share; off in this build (dom.webshare.enabled=@IS_NIGHTLY_BUILD@, 159.0); HRESULTs checked"
+  }
+ },
+ "dom/media/eme/mediafoundation/WMFCDMProxy.cpp": {
+  "IsWin11OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "PlayReady: asking the host forces hardware DRM, so createMediaKeys may fail; a Win10 host leaks PMP"
+  }
+ },
+ "dom/media/ipc/MFCDMParent.cpp": {
+  "IsWin11OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "PlayReady SWDRM capabilities (requestMediaKeySystemAccess) follow the declared Windows, by design"
+  }
+ },
+ "dom/media/platforms/wmf/MFMediaEngineDecoderModule.cpp": {
+  "IsWindows10BuildOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "VP8 MFT gate; decoder Create() result is checked with SUCCEEDED"
+  }
+ },
+ "dom/media/platforms/wmf/WMFDecoderModule.cpp": {
+  "IsWindows10BuildOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "VP8 MFT gate; Create() returns its HRESULT to the caller if the MFT is missing"
+  }
+ },
+ "dom/media/webrtc/MediaEngineWebRTC.cpp": {
+  "RtlGetVersion": {
+   "count": 1,
+   "reads": "declared",
+   "why": "inside #if defined(_ARM64_): not in the x64 build"
+  }
+ },
+ "gfx/cairo/cairo/src/win32/cairo-win32-font.c": {
+  "GetVersionEx": {
+   "count": 1,
+   "reads": "declared",
+   "why": "ClearType check: major>5 or 5.1, always true on 10.0 hosts"
+  }
+ },
+ "gfx/tests/gtest/TestStealthFontListHooks.h": {
+  "StealthWithFontFace5": {
+   "count": 3,
+   "reads": "host"
+  }
+ },
+ "gfx/thebes/StealthFontListHooks.h": {
+  "StealthWithFontFace5": {
+   "count": 1,
+   "reads": "host",
+   "why": "the definition: the face of Windows 1709 that the caller holds or not"
+  }
+ },
+ "gfx/thebes/gfxDWriteFontList.cpp": {
+  "StealthWithFontFace5": {
+   "count": 1,
+   "reads": "host",
+   "why": "IDWriteFontFace5 exists from build 16299: without it the variation settings of a system face are not applied"
+  }
+ },
+ "gfx/thebes/gfxPlatform.cpp": {
+  "IsWin1122H2OrLater": {
+   "count": 2,
+   "reads": "declared",
+   "why": "DComp texture paths, behind prefs that default to false (StaticPrefList.yaml:8570,8576)"
+  },
+  "StealthIsWin10AnniversaryUpdateOrLater": {
+   "count": 1,
+   "reads": "host",
+   "why": "calls of Direct3D and DXGI that older systems lack"
+  },
+  "StealthIsWin10CreatorsUpdateOrLater": {
+   "count": 1,
+   "reads": "host",
+   "why": "calls of Direct3D and DXGI that older systems lack"
+  }
+ },
+ "gfx/thebes/gfxWindowsPlatform.cpp": {
+  "IsWin10FallCreatorsUpdateOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "variable fonts; without IDWriteFontFace5 HasVariations() stays false (gfxDWriteFontList.cpp:886)"
+  }
+ },
+ "gfx/webrender_bindings/DCLayerTree.cpp": {
+  "IsWin10AnniversaryUpdateOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "only inside a MOZ_ASSERT; the following QueryInterface calls are checked"
+  }
+ },
+ "media/ffvpx/libavutil/hwcontext_vulkan.c": {
+  "IsWindows8OrGreater": {
+   "count": 6,
+   "reads": "declared",
+   "why": "not compiled: CONFIG_VULKAN 0 (media/ffvpx/config_win64.h:579); and threshold <= 10240"
+  }
+ },
+ "media/libcubeb/src/cubeb_winmm.c": {
+  "VerifyVersionInfo": {
+   "count": 1,
+   "reads": "declared",
+   "why": "asks for exactly Windows 6.0 (latency value): false on every 10.0"
+  }
+ },
+ "media/libcubeb/test/test_sanity.cpp": {
+  "VerifyVersionInfo": {
+   "count": 1,
+   "reads": "declared"
+  }
+ },
+ "mozglue/misc/NativeNt.h": {
+  "RtlGetVersion": {
+   "count": 1,
+   "reads": "declared",
+   "why": "prototype declaration, not a call"
+  }
+ },
+ "mozglue/misc/WindowsDpiInitialization.cpp": {
+  "StealthIsWin10AnniversaryUpdateOrLater": {
+   "count": 1,
+   "reads": "host",
+   "why": "DPI awareness call of user32"
+  }
+ },
+ "mozglue/misc/WindowsProcessMitigations.cpp": {
+  "IsWin10AnniversaryUpdateOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "prefer-System32 mitigation: failed Set only hits a DebugOnly assert (LauncherProcessWin.cpp:220)"
+  }
+ },
+ "netwerk/dns/nsHostResolver.cpp": {
+  "StealthIsWin11OrLater": {
+   "count": 1,
+   "reads": "host",
+   "why": "DnsQuery returns HTTPS records only on newer systems"
+  }
+ },
+ "netwerk/protocol/http/nsHttpHandler.cpp": {
+  "IsWin11OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "user agent, inside #elif defined(_ARM64_): not in the x64 build"
+  }
+ },
+ "nsprpub/pr/src/md/windows/ntio.c": {
+  "GetVersionEx": {
+   "count": 1,
+   "reads": "declared",
+   "why": "asks major version >= 4, always true"
+  }
+ },
+ "nsprpub/pr/src/md/windows/ntmisc.c": {
+  "GetVersionEx": {
+   "count": 2,
+   "reads": "declared",
+   "why": "builds PR_GetSystemInfo version strings; selects no API"
+  }
+ },
+ "nsprpub/pr/src/md/windows/w95sock.c": {
+  "GetVersionEx": {
+   "count": 1,
+   "reads": "declared",
+   "why": "asks for exactly 5.1: false on every 10.0"
+  }
+ },
+ "other-licenses/7zstub/src/C/CpuArch.c": {
+  "GetVersionEx": {
+   "count": 1,
+   "reads": "declared",
+   "why": "not compiled by firefox (7zSD.Win32.sfx is a committed binary); threshold <= 10240"
+  }
+ },
+ "other-licenses/7zstub/src/C/DllSecur.c": {
+  "GetVersionEx": {
+   "count": 1,
+   "reads": "declared",
+   "why": "not compiled by firefox (7zSD.Win32.sfx is a committed binary); threshold <= 10240"
+  }
+ },
+ "other-licenses/7zstub/src/CPP/Windows/NtCheck.h": {
+  "GetVersionEx": {
+   "count": 1,
+   "reads": "declared",
+   "why": "not compiled by firefox (7zSD.Win32.sfx is a committed binary); threshold <= 10240"
+  }
+ },
+ "security/nss/lib/sqlite/sqlite3.c": {
+  "GetVersionEx": {
+   "count": 2,
+   "reads": "declared",
+   "why": "sqlite asks at most for the NT family, the same on every 10.0 host"
+  }
+ },
+ "security/sandbox/chromium/base/threading/platform_thread_win.cc": {
+  "win::GetVersion": {
+   "count": 1,
+   "reads": "host",
+   "why": "reads the OSInfo of the sandbox, which holds the build of the host"
+  }
+ },
+ "security/sandbox/chromium/base/win/win_util.cc": {
+  "GetVersion": {
+   "count": 2,
+   "reads": "host",
+   "why": "reads the OSInfo of the sandbox, which holds the build of the host"
+  }
+ },
+ "security/sandbox/chromium/base/win/windows_version.cc": {
+  "GetVersionEx": {
+   "count": 1,
+   "reads": "declared",
+   "why": "build is replaced by StealthHostKernelBuildFor (:98): answers for the host"
+  },
+  "OSInfo::GetInstance()->version": {
+   "count": 1,
+   "reads": "host",
+   "why": "reads the OSInfo of the sandbox, which holds the build of the host"
+  },
+  "StealthHostKernelBuildFor": {
+   "count": 1,
+   "reads": "host",
+   "why": "the sandbox picks mitigations of the kernel that runs"
+  }
+ },
+ "security/sandbox/chromium/sandbox/features.cc": {
+  "base::win::GetVersion": {
+   "count": 1,
+   "reads": "host",
+   "why": "reads the OSInfo of the sandbox, which holds the build of the host"
+  }
+ },
+ "security/sandbox/chromium/sandbox/win/src/broker_services.cc": {
+  "base::win::GetVersion": {
+   "count": 1,
+   "reads": "host",
+   "why": "reads the OSInfo of the sandbox, which holds the build of the host"
+  }
+ },
+ "security/sandbox/chromium/sandbox/win/src/process_mitigations.cc": {
+  "base::win::GetVersion": {
+   "count": 4,
+   "reads": "host",
+   "why": "reads the OSInfo of the sandbox, which holds the build of the host"
+  }
+ },
+ "security/sandbox/chromium/sandbox/win/src/sandbox_policy_base.cc": {
+  "base::win::GetVersion": {
+   "count": 3,
+   "reads": "host",
+   "why": "reads the OSInfo of the sandbox, which holds the build of the host"
+  }
+ },
+ "security/sandbox/chromium/sandbox/win/src/startup_information_helper.cc": {
+  "base::win::GetVersion": {
+   "count": 2,
+   "reads": "host",
+   "why": "reads the OSInfo of the sandbox, which holds the build of the host"
+  }
+ },
+ "security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp": {
+  "IsWin10Sep2018UpdateOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "inside #if defined(_M_ARM64): not in the x64 build"
+  },
+  "StealthIsWin10AnniversaryUpdateOrLater": {
+   "count": 1,
+   "reads": "host",
+   "why": "sandbox mitigations of the kernel that runs"
+  },
+  "StealthIsWin10CreatorsUpdateOrLater": {
+   "count": 1,
+   "reads": "host",
+   "why": "sandbox mitigations of the kernel that runs"
+  },
+  "StealthIsWin10FallCreatorsUpdateOrLater": {
+   "count": 1,
+   "reads": "host",
+   "why": "sandbox mitigations of the kernel that runs"
+  },
+  "StealthIsWin10Sep2018UpdateOrLater": {
+   "count": 1,
+   "reads": "host",
+   "why": "sandbox mitigations of the kernel that runs"
+  }
+ },
+ "third_party/angle/src/common/platform_helpers.cpp": {
+  "IsWindows10OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "helper definitions; callers ask <= Win10 and IsWindows11OrLater has no caller"
+  },
+  "IsWindows11OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "helper definitions; callers ask <= Win10 and IsWindows11OrLater has no caller"
+  },
+  "IsWindows7OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "helper definitions; callers ask <= Win10 and IsWindows11OrLater has no caller"
+  },
+  "IsWindows8OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "helper definitions; callers ask <= Win10 and IsWindows11OrLater has no caller"
+  },
+  "IsWindowsVersionOrLater": {
+   "count": 10,
+   "reads": "declared",
+   "why": "helper definitions; callers ask <= Win10 and IsWindows11OrLater has no caller"
+  },
+  "IsWindowsVistaOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "helper definitions; callers ask <= Win10 and IsWindows11OrLater has no caller"
+  },
+  "IsWindowsXPOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "helper definitions; callers ask <= Win10 and IsWindows11OrLater has no caller"
+  },
+  "VerifyVersionInfoW": {
+   "count": 1,
+   "reads": "declared",
+   "why": "helper definitions; callers ask <= Win10 and IsWindows11OrLater has no caller"
+  }
+ },
+ "third_party/angle/src/common/platform_helpers.h": {
+  "IsWindows10OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "helper declarations, not calls"
+  },
+  "IsWindows11OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "helper declarations, not calls"
+  },
+  "IsWindows7OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "helper declarations, not calls"
+  },
+  "IsWindows8OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "helper declarations, not calls"
+  },
+  "IsWindowsVistaOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "helper declarations, not calls"
+  },
+  "IsWindowsXPOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "helper declarations, not calls"
+  }
+ },
+ "third_party/angle/src/libANGLE/Display.cpp": {
+  "IsWindows10OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "asks >= a threshold <= 10240, true on every accepted host"
+  }
+ },
+ "third_party/angle/src/libANGLE/renderer/d3d/d3d11/DebugAnnotator11.cpp": {
+  "IsWindows10OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "asks >= a threshold <= 10240, true on every accepted host"
+  }
+ },
+ "third_party/angle/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp": {
+  "IsWindows8OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "asks >= a threshold <= 10240, true on every accepted host"
+  }
+ },
+ "third_party/angle/src/libANGLE/renderer/d3d/d3d11/renderer11_utils.cpp": {
+  "IsWindows10OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "asks >= a threshold <= 10240, true on every accepted host"
+  }
+ },
+ "third_party/libwebrtc/modules/audio_device/win/audio_device_core_win.cc": {
+  "VerifyVersionInfo": {
+   "count": 1,
+   "reads": "declared",
+   "why": "asks for Vista RTM/XP (6.0): false on every 10.0"
+  }
+ },
+ "third_party/libwebrtc/modules/audio_device/win/core_audio_base_win.cc": {
+  "rtc_win::GetVersion": {
+   "count": 1,
+   "reads": "host",
+   "why": "reads the version of libwebrtc, which holds the build of the host"
+  }
+ },
+ "third_party/libwebrtc/modules/audio_device/win/core_audio_utility_win.cc": {
+  "rtc_win::GetVersion": {
+   "count": 2,
+   "reads": "host",
+   "why": "reads the version of libwebrtc, which holds the build of the host"
+  }
+ },
+ "third_party/libwebrtc/modules/audio_device/win/core_audio_utility_win_unittest.cc": {
+  "rtc_win::GetVersion": {
+   "count": 3,
+   "reads": "host",
+   "why": "reads the version of libwebrtc, which holds the build of the host"
+  }
+ },
+ "third_party/libwebrtc/modules/desktop_capture/cropping_window_capturer_win.cc": {
+  "rtc_win::GetVersion": {
+   "count": 1,
+   "reads": "host",
+   "why": "reads the version of libwebrtc, which holds the build of the host"
+  }
+ },
+ "third_party/libwebrtc/modules/desktop_capture/screen_capturer_integration_test.cc": {
+  "rtc_win::GetVersion": {
+   "count": 1,
+   "reads": "host",
+   "why": "reads the version of libwebrtc, which holds the build of the host"
+  }
+ },
+ "third_party/libwebrtc/modules/desktop_capture/win/wgc_capture_session.cc": {
+  "rtc_win::GetVersion": {
+   "count": 1,
+   "reads": "host",
+   "why": "reads the version of libwebrtc, which holds the build of the host"
+  }
+ },
+ "third_party/libwebrtc/modules/desktop_capture/win/wgc_capturer_win.cc": {
+  "rtc_win::GetVersion": {
+   "count": 2,
+   "reads": "host",
+   "why": "reads the version of libwebrtc, which holds the build of the host"
+  }
+ },
+ "third_party/libwebrtc/modules/desktop_capture/win/wgc_capturer_win_unittest.cc": {
+  "rtc_win::GetVersion": {
+   "count": 1,
+   "reads": "host",
+   "why": "reads the version of libwebrtc, which holds the build of the host"
+  }
+ },
+ "third_party/libwebrtc/modules/desktop_capture/win/window_capture_utils.cc": {
+  "rtc_win::GetVersion": {
+   "count": 2,
+   "reads": "host",
+   "why": "reads the version of libwebrtc, which holds the build of the host"
+  }
+ },
+ "third_party/libwebrtc/modules/desktop_capture/win/window_capturer_win_gdi.cc": {
+  "rtc_win::GetVersion": {
+   "count": 1,
+   "reads": "host",
+   "why": "reads the version of libwebrtc, which holds the build of the host"
+  }
+ },
+ "third_party/libwebrtc/modules/desktop_capture/window_capturer_win.cc": {
+  "rtc_win::GetVersion": {
+   "count": 1,
+   "reads": "host",
+   "why": "reads the version of libwebrtc, which holds the build of the host"
+  }
+ },
+ "third_party/libwebrtc/rtc_base/net_test_helpers.cc": {
+  "rtc_win::GetVersion": {
+   "count": 2,
+   "reads": "host",
+   "why": "reads the version of libwebrtc, which holds the build of the host"
+  }
+ },
+ "third_party/libwebrtc/rtc_base/win/windows_version.cc": {
+  "GetVersionExW": {
+   "count": 1,
+   "reads": "declared",
+   "why": "build is replaced by the host one right after (:309)"
+  },
+  "OSInfo::GetInstance()->version": {
+   "count": 1,
+   "reads": "host",
+   "why": "reads the version of libwebrtc, which holds the build of the host"
+  },
+  "StealthHostKernelBuildFor": {
+   "count": 1,
+   "reads": "host",
+   "why": "capture and audio interfaces of the system that runs"
+  }
+ },
+ "third_party/rust/cubeb-sys/libcubeb/src/cubeb_winmm.c": {
+  "VerifyVersionInfo": {
+   "count": 1,
+   "reads": "declared",
+   "why": "asks for exactly Windows 6.0 (latency value): false on every 10.0"
+  }
+ },
+ "third_party/rust/cubeb-sys/libcubeb/test/test_sanity.cpp": {
+  "VerifyVersionInfo": {
+   "count": 1,
+   "reads": "declared"
+  }
+ },
+ "third_party/rust/libsqlite3-sys/sqlcipher/sqlite3.c": {
+  "GetVersionEx": {
+   "count": 2,
+   "reads": "declared",
+   "why": "sqlite asks at most for the NT family, the same on every 10.0 host"
+  }
+ },
+ "third_party/rust/libsqlite3-sys/sqlite3/sqlite3.c": {
+  "GetVersionEx": {
+   "count": 2,
+   "reads": "declared",
+   "why": "sqlite asks at most for the NT family, the same on every 10.0 host"
+  }
+ },
+ "third_party/rust/whatsys/c/windows.c": {
+  "GetVersionEx": {
+   "count": 2,
+   "reads": "declared",
+   "why": "kernel version string for Glean telemetry; selects no API"
+  }
+ },
+ "third_party/rust/winapi/src/um/sysinfoapi.rs": {
+  "GetVersionExA": {
+   "count": 1,
+   "reads": "declared",
+   "why": "FFI binding declaration, not a call"
+  },
+  "GetVersionExW": {
+   "count": 1,
+   "reads": "declared",
+   "why": "FFI binding declaration, not a call"
+  }
+ },
+ "third_party/rust/winapi/src/um/winbase.rs": {
+  "VerifyVersionInfoA": {
+   "count": 1,
+   "reads": "declared",
+   "why": "FFI binding declaration, not a call"
+  },
+  "VerifyVersionInfoW": {
+   "count": 1,
+   "reads": "declared",
+   "why": "FFI binding declaration, not a call"
+  }
+ },
+ "third_party/rust/windows-sys/src/Windows/Wdk/System/SystemServices/mod.rs": {
+  "RtlGetVersion": {
+   "count": 1,
+   "reads": "declared",
+   "why": "FFI binding declaration, not a call"
+  }
+ },
+ "third_party/rust/windows-sys/src/Windows/Win32/System/SystemInformation/mod.rs": {
+  "GetVersionExA": {
+   "count": 1,
+   "reads": "declared",
+   "why": "FFI binding declaration, not a call"
+  },
+  "GetVersionExW": {
+   "count": 1,
+   "reads": "declared",
+   "why": "FFI binding declaration, not a call"
+  },
+  "VerifyVersionInfoA": {
+   "count": 1,
+   "reads": "declared",
+   "why": "FFI binding declaration, not a call"
+  },
+  "VerifyVersionInfoW": {
+   "count": 1,
+   "reads": "declared",
+   "why": "FFI binding declaration, not a call"
+  }
+ },
+ "third_party/sqlite3/src/sqlite3.c": {
+  "GetVersionEx": {
+   "count": 2,
+   "reads": "declared",
+   "why": "sqlite asks at most for the NT family, the same on every 10.0 host"
+  }
+ },
+ "third_party/zucchini/chromium/base/win/win_util.cc": {
+  "GetVersion": {
+   "count": 1,
+   "reads": "declared",
+   "why": "only in the standalone zucchini tool (moz.build:126), which writes no PEB value"
+  }
+ },
+ "third_party/zucchini/chromium/base/win/windows_version.cc": {
+  "GetVersionEx": {
+   "count": 1,
+   "reads": "declared",
+   "why": "only in the standalone zucchini tool (moz.build:126), which writes no PEB value"
+  },
+  "OSInfo::GetInstance()->version": {
+   "count": 1,
+   "reads": "declared",
+   "why": "only in the standalone zucchini tool (moz.build:126), which writes no PEB value"
+  }
+ },
+ "toolkit/crashreporter/crash_helper_server/src/crash_generation/windows.rs": {
+  "VerifyVersionInfoW": {
+   "count": 1,
+   "reads": "declared",
+   "why": "asks >= 6.2, true on every accepted host"
+  }
+ },
+ "toolkit/crashreporter/mozwer-rust/lib.rs": {
+  "VerifyVersionInfoW": {
+   "count": 1,
+   "reads": "declared",
+   "why": "asks >= 6.2, true on every accepted host"
+  }
+ },
+ "toolkit/mozapps/defaultagent/SetDefaultBrowser.cpp": {
+  "IsWin10CreatorsUpdateOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "default-agent UserChoice registry write; no newer API, no page"
+  }
+ },
+ "toolkit/mozapps/defaultagent/Telemetry.cpp": {
+  "GetVersionExW": {
+   "count": 1,
+   "reads": "declared",
+   "why": "default-agent telemetry only"
+  }
+ },
+ "toolkit/xre/dllservices/mozglue/WindowsDllBlocklist.cpp": {
+  "IsWin10AnniversaryUpdateOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "only decides whether to record a user32 diagnostic flag"
+  }
+ },
+ "toolkit/xre/dllservices/mozglue/WindowsMsctfInitialization.cpp": {
+  "StealthIsWin1122H2OrLater": {
+   "count": 1,
+   "reads": "host",
+   "why": "the hook matches msctf of 22H2: on an older host it would break the message it patches"
+  }
+ },
+ "toolkit/xre/nsAppRunner.cpp": {
+  "StealthIsWin10FallCreatorsUpdateOrLater": {
+   "count": 1,
+   "reads": "host",
+   "why": "process mitigation of the kernel that runs"
+  }
+ },
+ "toolkit/xre/test/gtest/TestStealthWindowsVersion.cpp": {
+  "GetVersionExW": {
+   "count": 1,
+   "reads": "declared"
+  },
+  "VerifyVersionInfoW": {
+   "count": 1,
+   "reads": "declared"
+  }
+ },
+ "toolkit/xre/test/gtest/TestStealthWindowsVersionGrammar.cpp": {
+  "GetVersionExW": {
+   "count": 1,
+   "reads": "declared"
+  },
+  "StealthHostBuildAtLeast": {
+   "count": 2,
+   "reads": "host",
+   "why": "the tests of the host questions"
+  },
+  "StealthHostKernelBuild": {
+   "count": 3,
+   "reads": "host",
+   "why": "the tests of the host questions"
+  },
+  "StealthHostKernelBuildFor": {
+   "count": 1,
+   "reads": "host",
+   "why": "the tests of the host questions"
+  },
+  "VerifyVersionInfoW": {
+   "count": 1,
+   "reads": "declared"
+  }
+ },
+ "tools/profiler/core/platform.cpp": {
+  "GetVersionExW": {
+   "count": 1,
+   "reads": "declared",
+   "why": "profiler metadata, not page-visible"
+  }
+ },
+ "widget/Theme.cpp": {
+  "IsWin11OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "scrollbar look (Win11 vs Win10), a page reads its width; our own drawing only"
+  }
+ },
+ "widget/windows/GfxInfo.cpp": {
+  "GetVersionEx": {
+   "count": 1,
+   "reads": "declared",
+   "why": "OS version for driver blocklist and about:support; declared value intended, selects no API"
+  }
+ },
+ "widget/windows/TSFTextStore.cpp": {
+  "IsWindows10BuildOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "IME window position hack; behaviour only, no newer API"
+  }
+ },
+ "widget/windows/TSFUtils.cpp": {
+  "IsWin10AnniversaryUpdateOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "IME handling takes the cautious branch; behaviour only, no newer API"
+  }
+ },
+ "widget/windows/ToastNotificationHandler.cpp": {
+  "IsWin10AnniversaryUpdateOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "web Notification toast: only adds an XML attribute that older Windows ignores"
+  }
+ },
+ "widget/windows/WinEventObserver.cpp": {
+  "IsWin11OrLater": {
+   "count": 2,
+   "reads": "declared",
+   "why": "only inside NS_WARN_IF"
+  }
+ },
+ "widget/windows/WinIMEHandler.cpp": {
+  "IsWin10AnniversaryUpdateOrLater": {
+   "count": 2,
+   "reads": "declared",
+   "why": "on-screen keyboard: OSKInputPaneManager returns if the interface is missing (:66-89)"
+  },
+  "IsWin11OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "on-screen keyboard: skips the tablet-mode check; no newer API"
+  }
+ },
+ "widget/windows/WinUtils.cpp": {
+  "StealthIsWin1122H2OrLater": {
+   "count": 1,
+   "reads": "host",
+   "why": "Mica and the Windows App SDK need these calls in the system"
+  }
+ },
+ "widget/windows/WindowsUIUtils.cpp": {
+  "IsWin11OrLater": {
+   "count": 7,
+   "reads": "declared",
+   "why": "tablet mode (pointer media) and overlay scrollbars; IUISettings5 As() checked, else false"
+  }
+ },
+ "widget/windows/nsClipboard.cpp": {
+  "IsWin1122H2OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "only chooses OleFlushClipboard, present on every Windows"
+  }
+ },
+ "widget/windows/nsWindow.cpp": {
+  "IsWin10Sep2018UpdateOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "only drops SWP_SHOWWINDOW for hidden popups; no newer API"
+  },
+  "IsWin11OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "fullscreen DWM resize workaround: plain MoveWindow calls"
+  }
+ },
+ "widget/windows/tests/gtest/TestStealthDeclaredDevice.cpp": {
+  "IsWin11OrLater": {
+   "count": 2,
+   "reads": "declared",
+   "why": "a gtest of ours: it asserts the declared machine is Windows 11 before it exercises the tablet mode path of that version"
+  }
+ },
+ "xpcom/base/nsSystemInfo.cpp": {
+  "IsWindows10BuildOrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "system info read by chrome JS only (ShellService, OsEnvironment), not by pages"
+  },
+  "StealthIsWin10Sep2018UpdateOrLater": {
+   "count": 1,
+   "reads": "host",
+   "why": "query of the system that runs"
+  }
+ },
+ "xpcom/components/ManifestParser.cpp": {
+  "GetVersionEx": {
+   "count": 1,
+   "reads": "declared",
+   "why": "uses only major.minor (10.0) for chrome manifest flags"
+  }
+ },
+ "xpfe/appshell/AppWindow.cpp": {
+  "IsWin11OrLater": {
+   "count": 1,
+   "reads": "declared",
+   "why": "density of the chrome startup skeleton UI; not page-visible"
+  }
+ }
+}

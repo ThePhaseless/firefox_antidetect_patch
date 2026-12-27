@@ -12,6 +12,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import library_parity
 import stock_parity
 import toolchain_parity
 import validate_release as v
@@ -29,11 +30,23 @@ def assert_toolchain_is_retail(tree: Path) -> None:
     print("    compiled like the retail %s %s, declared exceptions aside" % (version, platform))
 
 
+def assert_libraries_need_no_newer_than_retail(tree: Path) -> None:
+    """library_parity.py: no ELF of the Linux package asks for a newer glibc,
+    libstdc++ or libgcc than the retail of the same version."""
+    floor, problems = library_parity.judge(v._juggler_root(tree))
+    if problems:
+        raise v.ValidationError("needs newer system libraries than the retail: " + "; ".join(problems))
+    print("    every ELF within the retail's floor: %s" % ", ".join(
+        "%s_%s" % (p, library_parity.dotted(n)) for p, n in sorted(floor.items())))
+
+
 def gates_for(tree: Path) -> list:
     out = [v.assert_juggler_provenance, v.assert_page_surface_is_stock,
            assert_toolchain_is_retail, v.assert_updater_is_retails, v.check_no_leaks_tree]
     if stock_parity.platform_of(v._juggler_root(tree)).startswith("win"):
         out.append(v.assert_windows_runtime_is_shipped)
+    else:
+        out.append(assert_libraries_need_no_newer_than_retail)
     return out
 
 

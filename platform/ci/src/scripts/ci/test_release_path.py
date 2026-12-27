@@ -4,18 +4,19 @@
   1. a red or cancelled gtest stops the gate and the publish; gtests=false does not;
   2. the Linux gtests run as `mach gtest` ran them on the green candidate;
   3. lavapipe's job count is the build's;
-  4. the key of the sccache binary tells the node from GitHub's runners;
+  4. the key of the sccache binary names the runner's system and architecture;
   5. what a cancel, a failure and a build that never started do to the cache's saves;
   6. a re-run of failed jobs says plainly what it cannot do, and a full re-run works;
-  7. only the sccache server logs, and only the names leave the node;
-  8. xz's threads on the node, the linker's huge pages and threads, materialize's index;
-  9. on the node, what needs no result runs beside what takes long, and its failure still
+  7. only the sccache server logs, and only the names leave the leg;
+  8. xz's threads, the linker's huge pages and threads, materialize's index;
+  9. on the leg, what needs no result runs beside what takes long, and its failure still
      fails the leg: background.py with real processes, the steps' order from the file.
 
     python3 scripts/ci/test_release_path.py
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -36,7 +37,9 @@ import gh_expr as e  # noqa: E402
 import gtest_run  # noqa: E402
 import gtest_suites  # noqa: E402
 import legs  # noqa: E402
+import test_every_upload_is_tried_a_second_time as upload_rule  # noqa: E402
 import linker_shim  # noqa: E402
+import py_junit  # noqa: E402
 import test_red_on_old as red_on_old  # noqa: E402
 
 ROOT = HERE.parent.parent
@@ -46,29 +49,31 @@ SUITES_FILE = HERE / "testdata" / "gtest-suites.json"
 SUITES = gtest_suites.load(SUITES_FILE)
 FILTER = gtest_suites.default_filter(SUITES)
 GTEST_JOBS = ("gtest-linux", "gtest-cross")
-COMPILE_ONLY_IF = "needs.plan.outputs.stop_after != 'objects'"
+COMPILE_ONLY_IF = "needs.plan.outputs.stop_after == ''"
 # The steps of a build leg that come after the objects, and are for the browser's build and its package: a compile-only run (stop_after=objects) runs none.
 AFTER_THE_OBJECTS = ("Build", "WebGPU's Vulkan driver (linux-x86_64) - done", "Package + validate", "Upload build artifact", "Build configuration",
                      "Upload build configuration", "Crash symbols (never shipped)", "The crash symbols describe the shipped binaries",
                      "Upload crash symbols")
+# Of those, the ones that build the browser up to the link of its binaries and libraries: a run with stop_after=link runs them, and none of the others.
+UP_TO_THE_LINK = ("Build", "WebGPU's Vulkan driver (linux-x86_64) - done")
+AFTER_THE_LINK = tuple(n for n in AFTER_THE_OBJECTS if n not in UP_TO_THE_LINK)
 OBJECTS_STEP = "Our objects first - every directory the series touches, compile only"
 # configure's files, for which options exist; the ones the tree has at the plan's stage too.
 CONFIGURE_FILES = ("moz.configure", "toolkit/moz.configure", "js/moz.configure", "browser/moz.configure", "build/moz.configure/*.configure")
 
 
-def context(gtests="true", attempt="1", gtest_filter=FILTER, environment="self-hosted", node=True, leg="linux-x86_64", stop_after=""):
+def context(gtests="true", attempt="1", gtest_filter=FILTER, leg="linux-x86_64", stop_after=""):
     # The gtests and the filter come from the plan's outputs (an automatic run has no
     # inputs); `inputs` stays for what only a run by hand carries.
     return {"github": {"event": {"inputs": {"gtest_filter": gtest_filter}}, "run_attempt": attempt, "run_id": "7"},
-            "inputs": {"gtest_filter": gtest_filter}, "runner": {"environment": environment, "os": "Linux", "arch": "X64"},
+            "inputs": {"gtest_filter": gtest_filter}, "runner": {"os": "Linux", "arch": "X64"},
             "needs": {"plan": {"outputs": {"gtests": gtests, "gtest_filter": gtest_filter, "stop_after": stop_after}}},
-            "matrix": {"leg": leg, "node": node}}
+            "matrix": {"leg": leg, "family": "win" if leg.startswith("win") else "linux"}}
 
 
-def outcome(jobs, forced, gtests="true", kind="release", cancelled=False, attempt="1", plan_attempt="1", stop_after=""):
-    outputs = {"plan": {"kind": kind, "attempt": plan_attempt, "node_label": "latitude-7-%s" % plan_attempt,
-                        "gtests": gtests, "gtest_filter": FILTER, "stop_after": stop_after}}
-    base = {"plan": "success", "node": "success", "build": "success"}
+def outcome(jobs, forced, gtests="true", kind="release", cancelled=False, attempt="1", stop_after=""):
+    outputs = {"plan": {"kind": kind, "gtests": gtests, "gtest_filter": FILTER, "stop_after": stop_after}}
+    base = {"plan": "success", "build": "success"}
     return e.jobs_after(jobs, dict(base, **forced), context(gtests, attempt, stop_after=stop_after), outputs, cancelled)
 
 
@@ -85,6 +90,23 @@ def group_expressions() -> list:
              and e.condition(None) == "success()")]
 
 
+def every_step_runs(steps: list, ctx: dict) -> bool:
+    """Every step of a gtest job runs under `ctx`, but the second attempt of an upload (test_every_upload_is_tried_a_second_time.py): that one runs when the first attempt
+    failed (`steps.<id>.outcome == 'failure'`), not when it succeeded, and its first attempt is followed by it."""
+    for step in steps:
+        if not upload_rule.is_second_attempt(step):
+            if not e.step_runs(step, ctx) or (str(step.get("uses", "")).startswith("actions/upload-artifact@") and upload_rule.pair_problems_of(steps, step)):
+                return False
+            continue
+        found = re.search(r"steps\.(\w+)\.outcome", str(step.get("if", "")))
+        if not found:
+            return False
+        for outcome_, runs in (("failure", True), ("success", False), ("skipped", False)):
+            if e.step_runs(step, dict(ctx, steps={found.group(1): {"outcome": outcome_}})) is not runs:
+                return False
+    return True
+
+
 def group_gate(doc) -> list:
     jobs = doc["jobs"]
     out = []
@@ -99,9 +121,9 @@ def group_gate(doc) -> list:
     out.append(("gate: gtests=false stops neither", off["gate"] == "success" and off["publish"] == "success"))
     out.append(("gate: gtests=false runs no gtest step, and the jobs are there for the gate to need",
                 all(off[j] == "success" and not any(e.step_runs(s, context("false")) for s in jobs[j]["steps"]) for j in GTEST_JOBS)))
-    out.append(("gate: gtests=true runs every gtest step", all(all(e.step_runs(s, context("true")) for s in jobs[j]["steps"]) for j in GTEST_JOBS)))
+    out.append(("gate: gtests=true runs every gtest step", all(every_step_runs(jobs[j]["steps"], context("true")) for j in GTEST_JOBS)))
     out.append(("gate: no gtest job can skip by itself: a skip reaches every job below it (actions/runner#2205); its one `if` asks for nothing but the results of its needs (the build green, "
-                "as success() asked of every ancestor: a red-on-old run skips the checks and the guard)",
+                "as success() asked of every ancestor: a red-on-old run skips the guard)",
                 jobs["gtest-cross"].get("if") == red_on_old.GTEST_CROSS_IF and jobs["gtest-linux"].get("if") == red_on_old.GTEST_LINUX_IF
                 and all("continue-on-error" not in jobs[j] for j in GTEST_JOBS)))
     broken = outcome(jobs, {"build": "failure"})
@@ -141,8 +163,17 @@ if "--gtest_list_tests" in sys.argv:
 with open(%r, "a") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "env": dict(env)}) + "\\n")
 suite = env["GTEST_FILTER"]
+if env.get("FAKE_HANG_BEFORE") and suite.startswith(env["FAKE_HANG_BEFORE"]):
+    open(env["FAKE_EVENT"], "w").close()  # says "I am hung now" to whoever waits for this suite, then stays until a signal
+    import signal
+    signal.pause()
+print("fake: in " + suite, flush=True)
 with open(env["GTEST_OUTPUT"][5:], "w") as f:
     json.dump({"tests": 1, "failures": 0, "disabled": 0, "errors": 0, "testsuites": []}, f)
+if env.get("FAKE_HANG_AFTER") and suite.startswith(env["FAKE_HANG_AFTER"]):
+    open(env["FAKE_EVENT"], "w").close()  # says "I am hung now" to whoever waits for this suite, then stays until a signal
+    import signal
+    signal.pause()
 if env.get("FAKE_CRASH") and suite.startswith(env["FAKE_CRASH"]):
     import signal
     if env.get("FAKE_CORES"):
@@ -151,6 +182,99 @@ if env.get("FAKE_CRASH") and suite.startswith(env["FAKE_CRASH"]):
 sys.exit(3 if env.get("FAKE_FAIL") and suite.startswith(env["FAKE_FAIL"]) else 0)
 """ % str(record), encoding="utf-8", newline="\n")
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+
+# The wait of a hung suite in hung_run, with no time: the fake firefox opens the fifo when it has stopped for good, and only then does the wait that
+# was given a limit say the limit is passed, once. Every other wait is Popen's own, without a time. A runner that waits for a hung suite without a
+# limit never ends, and the job's own limit makes that red.
+HUNG_POPEN = """
+import subprocess, sys
+sys.path.insert(0, %r)
+import gtest_run
+
+
+class HungPopen(subprocess.Popen):
+    def __init__(self, args, *rest, **kwargs):
+        environment = kwargs.get("env") or {}
+        suite = environment.get("GTEST_FILTER", "")
+        self.hung = any(environment.get(k) and suite.startswith(environment[k]) for k in ("FAKE_HANG_BEFORE", "FAKE_HANG_AFTER"))
+        super().__init__(args, *rest, **kwargs)
+
+    def wait(self, timeout=None):
+        if self.hung and timeout is not None:
+            self.hung = False
+            with open(self.event) as event:
+                event.read()
+            raise subprocess.TimeoutExpired(self.args, timeout)
+        return super().wait()
+
+
+HungPopen.event = %r
+gtest_run.SUITE_TIMEOUT = 2  # only the number the line about the hung suite says: no wait here uses it
+gtest_run.subprocess.Popen = HungPopen
+sys.exit(gtest_run.run(gtest_run.Path(%r), "Suite*", gtest_suites=[], red_is_data=%r))
+"""
+
+
+def hung_run(red_is_data=False, **hang):
+    """gtest_run.run on two suites, on a tree of its own with the fake firefox, in a process of its own (HUNG_POPEN). SuiteA's process is the one that
+    `hang` stops. A runner that declares no limit fails here, before it is started: it would never end. Returns (its exit status, what it printed, in
+    order)."""
+    assert hasattr(gtest_run, "SUITE_TIMEOUT"), "gtest_run has no limit for a suite: one that never exits would hold the job"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / "run"
+        (root / "bin").mkdir(parents=True)
+        fake_firefox(root / "bin" / "firefox", record=Path(temporary) / "calls.jsonl")
+        event = str(Path(temporary) / "hung")
+        os.mkfifo(event)
+        code = HUNG_POPEN % (str(Path(__file__).resolve().parent), event, str(root), red_is_data)
+        env = dict(os.environ, FAKE_SUITES="SuiteA SuiteB", FAKE_FAIL="", FAKE_EVENT=event, **hang)
+        env.pop("PYTHONUNBUFFERED", None)
+        done = subprocess.run([sys.executable, "-c", code], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+        return done.returncode, done.stdout.splitlines()
+
+
+# The cases of a suite that never ends (POSIX: the fake firefox is a script). Each is a function, so that the registry names it and `prove` runs it on
+# the fix's parent; cases() runs the same ones.
+def test_a_suite_that_never_exits_is_red_and_the_next_suite_still_runs():
+    if os.name != "posix":
+        return
+    code, said = hung_run(FAKE_HANG_AFTER="Suite*-SuiteB")
+    assert code == 1, (code, said)
+    assert "SuiteA: did not end in 2 s (its report is written: the exit hangs)" in said, said
+    assert "SuiteB: running" in said and any("Ran 2 test(s)" in line for line in said), said
+
+
+def test_each_line_of_gtest_run_leaves_at_once():
+    if os.name != "posix":
+        return
+    _, said = hung_run(FAKE_HANG_AFTER="Suite*-SuiteB")
+    assert "SuiteA: running" in said and "fake: in Suite*-SuiteB.*" in said, said
+    assert said.index("SuiteA: running") < said.index("fake: in Suite*-SuiteB.*"), said
+
+
+def test_a_suite_that_hangs_with_no_report_is_red_and_the_next_suite_still_runs():
+    if os.name != "posix":
+        return
+    code, said = hung_run(FAKE_HANG_BEFORE="Suite*-SuiteB")
+    assert code == 1, (code, said)
+    assert "SuiteA: did not end in 2 s (no report: it had not finished its tests)" in said, said
+    assert "SuiteA: left no report" in said and "SuiteB: running" in said, said
+
+
+def test_with_red_is_data_a_hung_suite_is_red_only_without_its_report():
+    if os.name != "posix":
+        return
+    code, said = hung_run(red_is_data=True, FAKE_HANG_AFTER="Suite*-SuiteB")
+    assert code == 0, (code, said)
+    assert "SuiteA: did not end in 2 s (its report is written: the exit hangs)" in said, said
+    code, said = hung_run(red_is_data=True, FAKE_HANG_BEFORE="Suite*-SuiteB")
+    assert code == 1, (code, said)
+
+
+HUNG_SUITE_TESTS = ("test_a_suite_that_never_exits_is_red_and_the_next_suite_still_runs", "test_each_line_of_gtest_run_leaves_at_once",
+                    "test_a_suite_that_hangs_with_no_report_is_red_and_the_next_suite_still_runs",
+                    "test_with_red_is_data_a_hung_suite_is_red_only_without_its_report")
 
 
 def group_compile_only(doc) -> list:
@@ -167,24 +291,39 @@ def group_compile_only(doc) -> list:
     out.append(("compile-only: a run that does not stop gates as before", whole["gate"] == "success"))
     on = context("false", stop_after="objects")
     off = context("false")
-    out.append(("compile-only: the objects step runs on the node, in a compile-only run and in a whole one",
+    out.append(("compile-only: the objects step runs on every leg, in a compile-only run and in a whole one",
                 OBJECTS_STEP in steps and e.step_runs(steps[OBJECTS_STEP], on) and e.step_runs(steps[OBJECTS_STEP], off)
-                and not e.step_runs(steps[OBJECTS_STEP], context("false", environment="github-hosted"))))
+                and e.step_runs(steps[OBJECTS_STEP], context("false", leg="win-x86_64"))))
     out.append(("compile-only: it comes before the browser's build and nothing in the leg compiles before it",
                 OBJECTS_STEP in order and order.index(OBJECTS_STEP) < order.index("Build")
                 and order.index("The CI's .mozconfig, in layers") < order.index(OBJECTS_STEP)))
     out.append(("compile-only: every step of the browser's build and package is off with stop_after=objects, and on without it",
                 all(n in steps and not e.step_runs(steps[n], on) for n in AFTER_THE_OBJECTS)
+                and all(n + upload_rule.SECOND in steps and not e.step_runs(steps[n + upload_rule.SECOND], dict(on, steps={steps[n]["id"]: {"outcome": "skipped"}}))
+                        for n in AFTER_THE_OBJECTS if n.startswith("Upload "))   # the second attempt of an upload that was skipped is skipped with it
                 and all(e.step_runs(steps[n], context("false", leg="linux-x86_64")) for n in ("Build", "Package + validate", "Upload build artifact"))))
+    linked = outcome(jobs, {}, gtests="false", kind="candidate", stop_after="link")
+    out.append(("link-only: the gate and the publish are skipped, the gtest jobs are green with no step run",
+                linked["gate"] == "skipped" and linked["publish"] == "skipped" and linked["hook-tests-judge"] == "skipped"
+                and all(linked[j] == "success" for j in GTEST_JOBS)))
+    link = context("false", stop_after="link")
+    after_build = {"steps": {"build": {"outcome": "success"}}}
+    out.append(("link-only: the objects step, the build and its link run, and lavapipe's wait; no step of the package does",
+                all(e.step_runs(steps[n], link) for n in (OBJECTS_STEP,) + UP_TO_THE_LINK)
+                and e.step_runs(steps["Build - the link"], dict(link, **after_build))
+                and not any(e.step_runs(steps[n], link) for n in AFTER_THE_LINK)))
+    out.append(("link-only: the objects step is strict, as in a compile-only run",
+                e.evaluate("needs.plan.outputs.stop_after != '' && '--strict' || ''", link) == "--strict"
+                and e.evaluate("needs.plan.outputs.stop_after == ''", link) is False))
     step = steps[OBJECTS_STEP]
-    strict = "${{ needs.plan.outputs.stop_after == 'objects' && '--strict' || '' }}"
+    strict = "${{ needs.plan.outputs.stop_after != '' && '--strict' || '' }}"
     out.append(("compile-only: the objects step fails the leg only with stop_after=objects (--strict), and in a whole candidate neither its exit nor a crash stops the leg",
                 "scripts/ci objects" in step["run"] and "$STRICT" in step["run"] and step["env"]["STRICT"] == strict
-                and step["continue-on-error"] == "${{ needs.plan.outputs.stop_after != 'objects' }}"
-                and e.evaluate("needs.plan.outputs.stop_after == 'objects' && '--strict' || ''", on) == "--strict"
-                and e.evaluate("needs.plan.outputs.stop_after == 'objects' && '--strict' || ''", off) == ""
-                and e.evaluate("needs.plan.outputs.stop_after != 'objects'", on) is False
-                and e.evaluate("needs.plan.outputs.stop_after != 'objects'", off) is True))
+                and step["continue-on-error"] == "${{ needs.plan.outputs.stop_after == '' }}"
+                and e.evaluate("needs.plan.outputs.stop_after != '' && '--strict' || ''", on) == "--strict"
+                and e.evaluate("needs.plan.outputs.stop_after != '' && '--strict' || ''", off) == ""
+                and e.evaluate("needs.plan.outputs.stop_after == ''", on) is False
+                and e.evaluate("needs.plan.outputs.stop_after == ''", off) is True))
     out.append(("compile-only: the compile cache is saved after the objects step even when the build never ran",
                 "steps.objects.outcome == 'success'" in steps["Compile cache - save this leg's"]["if"]
                 and "steps.objects.outcome == 'failure'" in steps["Compile cache - save this leg's"]["if"]))
@@ -192,8 +331,7 @@ def group_compile_only(doc) -> list:
     plan_env = next(st["env"] for st in jobs["plan"]["steps"] if st.get("id") == "plan")
     out.append(("compile-only: the input reaches the plan, and the plan's output reaches the legs and the gate (nothing re-launches a run with it any more)",
                 plan_env.get("STOP_AFTER") == "${{ inputs.stop_after }}" and '--stop-after "$STOP_AFTER"' in plan_run
-                and jobs["plan"]["outputs"].get("stop_after") == "${{ steps.plan.outputs.stop_after }}"
-                and all("STOP_AFTER" not in next(st for st in jobs[w]["steps"] if st.get("id") == "watch")["env"] for w in ("watch-1", "watch-2"))))
+                and jobs["plan"]["outputs"].get("stop_after") == "${{ steps.plan.outputs.stop_after }}"))
     inputs = doc[True]["workflow_dispatch"]["inputs"]
     out.append(("compile-only: stop_after is an input, empty by default",
                 inputs["stop_after"]["default"] == "" and inputs["stop_after"]["type"] == "string"))
@@ -201,9 +339,9 @@ def group_compile_only(doc) -> list:
 
     called = yaml.safe_load((WORKFLOW.parent / "checks.yml").read_text(encoding="utf-8"))
     texts = [st for st in called["jobs"]["tree"]["steps"] if "stealth_check_sources.py" in st.get("run", "")]
-    out.append(("checks: build/stealth_check_sources.py and build/stealth_check_build_files.py run on the materialized tree, before the node is rented",
+    out.append(("checks: build/stealth_check_sources.py and build/stealth_check_build_files.py run on the materialized tree, in the job the publish waits for (the legs run beside it)",
                 len(texts) == 1 and "build/stealth_check_build_files.py" in texts[0]["run"] and "continue-on-error" not in texts[0]
-                and "node" not in jobs["checks"].get("needs", []) and "checks" in jobs["node"]["needs"]
+                and "build" not in jobs["checks"].get("needs", []) and "checks" not in jobs["py-deps-build-core"]["needs"] and "checks" in jobs["publish"]["needs"]
                 and jobs["checks"]["uses"] == "./.github/workflows/checks.yml"))
     return out
 
@@ -222,7 +360,8 @@ def group_gtest(doc) -> list:
     plan_run = next(st["run"] for st in jobs["plan"]["steps"] if st.get("id") == "plan")
     out.append(("gtests: the plan has no default list (release_plan.DEFAULT_GTEST_FILTER is gone) and is handed the series' file at the series' commit",
                 not hasattr(release_plan, "DEFAULT_GTEST_FILTER") and '--gtest-suites .series/tools/gtest-suites.json' in plan_run
-                and any(st.get("with", {}).get("path") == ".series" and "actions/checkout" in st.get("uses", "") for st in jobs["plan"]["steps"][:1])))
+                and any(st.get("with", {}).get("path") == ".series" and "actions/checkout" in st.get("uses", "")
+                        for st in itertools.takewhile(lambda s: s.get("id") != "plan", jobs["plan"]["steps"]))))
     import yaml
     republish = next(st["run"] for st in yaml.safe_load((WORKFLOW.parent / "republish.yml").read_text(encoding="utf-8"))["jobs"]["plan"]["steps"]
                      if st.get("id") == "plan")
@@ -252,13 +391,14 @@ def group_gtest(doc) -> list:
         reports = next((s for s in jobs[job]["steps"] if s.get("name") == "What each suite did"), {})
         out.append(("gtests: %s keeps each suite's report as an artifact, also when it is red" % job,
                     reports.get("with", {}).get("name") == "gtest-reports-%s" % leg and "always()" in reports.get("if", "")
+                    and not upload_rule.pair_problems_of(jobs[job]["steps"], reports)
                     and any("--reports gtest-reports" in s.get("run", "") and "gtest_run.py" in s.get("run", "") for s in jobs[job]["steps"])))
     window = {s.get("name", ""): s for s in jobs["gtest-cross"]["steps"]}
     out.append(("gtests: Windows runs gtest_run.py, from the series' copy", "gtest_run.py --root gtest-run" in window["Engine gtests (gtests=true only)"]["run"]
                 and "actions/checkout" in window["The series (this repository, this commit)"]["uses"]))
     script = re.search(r"\.series/platform/ci/src/scripts/ci/(\S+)", run)
     out.append(("gtests: Linux runs gtest_run.py under a display, from the series' copy, which needs no tree",
-                "xvfb-run -a python3 " in run and script and (HERE / script.group(1)).is_file()
+                'xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" python3 ' in run and script and (HERE / script.group(1)).is_file()
                 and "actions/checkout" in steps["The series (this repository, this commit)"]["uses"]))
     names = list(steps)
     display = steps["A display"]["run"]
@@ -266,7 +406,7 @@ def group_gtest(doc) -> list:
     fetched = steps.get("The Linux packages (the run's linux-deps-gtest job, no mirror)", {})
     out.append(("gtests: Linux reads no mirror: its packages come from the run's linux-deps-gtest repository (xvfb and gdb), by name with --no-download, after a download of that "
                 "artifact and before the gtests; no apt line of its own, no timeouts file to protect one",
-                deps.get("uses") == "./.github/workflows/linux-deps.yml" and deps.get("with") == {"name": "gtest", "packages": "xvfb gdb"} and "needs" not in deps and "if" not in deps
+                deps.get("uses") == "./.github/workflows/linux-deps.yml" and deps.get("with") == {"name": "gtest", "packages": "xvfb gdb libavcodec60"} and "needs" not in deps and "if" not in deps
                 and str(fetched.get("uses", "")).startswith("actions/download-artifact") and fetched["with"] == {"name": "${{ needs.linux-deps-gtest.outputs.artifact }}", "path": "/tmp/linux-deps"}
                 and "apt - network timeouts and retries" not in steps
                 and [l.strip() for l in display.splitlines() if "apt-get" in l] == ["sudo apt-get $APT update",
@@ -277,11 +417,11 @@ def group_gtest(doc) -> list:
         tree = Path(tmp)
         (tree / "obj-rel" / "dist" / "bin").mkdir(parents=True)
         (tree / "obj-rel" / "dist" / "bin" / "firefox").write_text("x")
-        make = build_steps["The node - its gtest binaries, for a job on GitHub's runners"]["run"].splitlines()
+        make = build_steps["The leg - its gtest binaries, for a job on GitHub's runners"]["run"].splitlines()
         lines = [l for l in make if l.strip() and "phase gtest" not in l and not l.strip().startswith("#")]
         done = subprocess.run(["bash", "-ec", "\n".join(lines)], cwd=tree, capture_output=True, text=True)
         listed = subprocess.run(["tar", "-tf", str(tree / "gtest-bin.tar")], capture_output=True, text=True).stdout.split()
-        out.append(("gtests: the node's tar holds bin and the directory mach ran them from, also when that is empty (%s)" % done.stderr[:80],
+        out.append(("gtests: the leg's tar holds bin and the directory mach ran them from, also when that is empty (%s)" % done.stderr[:80],
                     done.returncode == 0 and "bin/firefox" in listed and "gtest/" in listed))
 
         root = tree / "run"
@@ -381,6 +521,24 @@ def group_gtest(doc) -> list:
                     and (logged_kept / "StealthSessionUdpProxy.moz-log").is_dir()))
         out.append(("gtests: the other suites run without MOZ_LOG", "MOZ_LOG" not in logged_calls.get("SuiteB", {"MOZ_LOG": 1})
                     and "MOZ_LOG_FILE" not in logged_calls.get("SuiteB", {"MOZ_LOG_FILE": 1})))
+        # StealthWindowsVersion proves that the process reads the declaration its launcher gave it: its leg declares the version the core gives to
+        # seed 3; StealthWindowGeometry has it too (its fullscreen tests go through StealthAssertDeclarationsComplete, which on Windows asks for
+        # the declared version); no other suite has the variable.
+        version_kept = tree / "version-kept"
+        record.write_text("")
+        old = dict(os.environ)
+        os.environ.pop("STEALTHFOX_WINDOWS_VERSION", None)
+        os.environ.update(FAKE_SUITES="StealthWindowsVersion StealthWindowGeometry SuiteB", FAKE_FAIL="")
+        try:
+            version_code = gtest_run.run(root, "*", reports=version_kept, out=lambda _: None, gtest_suites=SUITES)
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        version_calls = {c["env"]["GTEST_FILTER"].split(".")[0]: c["env"] for c in (json.loads(l) for l in record.read_text().splitlines())}
+        out.append(("gtests: StealthWindowsVersion and StealthWindowGeometry run with STEALTHFOX_WINDOWS_VERSION=10.0.26200.9711, and no other suite has the variable",
+                    version_code == 0 and version_calls.get("StealthWindowsVersion", {}).get("STEALTHFOX_WINDOWS_VERSION") == "10.0.26200.9711"
+                    and version_calls.get("StealthWindowGeometry", {}).get("STEALTHFOX_WINDOWS_VERSION") == "10.0.26200.9711"
+                    and "STEALTHFOX_WINDOWS_VERSION" not in version_calls.get("SuiteB", {"STEALTHFOX_WINDOWS_VERSION": 1})))
         # A suite that dies on a signal: named, and its core read into the log and the reports
         # (candidate 42473169415 said "exited -11" and nothing else).
         cores, crash_kept = tree / "cores", tree / "crash-kept"
@@ -420,7 +578,7 @@ def group_gtest(doc) -> list:
                     gtest_run.signal_name(-11) == "SIGSEGV" and gtest_run.signal_name(-200) == "signal 200"))
         cores_run = steps["Engine gtests (gtests=true only)"]["run"]
         out.append(("gtests: Linux installs gdb with the display, points core_pattern at the job, and hands gtest_run the directory",
-                    deps.get("with", {}).get("packages") == "xvfb gdb" and "$(cat /tmp/linux-deps/roots.txt)" in display
+                    deps.get("with", {}).get("packages") == "xvfb gdb libavcodec60" and "$(cat /tmp/linux-deps/roots.txt)" in display
                     and cores_run.index("mkdir -p gtest-cores") < cores_run.index('kernel.core_pattern="$PWD/gtest-cores/core.%e.%p.%t"')
                     < cores_run.index("--cores gtest-cores")))
         (root / "bin" / "firefox").rename(root / "bin" / "firefox.exe")
@@ -462,18 +620,18 @@ def group_build_steps(doc) -> list:
     out = []
     out.append(("lavapipe: the build's job count, one source: CI_PARALLEL, and 4 where the build's is 4",
                 lavapipe_jobs(steps["WebGPU's Vulkan driver (linux-x86_64) - build"]["run"]) == "${CI_PARALLEL:-4}"
-                and "CI_PARALLEL=$PARALLEL" in steps["The node - compile jobs from its limits"]["run"]))
+                and "CI_PARALLEL=$PARALLEL" in steps["The leg - compile jobs from its limits"]["run"]))
     key = steps["Compile cache - the sccache binary, if built before"]["with"]["key"]
-    hosted = e.render(key, context(environment="github-hosted", node=False, leg="linux-x86_64"))
-    node = e.render(key, context(environment="self-hosted"))
-    out.append(("sccache binary: -node on the node, and not on GitHub's runners (%s)" % hosted, "-node" in node and "-node" not in hosted))
+    rendered = [e.render(key, context(leg=leg)) for leg in ("linux-x86_64", "win-x86_64")]
+    out.append(("sccache binary: the key names the runner's system and architecture, its image and the pinned version, the same on every leg (%s)" % rendered[0],
+                rendered[0] == rendered[1] and rendered[0].startswith("sccache-bin-Linux-X64-ubuntu-24.04-v") and "-node" not in rendered[0]))
 
     save = steps["Compile cache - save this leg's"]
     tools = steps["Toolchains - save"]
     worth = steps["Compile cache - is this leg's upload worth it"]
 
-    def ctx(outcome_, worth_="true", environment="self-hosted", hit=""):
-        c = context(environment=environment)
+    def ctx(outcome_, worth_="true", hit=""):
+        c = context()
         c["needs"] = {"plan": {"outputs": {"compile_cache": "disk"}}}
         c["steps"] = {"build": {"outcome": outcome_, "outputs": {"compiled": "true"}}, "cache-worth": {"outputs": {"save": worth_}},
                       "toolchains": {"outputs": {"cache-hit": hit}}}
@@ -492,9 +650,7 @@ def group_build_steps(doc) -> list:
                 restore["with"]["key"] == save["with"]["key"] and a.startswith(e.render(restore["with"]["restore-keys"], context()))))
     text = WORKFLOW.read_text(encoding="utf-8")
     out.append(("cancel: the file no longer promises a save on a cancel", "they are the ones the cache is for" in text and "or was cancelled" not in text))
-    for leg_env, label in (("github-hosted", "GitHub's runners"), ("self-hosted", "the node")):
-        out.append(("worth: on %s too: the newest entry is what the next run restores" % label,
-                    e.step_runs(worth, ctx("success", environment=leg_env))))
+    out.append(("worth: the newest entry is what the next run restores", e.step_runs(worth, ctx("success"))))
     out.append(("worth: it reads the disk against what the restore brought, and the snapshot comes before the build",
                 "--dir" in worth["run"] and "$RUNNER_TEMP/sccache-restored.json" in worth["run"]
                 and "$RUNNER_TEMP/sccache-restored.json" in steps["Compile cache - what this build starts from"]["run"]
@@ -506,48 +662,46 @@ def group_build_steps(doc) -> list:
                 and names.index("Compile cache - the build used the pinned sccache") < names.index("Compile cache - cold or warm, from its hits")))
 
     runs_on = jobs["build"]["runs-on"]
-    x86 = dict(context(attempt="2"), needs={"plan": {"outputs": {"attempt": "1", "node_label": "latitude-7-1"}}})
-    x86["matrix"] = {"runner": "", "leg": "linux-x86_64"}
-    out.append(("rerun: of failed jobs, an x86 leg's runs-on is empty, with no runner to fall back to", e.render(runs_on, x86) == ""))
-    refused = outcome(jobs, {"build": "failure"}, attempt="2", plan_attempt="1")
-    first = outcome(jobs, {"build": "failure"}, attempt="1", plan_attempt="1")
-    full = outcome(jobs, {"build": "failure"}, attempt="2", plan_attempt="2")
-    out.append(("rerun: rerun-refused speaks on a re-run of failed jobs, not on the first attempt, not on a full re-run",
-                refused["rerun-refused"] == "success" and first["rerun-refused"] == "skipped" and full["rerun-refused"] == "skipped"))
-    x86["needs"]["plan"]["outputs"].update(attempt="2", node_label="latitude-7-2")
-    out.append(("rerun: a full re-run gets the new node's label", e.render(runs_on, x86) == "latitude-7-2-linux-x86_64"))
-    job = jobs["rerun-refused"]
-    said = json.dumps(job["steps"])
-    out.append(("rerun: it is GitHub's runner, it needs the build so that it is re-run with it, and it fails saying how",
-                job["runs-on"] == "ubuntu-24.04" and "build" in job["needs"] and "gh run rerun" in said and "::error::" in said and "exit 1" in said))
+    got = []
+    for leg in legs.LEGS:
+        for attempt in ("1", "2"):
+            c = context(attempt=attempt, leg=leg.leg)
+            c["matrix"] = {"runner": leg.runner, "leg": leg.leg}
+            got.append(e.render(runs_on, c) == leg.runner)
+    out.append(("rerun: a leg's runs-on is its own runner, the matrix's and nothing else, in the first attempt, in a re-run of failed jobs and in a full re-run: the platform gives each a machine",
+                runs_on == "${{ matrix.runner }}" and len(got) == 2 * len(legs.LEGS) and all(got)))
+    refused = outcome(jobs, {"build": "failure"}, attempt="2")
+    out.append(("rerun: no job refuses a re-run: a re-run of failed jobs runs the same graph as the first attempt, so the build's failure is the only red",
+                refused["build"] == "failure"
+                and not any(("run_attempt" in str(j.get("if", ""))) or ("attempt" in str(j.get("if", ""))) for j in jobs.values())))
     out.append(("rerun: the file no longer promises a rerun of the fallen leg alone", "ricompila la sola gamba" not in text and "refuses the job at once" not in text))
 
     disk = steps["Compile cache - sccache keeps it on the runner's disk"]["run"]
-    server = steps["Compile cache - the node's server, which alone logs"]
+    server = steps["Compile cache - the leg's server, which alone logs"]
     others = json.dumps(jobs["build"].get("env", {})) + json.dumps([s.get("env", {}) for s in jobs["build"]["steps"] if s.get("name") != "Build"])
     build_log = (steps["Build"].get("env") or {}).get("SCCACHE_LOG", "")
     # The clients compile here (SCCACHE_CLIENT_SIDE without MOZ_AUTOMATION), so the names of
     # the misses can only come from them: the Build step alone, the one module that says hit
-    # or miss, on the node; never all of sccache's debug in the build's output.
+    # or miss, on the leg; never all of sccache's debug in the build's output.
     out.append(("sccache log: the clients get the hit-or-miss lines alone, in the Build step alone, and no step SCCACHE_ERROR_LOG",
                 "SCCACHE_LOG" not in disk and "SCCACHE_ERROR_LOG" not in disk and "SCCACHE_LOG" not in others
-                and "SCCACHE_ERROR_LOG" not in others and "sccache::compiler::compiler=debug" in build_log and "matrix.node" in build_log
+                and "SCCACHE_ERROR_LOG" not in others and "sccache::compiler::compiler=debug" in build_log and "matrix" not in build_log
                 and "'debug'" not in build_log))
     words = shlex.split(server["run"])
-    out.append(("sccache log: the server alone, on the node, started with them, by the pinned path",
+    out.append(("sccache log: the server alone, started with them, by the pinned path, whenever the compile cache is on",
                 words[:2] == ["SCCACHE_LOG=debug", 'SCCACHE_ERROR_LOG=$RUNNER_TEMP/sccache-debug.log'] and words[2:] == ["$SCCACHE_PATH", "--start-server"]
-                and "matrix.node" in server["if"]))
+                and server["if"] == "needs.plan.outputs.compile_cache == 'disk'"))
     out.append(("sccache log: after the restore, which its index reads, and before anything compiles",
-                names.index("Compile cache - restore again if the first brought nothing") < names.index("Compile cache - the node's server, which alone logs") < names.index("Build")))
+                names.index("Compile cache - restore again if the first brought nothing") < names.index("Compile cache - the leg's server, which alone logs") < names.index("Build")))
     misses = steps["Compile cache - which objects missed, by name"]["run"]
     events = steps["Upload this leg's events"]["with"]["path"]
-    out.append(("sccache log: only the names leave the node", "$RUNNER_TEMP/sccache-debug.log" in misses and "Cache miss in" in misses
+    out.append(("sccache log: only the names leave the leg", "$RUNNER_TEMP/sccache-debug.log" in misses and "Cache miss in" in misses
                 and "sccache-misses.txt" in events and "sccache-debug" not in events))
 
     package = steps["Package + validate"]["env"]["XZ_OPT"]
     value = e.render(package, context())
-    out.append(("xz: threads and blocks they can share on the node, nothing on GitHub's runners", "-T16" in value and "--block-size=32MiB" in value
-                and e.render(package, context(node=False)) == ""))
+    out.append(("xz: threads and blocks they can share, on every leg: the leg has a machine of its own", "-T16" in value and "--block-size=32MiB" in value
+                and e.render(package, context(leg="win-x86_64")) == value))
     scripts = (HERE / "package_linux.sh").read_text(encoding="utf-8") + (HERE / "package_win.sh").read_text(encoding="utf-8")
     out.append(("xz: nothing the legs ship is the tar.xz: its own tar.gz of dist/firefox", "tar.xz" not in scripts and "-czf" in scripts and "out/$ASSET" in scripts))
     if shutil.which("xz"):
@@ -564,19 +718,14 @@ def group_build_steps(doc) -> list:
             out.append(("xz: its own count at -9e keeps the 16 threads, under the limit and the machine's free memory (%s MiB), and the bytes come back" % used,
                         back.stdout == data.read_bytes() and used is not None and used <= 16384 and threads and threads.group(1) == "16"))
 
-    shim = steps["The node - its linker asks for huge pages"]
-    def leg_ctx(leg, node):
-        c = context(node=node, leg=leg, environment="self-hosted" if node else "github-hosted")
-        c["matrix"]["family"] = "win" if leg.startswith("win") else "linux"
-        return c
-    # A Linux job on GitHub's runners: no build leg runs there since firefox-56, and none may get the stand-in.
-    linux_ctx, win_ctx, hosted_ctx = leg_ctx("linux-x86_64", True), leg_ctx("win-x86_64", True), leg_ctx("linux-x86_64", False)
-    out.append(("huge pages: the stand-in on the Linux node only, before anything links",
-                e.step_runs(shim, linux_ctx) and not e.step_runs(shim, win_ctx) and not e.step_runs(shim, hosted_ctx)
-                and names.index("The node - its linker asks for huge pages") < names.index("Build")))
+    shim = steps["The leg - its linker asks for huge pages"]
+    linux_ctx, win_ctx = context(leg="linux-x86_64"), context(leg="win-x86_64")
+    out.append(("huge pages: the stand-in on the Linux leg only, before anything links",
+                e.step_runs(shim, linux_ctx) and not e.step_runs(shim, win_ctx)
+                and names.index("The leg - its linker asks for huge pages") < names.index("Build")))
     tunable = steps["Build"]["env"]["GLIBC_TUNABLES"]
-    out.append(("huge pages: in the build's environment on Windows only: Linux's has it from its stand-in, GitHub's runners do not",
-                e.render(tunable, win_ctx) == "glibc.malloc.hugetlb=1" and e.render(tunable, linux_ctx) == "" and e.render(tunable, hosted_ctx) == ""))
+    out.append(("huge pages: in the build's environment on Windows only: Linux's has it from its stand-in",
+                e.render(tunable, win_ctx) == "glibc.malloc.hugetlb=1" and e.render(tunable, linux_ctx) == ""))
     gathered = set(jobs["build"].get("env", {}))
     for s in jobs["build"]["steps"]:
         gathered |= set(s.get("env", {}))
@@ -642,18 +791,18 @@ def group_build_steps(doc) -> list:
                     and "partitions" not in (HERE / "mozconfig.py").read_text(encoding="utf-8")))
 
     material = next(s for s in jobs["build"]["steps"] if "engine.py materialize" in s.get("run", ""))
-    out.append(("source tree: on a node, the legs share one fetch and one series (NODE_SHARED, node_runner.sh); elsewhere as before",
-                '[ -z "${NODE_SHARED:-}" ] || MATERIALIZE="$MATERIALIZE --shared $NODE_SHARED"' in material["run"]))
+    out.append(("source tree: each leg fetches and applies its own series on its own machine: nothing is shared between legs (no --shared, no folder of a node)",
+                "--shared" not in material["run"] and "/srv/" not in json.dumps(jobs["build"])))
     pairs = {material["env"]["GIT_CONFIG_KEY_%d" % i]: material["env"]["GIT_CONFIG_VALUE_%d" % i]
              for i in range(int(material["env"]["GIT_CONFIG_COUNT"]))}
     position = [s.get("name", "") for s in jobs["build"]["steps"]]
     started = position.index(material["name"])
     waited = position.index("The source tree - materialized")
     between = jobs["build"]["steps"][started + 1:waited]
-    out.append(("materialize: on the node only what needs no tree runs beside it, the compile cache's restores, and it is waited for before anything reads the tree",
+    out.append(("materialize: on every leg only what needs no tree runs beside it, the compile cache's restores, and it is waited for before anything reads the tree",
                 len(between) == 2 and all("actions/cache/restore" in s.get("uses", "") and "hashFiles" not in json.dumps(s) for s in between)
-                and "background.py start materialize" in material["run"] and "matrix.node" in material["run"]
-                and steps["The source tree - materialized"]["if"] == "matrix.node" and "background.py wait materialize" in steps["The source tree - materialized"]["run"]
+                and "background.py start materialize" in material["run"]
+                and "if" not in steps["The source tree - materialized"] and "background.py wait materialize" in steps["The source tree - materialized"]["run"]
                 and (HERE / "background.py").is_file()))
     out.append(("materialize: only the index's form and the checkout's workers are configured",
                 pairs == {"core.splitIndex": "true", "checkout.workers": "0"}))
@@ -690,8 +839,8 @@ def group_beside(doc) -> list:
     for step, name in ((worth, "worth"), (save, "the save"), (tools, "the toolchains' save")):
         out.append(("beside the link: %s has a limit under the link's time, and past it the job goes on" % name,
                     0 < step.get("timeout-minutes", 0) <= 35 and step.get("continue-on-error") is True))
-    keep = steps["The node - keep them"]
-    out.append(("gtests: the upload of the node's gtest binaries has a limit", 0 < keep.get("timeout-minutes", 0) <= 60))
+    keep = steps["The leg - keep them"]
+    out.append(("gtests: the upload of the leg's gtest binaries has a limit", 0 < keep.get("timeout-minutes", 0) <= 60))
     start, done = steps["WebGPU's Vulkan driver (linux-x86_64) - build"], steps["WebGPU's Vulkan driver (linux-x86_64) - done"]
     gate = "Compile cache - the build used the pinned sccache"
     out.append(("beside the link: the saves come between the compiles and the link's end, the statistics' gate after it",
@@ -701,37 +850,37 @@ def group_beside(doc) -> list:
     c = context()
     c["steps"] = {"build": {"outcome": "success", "outputs": {"compiled": "false"}}, "toolchains": {"outputs": {"cache-hit": ""}}, "cache-worth": {"outputs": {"save": "true"}}}
     c["needs"] = {"plan": {"outputs": {"compile_cache": "disk"}}}
-    out.append(("beside the link: its step waits on the node, not on GitHub's runners, not on a cancel",
+    out.append(("beside the link: its step waits on every leg, after a failure, and not on a cancel",
                 e.step_runs(end, c, failed=True) and not e.step_runs(end, c, cancelled=True)
-                and not e.step_runs(end, dict(c, matrix={"node": False, "leg": "linux-x86_64"}))))
+                and e.step_runs(end, dict(c, matrix={"leg": "win-x86_64", "family": "win"}), failed=True)))
     out.append(("beside the link: toolchains saved only once they have compiled the whole build",
                 not e.step_runs(tools, c) and e.step_runs(tools, dict(c, steps=dict(c["steps"], build={"outcome": "success", "outputs": {"compiled": "true"}})))))
-    stop = steps["The node - a cancel or a failure ends what runs beside the steps"]
+    stop = steps["The leg - a cancel or a failure ends what runs beside the steps"]
     after_build = [s for s in jobs["build"]["steps"][at("Build") + 1:at(stop["name"])]]
     cancel_ctx = dict(c, steps=dict(c["steps"], build={"outcome": "cancelled", "outputs": {"compiled": "true"}}))
     out.append(("cancel: nothing runs between the Build step and the stop, so it comes at once, and the 5:00 cut cannot reach it",
                 not any(e.step_runs(s, cancel_ctx, cancelled=True) for s in after_build) and stop.get("timeout-minutes", 1) <= 2))
-    out.append(("beside the link: a cancel or a failure ends the work beside the steps, a green job does not, and only on the node",
+    out.append(("beside the link: a cancel or a failure ends the work beside the steps, a green job does not",
                 e.step_runs(stop, c, cancelled=True) and e.step_runs(stop, c, failed=True) and not e.step_runs(stop, c)
-                and not e.step_runs(stop, dict(c, matrix={"node": False}), cancelled=True) and at("Build - the link") < at(stop["name"]) < at(gate)))
+                and at("Build - the link") < at(stop["name"]) < at(gate)))
     build = steps["Build"]["run"]
-    out.append(("the build: in the background on the node, in the foreground on GitHub's runners, the input checked on both",
-                'if [ "${{ matrix.node }}" = "true" ]; then' in build and "background.py start build" in build and "background.py until-compiled build" in build
-                and "--verify --strict" in build and "--verify --strict" in end["run"] and "background.py wait build" in end["run"]
-                and build.count("./mach build --keep-going") == 3))
+    out.append(("the build: in the background on every leg (the saves and the link run beside it), the input checked in the Build step and again at the link",
+                "background.py start build" in build and "background.py until-compiled build" in build
+                and "--verify --strict" in end["run"] and "background.py wait build" in end["run"]
+                and build.count("./mach build --keep-going") == 2 and build.count("input-watch") == 1 and "input-watch" in end["run"]))
     out.append(("gtests: the tier is built beside the browser's link (after the compiles, only when asked), waited for before the package, stopped on a cancel",
                 build.index("background.py until-compiled build") < build.index("background.py start gtest -- python3 scripts/ci phase gtest -- ./mach build --keep-going recurse_gtest")
                 and 'if [ "${{ needs.plan.outputs.gtests }}" = "true" ]; then' in build
                 and 'if [ "${{ needs.plan.outputs.gtests }}" = "true" ]; then python3 scripts/ci/background.py wait gtest; fi' in end["run"]
                 and "background.py stop build lavapipe gtest" in stop["run"] and at("Build - the link") < at("Package + validate")
-                and at("Package + validate") < at("The node - its gtest binaries, for a job on GitHub's runners")))
+                and at("Package + validate") < at("The leg - its gtest binaries, for a job on GitHub's runners")))
     words = shlex.split(start["run"].replace("\\\n", " "))
     out.append(("lavapipe: starts when the compiles are over and libxul links, at nice 19, as a phase whose log is kept",
                 at("Build") < at("WebGPU's Vulkan driver (linux-x86_64) - its inputs") < at("WebGPU's Vulkan driver (linux-x86_64) - built before") < at(start["name"])
                 and at(start["name"]) < at(end["name"]) and words[words.index("--nice") + 1] == "19"
                 and words[words.index("--") + 1:words.index("--") + 5] == ["python3", "scripts/ci", "phase", "lavapipe"]))
     def lava(compiled, leg="linux-x86_64"):
-        l = dict(c, matrix={"node": True, "leg": leg})
+        l = dict(c, matrix={"leg": leg})
         l["steps"] = dict(c["steps"], build={"outcome": "success", "outputs": {"compiled": compiled}})
         return l
     out.append(("lavapipe: a build that stops before the link does not start it; only on the Linux leg",
@@ -916,8 +1065,8 @@ def group_stage_package(doc) -> list:
         print("skip  stage_package.sh: bash, Linux only")
         return out
     code, said, ran = stage_case(differ=False, prove=False)
-    out.append(("package: it runs stage-package in the objdir, and nothing else (%s)" % ran,
-                code == 0 and ran == ["make -C %s stage-package" % ran[0].split()[2]] if ran else False))
+    ok = code == 0 and ran == ["make -C %s stage-package" % ran[0].split()[2]] if ran else False
+    out.append(("package: it runs stage-package in the objdir, and nothing else" + ("" if ok else " (%s)" % ran), ok))
     code, said, ran = stage_case(differ=False, prove=True)
     out.append(("package: the proof runs mach package after it and passes on the same tree, file for file and link for link",
                 code == 0 and [r.split()[0] for r in ran] == ["make", "mach"] and "proved" in said and "3 entries" in said))
@@ -986,6 +1135,10 @@ def cases() -> list:
             out += group(*args)
         except Exception as exc:
             out.append(("%s: stopped on %s: %s" % (group.__name__, type(exc).__name__, exc), False))
+    if os.name == "posix":
+        out += py_junit.cases_of({name: globals()[name] for name in HUNG_SUITE_TESTS}, "gtests: ")
+    else:
+        print("skip  gtests: a suite that never ends: POSIX only")
     return out
 
 

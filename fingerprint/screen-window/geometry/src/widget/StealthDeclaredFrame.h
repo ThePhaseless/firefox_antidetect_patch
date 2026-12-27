@@ -38,6 +38,25 @@ class nsIWidget;
 
 namespace mozilla::widget {
 
+struct SizeConstraints;
+
+// The smallest size a window with a caption may take is Windows' minimum track
+// size at the declared scale (StealthWindowFrame::mMinTrackWidth/Height), not
+// the host's and not GTK's or the headless widget's none. A real Windows window
+// gets it in widget/windows/StealthDeclaredFrameWin.h. The two functions below
+// do nothing when aWidget has no declared frame (StealthHasDeclaredFrame).
+
+// A widget whose window is the outer window (GTK on a display the core owns):
+// raises the minimum of aConstraints, desktop pixels of outer sizes, to the
+// declared one.
+void StealthClampConstraintsToDeclaredMinimum(nsIWidget* aWidget,
+                                              SizeConstraints& aConstraints);
+
+// A widget whose window is its client area (headless): raises *aWidth and
+// *aHeight, device pixels, to the declared minimum less the frame of a popup.
+void StealthClampToDeclaredClientMinimum(nsIWidget* aWidget, int32_t* aWidth,
+                                         int32_t* aHeight);
+
 // Whether aWidget has a declared window frame: the engine is on and the widget
 // is a top-level window or a dialog. A popup (a menu, a tooltip), a child and
 // the invisible window are drawn without a window frame.
@@ -88,6 +107,18 @@ LayoutDeviceIntRect StealthDeclaredClientBounds(
 // negative. Pure.
 LayoutDeviceIntSize StealthClientSizeWithin(
     const LayoutDeviceIntSize& aBounds, const LayoutDeviceIntMargin& aMargin);
+
+// Where the real window of a declared window goes, for the declared top-left of
+// its outer rect (device pixels). A Windows window has its non-client border,
+// so the two are the same place. A GTK window under the declared frame has
+// none: the X window is the client area, and it goes to the declared client
+// origin (StealthDeclaredClientOrigin). The page reads that place, Mozilla's
+// code reads it from the widget, and a native popup opens against it. Every
+// position given to such a window as an absolute one passes here: the
+// maximize and the placement of a popup; a later move is relative to it
+// (StealthRealOuterRequest) and a restore returns to it.
+LayoutDeviceIntPoint StealthRealWindowOrigin(
+    nsIWidget* aWidget, const LayoutDeviceIntPoint& aDeclared, bool aPopup);
 
 }  // namespace mozilla::widget
 

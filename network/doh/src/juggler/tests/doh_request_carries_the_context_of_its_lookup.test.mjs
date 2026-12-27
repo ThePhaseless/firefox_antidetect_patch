@@ -22,7 +22,7 @@ const HOOK = 'STEALTH-HOOK(network/doh)';
 test('the filter answers per userContextId of the load info of the channel', () => {
   const text = read('juggler/TargetRegistry.js');
   assert.match(text, /const originAttributes = channel\.loadInfo && channel\.loadInfo\.originAttributes;/);
-  assert.match(text, /originAttributes \? originAttributes\.userContextId : undefined/);
+  assert.match(text, /originAttributes \? originAttributes\.userContextId : 0;/);
 });
 
 test('the context of the lookup travels in a message of ours; the message of Mozilla keeps its parameters', () => {
@@ -78,11 +78,13 @@ test('the TRR request takes the context of its lookup, right after its channel i
   const text = read('netwerk/dns/TRR.cpp');
   const made = text.indexOf('rv = DNSUtils::CreateChannelHelper(dnsURI, getter_AddRefs(channel));');
   // The hook sits right after the check of the channel Mozilla makes, which stays as Mozilla wrote it.
-  const apply = text.indexOf('if (StealthTRRApplyContext(mOriginSuffix, channel, &rv)) return rv;  // STEALTH-HOOK(network/doh)');
+  const apply = text.indexOf('if (StealthTRRApplyContext(mOriginSuffix, channel, &rv, &mTimeoutMs)) return rv;  // STEALTH-HOOK(network/doh)');
   const open = text.indexOf('rv = httpChannel->AsyncOpen(this);');
   assert.ok(made > 0 && apply > made, 'the context is not applied after the channel is made');
   assert.ok(open > apply, 'the channel is opened before it has its context');
   assert.equal(text.split('StealthApplyTRRContextToChannel(').length - 1, 0, 'the context is given by the one function of ours');
+  // The time the function gave the request is the one the request runs with.
+  assert.match(text, /mTimeoutMs \? mTimeoutMs : TRRService::Get\(\)->GetRequestTimeout\(\),/);
 });
 
 test('the cached connection info of the default context never serves another context', () => {
@@ -93,10 +95,14 @@ test('the cached connection info of the default context never serves another con
 });
 
 test('the file of the two TRR.cpp functions is registered next to the resolver\'s, and TRR.cpp reaches it through one include of ours after Mozilla\'s', () => {
-  assert.match(read('netwerk/dns/moz.build'), /\]\nUNIFIED_SOURCES \+= \["StealthSessionResolver\.cpp", "StealthTRRRequest\.cpp"\]  # STEALTH-HOOK\(network\/doh\)\n/);
+  assert.match(read('netwerk/dns/moz.build'), /\]\nUNIFIED_SOURCES \+= \["StealthRequestTRRMode\.cpp", "StealthSessionResolver\.cpp", "StealthTRRRequest\.cpp"\]  # STEALTH-HOOK\(network\/doh\)\n/);
   assert.match(read('netwerk/dns/TRR.cpp'), /\n#include "mozilla\/glean\/NetwerkMetrics\.h"\n\n#include "StealthTRRRequest\.h"  \/\/ STEALTH-HOOK\(network\/doh\)\n\nnamespace mozilla \{/);
   const code = read('netwerk/dns/StealthTRRRequest.cpp');
-  assert.match(code, /StealthApplyTRRContextToChannel\(\s*aChannel, StealthTRRContextOfSuffix\(aOriginSuffix\)\)/);
+  // The channel gets the context of the suffix of its lookup, and nothing else is decided here: a container that was removed gets its
+  // request as any other does (the request of a page that closes goes to its end once, as in the retail browser), and no mark of a
+  // removed container is read by this function.
+  assert.match(code, /context =\s+StealthTRRContextOfSuffix\(aOriginSuffix\);\s+\*aRv = StealthApplyTRRContextToChannel\(aChannel, context\);\s+NS_ENSURE_SUCCESS\(\*aRv, true\);/);
+  assert.doesNotMatch(code, /StealthContextIsClosed/);
   assert.match(code, /return aPrefValue && StealthTRRContextOfSuffix\(aOriginSuffix\)\.isNothing\(\);/);
 });
 
@@ -114,12 +120,12 @@ test('a TRR load info keeps the context, and its clone (a redirect) too', () => 
   assert.match(set.slice(0, set.indexOf('\n}\n') + 3),
       /\{\n  if \(nsresult rv; StealthTRRSetOriginAttributes\(mOriginAttributes, aOriginAttributes, &rv\)\) return rv;  \/\/ STEALTH-HOOK\(network\/doh\)\n  return NS_ERROR_NOT_IMPLEMENTED;\n\}\n/);
   const clone = text.slice(text.indexOf('TRRLoadInfo::Clone()'), text.indexOf('TRRLoadInfo::GetLoadingPrincipal'));
-  // One line wraps the object Clone makes, in our function (StealthTRRCloneContext, StealthLoadInfo.cpp), which gives it the
+  // One line wraps the object Clone makes, in our function (StealthTRRCloneContext, StealthTRRContext.cpp), which gives it the
   // attributes through the public accessors; Mozilla's own statement is otherwise as in the tag.
   assert.match(clone, /nsCOMPtr<nsILoadInfo> loadInfo =\n      StealthTRRCloneContext\(this, new TRRLoadInfo\(mResultPrincipalURI, mInternalContentPolicyType\)\);  \/\/ STEALTH-HOOK\(network\/doh\)\n/);
   assert.doesNotMatch(clone, /mOriginAttributes/);
-  const ours = read('netwerk/base/StealthLoadInfo.cpp');
-  const cloneContext = ours.slice(ours.indexOf('TRRLoadInfo* StealthTRRCloneContext('), ours.indexOf('// nsILoadInfo.jugglerLoadIdentifier of LoadInfo'));
+  const ours = read('netwerk/ipc/StealthTRRContext.cpp');
+  const cloneContext = ours.slice(ours.indexOf('TRRLoadInfo* StealthTRRCloneContext('), ours.indexOf('}  // namespace mozilla::net'));
   // The source's attributes are read through our accessor (a friend of TRRLoadInfo), with no const_cast.
   assert.match(cloneContext, /aClone->SetOriginAttributes\(\s*StealthLoadInfoAccess::OriginAttributesOf\(aFrom\)\);/);
   assert.doesNotMatch(cloneContext, /const_cast/);
@@ -130,6 +136,6 @@ test('our file and its gtest are registered', () => {
   assert.match(read('netwerk/ipc/moz.build'), /EXPORTS\.mozilla\.net \+= \["StealthTRRContext\.h"\]  # STEALTH-HOOK\(network\/doh\)/);
   assert.match(read('netwerk/ipc/moz.build'), /UNIFIED_SOURCES \+= \["StealthTRRContext\.cpp"\]  # STEALTH-HOOK\(network\/doh\)/);
   // The gtests of the network line are listed in stealth.build, which Mozilla's moz.build includes with one line.
-  assert.match(read('netwerk/test/gtest/moz.build'), /include\("stealth\.build"\)  # STEALTH-HOOK\(network\/socks\)/);
+  assert.match(read('netwerk/test/gtest/moz.build'), /include\("stealth\.build"\)  # STEALTH-HOOK\(network\/proxy-udp\)/);
   assert.match(read('netwerk/test/gtest/stealth.build'), /SOURCES \+= \[[^\]]*"TestStealthTRRContext\.cpp",/);
 });

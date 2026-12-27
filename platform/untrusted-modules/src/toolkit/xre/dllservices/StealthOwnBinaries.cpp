@@ -61,7 +61,7 @@ bool StealthSkipsSignatureLookup(const nsAString& aPath,
 
 static Atomic<uint32_t> sOwnBinarySkips(0);
 
-uint32_t StealthOwnBinarySkips() { return sOwnBinarySkips; }
+uint32_t StealthOwnBinarySkipsForTests() { return sOwnBinarySkips; }
 
 void StealthNoteOwnBinarySkip() { ++sOwnBinarySkips; }
 

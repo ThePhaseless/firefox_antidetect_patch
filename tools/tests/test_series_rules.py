@@ -287,10 +287,18 @@ def test_the_committed_series_has_no_evidence_field_anywhere():
 
 
 # The counts of an inventory record are the ones of its file in the hooks.patch. The record of
-# nsHttpHandler.cpp (accept-language) had the data of another feature (added 18, hunks 6, a
+# nsHttpHandler.cpp (where the accept-language hook was; it is in HttpBaseChannel.cpp today) had the data of another feature (added 18, hunks 6, a
 # parental-controls hook the file never had); the real diff is +11/-3 in 2 hunks, and 155
 # records had counts of months ago.
-HTTP_HANDLER = "netwerk/protocol/http/nsHttpHandler.cpp"
+HTTP_HANDLER = "netwerk/protocol/http/HttpBaseChannel.cpp"
+# The file is shared with network/proxy-udp: the record and the patch are the ones of the accept-language folder.
+HTTP_HANDLER_FEATURE = "accept-language-override-list"
+HTTP_HANDLER_FOLDER = "fingerprint/locale-time/accept-language"
+
+
+def _accept_language_record(records=None):
+    return next(r for r in records or engine.inventory_records()
+                if r["file"] == HTTP_HANDLER and r["feature"] == HTTP_HANDLER_FEATURE)
 
 
 def _counts():
@@ -307,14 +315,14 @@ def test_every_record_as_committed_has_the_counts_of_its_patch():
 
 
 def test_the_record_of_the_accept_language_hook_is_its_own():
-    record = _record(HTTP_HANDLER)
+    record = _accept_language_record()
     assert (record["added"], record["removed"], record["hunks"]) == (3, 1, 2)
-    text = _patch_text(HTTP_HANDLER)
-    assert "PrepareAcceptLanguages" in text and "ParentalControls" not in text
+    text = _patch_text(HTTP_HANDLER, HTTP_HANDLER_FOLDER)
+    assert "StealthAcceptLanguageOfALoad" in text and "ParentalControls" not in text
 
 
 def test_a_record_with_the_counts_of_another_feature_fails():
-    record = dict(_record(HTTP_HANDLER), added=18, hunks=6)
+    record = dict(_accept_language_record(), added=18, hunks=6)
     found = engine.record_count_problems([record], _counts())
     assert any(HTTP_HANDLER in p and "says added 18, removed 1, hunks 6" in p and "has 3, 1, 2" in p
                and "python tools/engine.py export" in p for p in found), found
@@ -322,9 +330,7 @@ def test_a_record_with_the_counts_of_another_feature_fails():
 
 def test_the_check_reads_the_counts_of_the_inventory(monkeypatch):
     records = engine.inventory_records()
-    for r in records:
-        if r["file"] == HTTP_HANDLER:
-            r["removed"] = 0
+    _accept_language_record(records)["removed"] = 0
     monkeypatch.setattr(engine, "inventory_records", lambda: records)
     assert any(HTTP_HANDLER in p and "removed 0" in p for p in engine.problems())
 

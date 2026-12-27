@@ -1,34 +1,52 @@
-diff --git a/dom/quota/OriginOperations.cpp b/dom/quota/OriginOperations.cpp
-index 175390050cc8c1b8e2e04f5f7c9c8a5da467f43d..3b509448efaa2aec7e49e9932f344e23e2a3dcd2 100644
---- a/dom/quota/OriginOperations.cpp
-+++ b/dom/quota/OriginOperations.cpp
-@@ -70,6 +70,8 @@
- #include "prthread.h"
+diff --git a/dom/quota/ActorsParent.cpp b/dom/quota/ActorsParent.cpp
+index 4d81e947cd264e9c224066fcc8533eeaaed712d6..cf828114a211577e6c6c6622328a86087f068d93 100644
+--- a/dom/quota/ActorsParent.cpp
++++ b/dom/quota/ActorsParent.cpp
+@@ -182,6 +182,7 @@
+ #include "prio.h"
  #include "prtime.h"
  
-+#include "StealthQuotaEstimate.h"  // STEALTH-HOOK(fingerprint/hardware/storage-quota)
-+
- namespace mozilla::dom::quota {
++#include "StealthDiskCapacity.h"  // STEALTH-HOOK(fingerprint/hardware/storage-quota)
+ // The amount of time, in milliseconds, that our IO thread will stay alive
+ // after the last event it processes.
+ #define DEFAULT_THREAD_TIMEOUT_MS 30000
+@@ -1424,6 +1425,7 @@ Result<int64_t, nsresult> GetTemporaryStorageLimit(nsIFile& aStorageDir) {
  
- namespace {
-@@ -3854,7 +3856,7 @@ void EstimateOp::GetResponse(RequestResponse& aResponse) {
-   EstimateResponse estimateResponse;
+   // Log error when default disk capacity is returned due to the error
+   QM_WARNONLY_TRY(MOZ_TO_RESULT(aStorageDir.GetDiskCapacity(&diskCapacity)));
++  diskCapacity = StealthDiskCapacity(diskCapacity);  // STEALTH-HOOK(fingerprint/hardware/storage-quota)
  
-   estimateResponse.usage() = mUsageAndLimit.first;
--  estimateResponse.limit() = mUsageAndLimit.second;
-+  estimateResponse.limit() = StealthEstimateLimit(mScope, mUsageAndLimit.second);  // STEALTH-HOOK(fingerprint/hardware/storage-quota)
+   MOZ_ASSERT(diskCapacity >= 0LL);
  
-   aResponse = estimateResponse;
- }
+@@ -1507,6 +1509,7 @@ QuotaManager::Observer* QuotaManager::Observer::sInstance = nullptr;
+ 
+ // static
+ nsresult QuotaManager::Observer::Initialize() {
++  StealthWatchDiskCapacity(&GetTemporaryStorageLimit);  // STEALTH-HOOK(fingerprint/hardware/storage-quota)
+   MOZ_ASSERT(NS_IsMainThread());
+ 
+   RefPtr<Observer> observer = new Observer();
+diff --git a/dom/quota/QuotaManager.h b/dom/quota/QuotaManager.h
+index a0cbab2e5ffabcd7afc059efe30548cacaf04f1b..0fc8161a5814382f20c37899063292bbcdcbbd52 100644
+--- a/dom/quota/QuotaManager.h
++++ b/dom/quota/QuotaManager.h
+@@ -115,6 +115,7 @@ class QuotaManager final : public BackgroundThreadObject {
+   friend class OriginInfo;
+   friend class PersistOp;
+   friend class SaveOriginAccessTimeOp;
++  friend struct StealthDiskCapacityWatch;  // STEALTH-HOOK(fingerprint/hardware/storage-quota)
+   friend class ShutdownStorageOp;
+   friend class test::GTEST_CLASS(TestQuotaManagerAndShutdownFixture,
+                                  ThumbnailPrivateIdentityTemporaryOriginCount);
 diff --git a/dom/quota/test/gtest/moz.build b/dom/quota/test/gtest/moz.build
-index 344a44804d175409d8bba4e8c9147485fec99de5..8a4dbaee87b1311074a19fc8d8621b120b582529 100644
+index 344a44804d175409d8bba4e8c9147485fec99de5..027e628f8add69d2cb9f6bfffffabdacd46ef706 100644
 --- a/dom/quota/test/gtest/moz.build
 +++ b/dom/quota/test/gtest/moz.build
 @@ -49,6 +49,7 @@ UNIFIED_SOURCES = [
      "TestThreadUtils.cpp",
      "TestUsageInfo.cpp",
  ]
-+UNIFIED_SOURCES += ["TestStealthQuotaEstimate.cpp"]  # STEALTH-HOOK(fingerprint/hardware/storage-quota)
++UNIFIED_SOURCES += ["TestStealthDiskCapacity.cpp"]  # STEALTH-HOOK(fingerprint/hardware/storage-quota)
  
  IPDL_SOURCES += [
      "PQuotaTest.ipdl",

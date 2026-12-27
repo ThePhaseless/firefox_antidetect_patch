@@ -3,9 +3,12 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 // The rectangle a fullscreen window fills (widget/StealthFullscreen.cpp): the
-// declared screen through the window's scales, never the host's monitor.
-// Retail Windows at 100% fills 1920x1080 device pixels for a 1920x1080 CSS
-// screen, and at 125% the same 1920x1080 for a 1536x864 CSS screen.
+// declared screen in device pixels, never the host's monitor. Retail Windows at
+// 100% fills 1920x1080 device pixels for a 1920x1080 screen, at 125% the same
+// 1920x1080 (a 1536x864 CSS screen), and at 175% a 1600x1200 screen fills
+// 1600x1200 device pixels (RetailCaptures r14, dpr1.75/1600x1200/a,
+// fullscreen_max_in: native window_rect [0, 0, 1600, 1200]) although a page
+// reads 907x680 CSS pixels there.
 
 #include "StealthFullscreen.h"
 #include "gtest/gtest.h"
@@ -15,57 +18,74 @@ using widget::StealthFullscreenRect;
 
 namespace {
 
-Maybe<CSSIntRect> DeclaredScreen(int32_t aWidth, int32_t aHeight) {
-  return Some(CSSIntRect(0, 0, aWidth, aHeight));
+Maybe<LayoutDeviceIntRect> DeclaredScreen(int32_t aWidth, int32_t aHeight) {
+  return Some(LayoutDeviceIntRect(0, 0, aWidth, aHeight));
 }
 
 }  // namespace
 
-TEST(StealthFullscreen, TheDeclaredScreenAtTheDeclaredScale)
+TEST(StealthFullscreen, TheDeclaredScreenInDevicePixels)
 {
   // 100%: one CSS pixel is one device pixel is one desktop pixel.
-  EXPECT_EQ(StealthFullscreenRect(DeclaredScreen(1920, 1080), CSSToLayoutDeviceScale(1.0f),
+  EXPECT_EQ(StealthFullscreenRect(DeclaredScreen(1920, 1080),
                                   DesktopToLayoutDeviceScale(1.0f),
                                   DesktopPoint(0, 0)),
             Some(DesktopRect(0, 0, 1920, 1080)));
-  // 125% (layout.css.devPixelsPerPx): a 1536x864 CSS screen is a 1920x1080
-  // window, on a desktop that counts device pixels (Windows, X11).
-  EXPECT_EQ(StealthFullscreenRect(DeclaredScreen(1536, 864), CSSToLayoutDeviceScale(1.25f),
+  // 125%: a 1536x864 CSS screen is the 1920x1080 window, on a desktop that
+  // counts device pixels (Windows, X11).
+  EXPECT_EQ(StealthFullscreenRect(DeclaredScreen(1920, 1080),
                                   DesktopToLayoutDeviceScale(1.0f),
                                   DesktopPoint(0, 0)),
             Some(DesktopRect(0, 0, 1920, 1080)));
   // A desktop that counts in scaled pixels gets the same window in its units.
-  EXPECT_EQ(StealthFullscreenRect(DeclaredScreen(1536, 864), CSSToLayoutDeviceScale(1.25f),
+  EXPECT_EQ(StealthFullscreenRect(DeclaredScreen(1920, 1080),
                                   DesktopToLayoutDeviceScale(1.25f),
                                   DesktopPoint(0, 0)),
             Some(DesktopRect(0, 0, 1536, 864)));
+  // 175%: a page reads 907x680 CSS pixels and the window is the 1600x1200
+  // device pixels declared (907 x 1.75 would be 1587).
+  EXPECT_EQ(StealthFullscreenRect(DeclaredScreen(1600, 1200),
+                                  DesktopToLayoutDeviceScale(1.0f),
+                                  DesktopPoint(0, 0)),
+            Some(DesktopRect(0, 0, 1600, 1200)));
+}
+
+// 2560x1440 at 150% (apd 40, a page reads 1707x960 CSS pixels): the window is
+// the declared 2560x1440 device pixels. The expected value is the declared
+// screen itself (the retail window fills the monitor, widget/nsIWidget.cpp:869,
+// as the 1600x1200 cell of capture r14 does at 175%), not a computed one. The
+// code before this change took the CSS screen and a CSS scale: 1707 x 1.5 =
+// 2560.5 wide, which the window rounds to 2561 (the declared screen is 2560).
+// That signature is gone (the argument is the device rect now), so on the code
+// before this test does not compile: the value-level difference is the 2561.
+TEST(StealthFullscreen, TheDeclaredScreenAt150IsTheDeclaredPixelsNotTheRoundedCssScreen)
+{
+  EXPECT_EQ(StealthFullscreenRect(DeclaredScreen(2560, 1440),
+                                  DesktopToLayoutDeviceScale(1.0f),
+                                  DesktopPoint(0, 0)),
+            Some(DesktopRect(0, 0, 2560, 1440)));
 }
 
 TEST(StealthFullscreen, PlacedOnTheScreenTheWindowIsOn)
 {
   // A second monitor to the right of the first: the window fills it from its
   // own origin, with the declared size, not that monitor's size.
-  EXPECT_EQ(StealthFullscreenRect(DeclaredScreen(1920, 1080), CSSToLayoutDeviceScale(1.0f),
+  EXPECT_EQ(StealthFullscreenRect(DeclaredScreen(1920, 1080),
                                   DesktopToLayoutDeviceScale(1.0f),
                                   DesktopPoint(2560, 0)),
             Some(DesktopRect(2560, 0, 1920, 1080)));
 }
 
-TEST(StealthFullscreen, NothingWithoutADeclaredScreenOrAScale)
+TEST(StealthFullscreen, NothingWithoutADeclaredScreenOrADesktopScale)
 {
-  EXPECT_EQ(StealthFullscreenRect(Nothing(), CSSToLayoutDeviceScale(1.0f),
+  EXPECT_EQ(StealthFullscreenRect(Nothing(), DesktopToLayoutDeviceScale(1.0f),
+                                  DesktopPoint(0, 0)),
+            Nothing());
+  EXPECT_EQ(StealthFullscreenRect(DeclaredScreen(0, 0),
                                   DesktopToLayoutDeviceScale(1.0f),
                                   DesktopPoint(0, 0)),
             Nothing());
-  EXPECT_EQ(StealthFullscreenRect(DeclaredScreen(0, 0), CSSToLayoutDeviceScale(1.0f),
-                                  DesktopToLayoutDeviceScale(1.0f),
-                                  DesktopPoint(0, 0)),
-            Nothing());
-  EXPECT_EQ(StealthFullscreenRect(DeclaredScreen(1920, 1080), CSSToLayoutDeviceScale(0.0f),
-                                  DesktopToLayoutDeviceScale(1.0f),
-                                  DesktopPoint(0, 0)),
-            Nothing());
-  EXPECT_EQ(StealthFullscreenRect(DeclaredScreen(1920, 1080), CSSToLayoutDeviceScale(1.0f),
+  EXPECT_EQ(StealthFullscreenRect(DeclaredScreen(1920, 1080),
                                   DesktopToLayoutDeviceScale(0.0f),
                                   DesktopPoint(0, 0)),
             Nothing());

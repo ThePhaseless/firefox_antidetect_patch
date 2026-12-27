@@ -1,0 +1,1 @@
+category browser-before-ui-startup resource:///modules/StealthLaunchCounter.sys.mjs StealthLaunchCounter.fire

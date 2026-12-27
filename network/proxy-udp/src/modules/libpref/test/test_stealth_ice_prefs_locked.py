@@ -11,8 +11,8 @@ relay candidate, and nothing proves it cannot send direct. They are therefore lo
 reads its default whatever user.js, prefs.js or a caller wrote.
 
 The lock is StealthLockIcePrefs (toolkit/xre/StealthIcePrefs.cpp), called by XREMain::XRE_mainRun (toolkit/xre/nsAppRunner.cpp) right
-after mDirProvider.InitializeUserPrefs(). Both prefs are declared by Mozilla and we do not change their value, so there is nothing to
-declare here: this test asserts the ONLY ENTRY, so a second place that locks or sets them, or a call that moves before the load of the
+after mDirProvider.InitializeUserPrefs(). Both prefs are declared by Mozilla and we do not change their value in the browser (a background task turns
+network.process.enabled off, in backgroundtasks.js), so there is nothing to declare here: this test asserts the ONLY ENTRY, so a second place that locks or sets them, or a call that moves before the load of the
 user prefs, is seen: the one function that locks, locks both, once; the one call of it is after the load; nobody declares them again.
 
 Run: python modules/libpref/test/test_stealth_ice_prefs_locked.py

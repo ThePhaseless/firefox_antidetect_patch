@@ -96,14 +96,14 @@ void StealthBrandingRegisterPackage(const nsACString& aPackage, nsIURI* aBase) {
   // quiet way past it would be to stop recognising branding URIs - which with
   // the engine on serves the build's own brand, the compiled fallback rule 7
   // forbids. So it stops here, on every launch, where nobody can miss it.
-  MOZ_RELEASE_ASSERT(aBase && NS_SUCCEEDED(aBase->GetSpec(branding)) &&
+  MOZ_RELEASE_ASSERT(NS_SUCCEEDED(aBase->GetSpec(branding)) &&
                          StringEndsWith(branding, "/"_ns),
                      "stealth: the branding package is not a directory");
   StaticMutexAutoLock lock(sMutex);
   sBrandingDir = new nsCString(branding);
 }
 
-bool StealthBrandingRecordedDirectory(nsACString& aDirectory) {
+bool StealthBrandingRecordedDirectoryForTests(nsACString& aDirectory) {
   StaticMutexAutoLock lock(sMutex);
   if (!sBrandingDir) {
     return false;
@@ -157,9 +157,8 @@ nsresult StealthBrandingRedirect(nsACString& aResolvedSpec) {
   // out of omni.ja. A file: channel is a different class: it keeps the type a
   // loader suggests before opening (the CSS loader's text/css, the script
   // loader's), where a jar channel replaces it with the entry's own type on
-  // open - so a page loading a PNG as a script or a stylesheet saw it load on
-  // a file: branding and fail on the retail (measured on 636cea1: 62 loads,
-  // every file, both ways in).
+  // open - so a page loading a PNG as a script or a stylesheet would see it
+  // load on a file: branding and fail on the retail.
   aResolvedSpec.Replace(0, brandingLength,
                         "jar:"_ns + declared + "!/"_ns);
   return NS_OK;

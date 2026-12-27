@@ -95,13 +95,33 @@
  },
  {
   "file": "gfx/thebes/gfxFT2FontBase.cpp",
+  "function": "void gfxFT2FontBase::InitExtraMetrics(gfxFloat aEmHeight,",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  StealthDWriteVerticalMetrics(*this, mMetrics);  // STEALTH-HOOK(fingerprint/fonts/metrics)",
+  "test": "gtest:StealthDWriteVerticalRule.WinPairUnlessTheFontAsksForTypoMetrics",
+  "anchor": "SanitizeMetrics(false);",
+  "why": "it replaces the vertical metrics FreeType computed and must run before SanitizeMetrics adjusts them"
+ },
+ {
+  "file": "gfx/thebes/gfxFT2FontBase.cpp",
+  "function": "bool gfxFT2FontBase::GetFTGlyphExtents(uint16_t aGID, int32_t* aAdvance,",
+  "kind": "add",
+  "form": "scope",
+  "line": "  const StealthDesignAdvance design(*this, aGID, aAdvance);  // STEALTH-HOOK(fingerprint/fonts/metrics)",
+  "test": "gtest:StealthFontMetrics.AnAdvanceTakesTheEntryLockBeforeTheFace",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51511835936"
+ },
+ {
+  "file": "gfx/thebes/gfxFT2FontBase.cpp",
   "function": "bool gfxFT2FontBase::GetFTGlyphExtents(uint16_t aGID, int32_t* aAdvance,",
   "kind": "add",
   "form": "anchor",
-  "line": "  StealthDesignAdvance(*this, aGID, bold.x, aAdvance);  // STEALTH-HOOK(fingerprint/fonts/metrics)",
+  "line": "  StealthDesignAdvanceWrite(design, bold.x, aAdvance);  // STEALTH-HOOK(fingerprint/fonts/metrics)",
   "test": "gtest:StealthFontMetrics.DesignAdvanceAtAFractionalSize",
   "anchor": "if (aAdvance) { ... *aAdvance = NS_lround(advance * extentsScale); }",
-  "why": "the hook needs bold.x, a local born after the glyph is loaded (GetEmboldenStrength is a private member function), and overwrites *aAdvance before the COLR fallback below reads it; a guard at the top or a wrap of the function do not reach that local"
+  "why": "the hook needs bold.x, a local born after the glyph is loaded (GetEmboldenStrength is a private member function), and overwrites *aAdvance before the COLR fallback below reads it; a guard at the top or a wrap of the function do not reach that local",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51511835936"
  },
  {
   "file": "gfx/thebes/gfxFT2FontBase.cpp",
@@ -136,14 +156,6 @@
   "test": "wrapper:tests/test_canvas_measure_text_metrics_e2e.py::test_measure_text_vertical_metrics_are_whole_and_retail",
   "anchor": "if (...) { memset(&mMetrics, 0, sizeof(mMetrics)); return; } (the zero-size early return of gfxFont::SanitizeMetrics)",
   "why": "at the top of the function it is not equivalent (G10/G18): the memset of mMetrics in the early return changes exactly what the hook imposes, and the lines below (ascent/descent/lineGap overrides, clamps) read mMetrics, so a guard or a wrap cannot stand before them"
- },
- {
-  "file": "gfx/thebes/gfxFont.h",
-  "function": "class gfxFont {",
-  "kind": "add",
-  "form": "member",
-  "line": "  bool GetStealthHostIndepVMetrics(gfxFloat&, gfxFloat&, gfxFloat&, gfxFloat&);  // STEALTH-HOOK(fingerprint/fonts/metrics)",
-  "test": "wrapper:tests/test_canvas_measure_text_metrics_e2e.py::test_measure_text_vertical_metrics_are_whole_and_retail"
  },
  {
   "file": "gfx/thebes/gfxHarfBuzzShaper.h",

@@ -7,6 +7,7 @@ tmp_path, then the committed lists are checked against the real series.
 """
 import inspect
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -589,7 +590,7 @@ def test_t3_a_node_test_must_match_a_glob_of_the_node_job(tmp_path):
         assert t3_rules(root, ref) == ["T3"], ref
 
 
-def test_t3_a_python_test_must_be_run_by_a_step_or_be_a_tree_test_of_the_export_gate(tmp_path):
+def test_t3_a_python_test_must_be_run_by_a_step_or_be_a_tree_test_the_tree_job_collects(tmp_path):
     root = t3_series(tmp_path)
     for ref in ("py:scripts/ci/test_ci.py::test_a", "py:scripts/ci/test_stealth_download_watchdog.py::test_b",
                 "py:modules/libpref/test/test_stealth_prefs.py::test_c"):
@@ -597,6 +598,57 @@ def test_t3_a_python_test_must_be_run_by_a_step_or_be_a_tree_test_of_the_export_
     for ref in ("py:scripts/ci/commented_out.py::test_a", "py:scripts/ci/test_c.py::test_a",
                 "py:modules/libpref/test/other_stealth.py::test_c", "py:scripts/ci/test.py::test_a"):
         assert t3_rules(root, ref) == ["T3"], ref
+
+
+def static_series(tmp_path, workflow_lines, script="READS = ['dom/A.cpp']  # --self-test\n", workflow="checks.yml"):
+    """A series with one hook in dom/A.cpp and the static check build/stealth_check_x.py, run by `workflow_lines` of `workflow`."""
+    root = t3_series(tmp_path)
+    build = root / FOLDER / "src" / "build"
+    build.mkdir(parents=True)
+    (build / "stealth_check_x.py").write_text(script, encoding="utf-8")
+    wf = root / "platform" / "ci" / "src" / ".github" / "workflows" / workflow
+    wf.write_text("".join("          %s\n" % ln for ln in workflow_lines), encoding="utf-8")
+    return root
+
+
+STATIC = "static:build/stealth_check_x.py"
+RUN, SELF = "python3 build/stealth_check_x.py", "python3 build/stealth_check_x.py --self-test"
+
+
+def test_a_static_check_is_a_proof_when_checks_runs_it_and_its_self_test(tmp_path):
+    root = static_series(tmp_path, [SELF, RUN])
+    assert hl.reference_problem(root, STATIC, file="dom/A.cpp") is None
+    assert t3_rules(root, STATIC) == []
+
+
+@pytest.mark.parametrize("lines", [[RUN], [SELF], ["# " + SELF, RUN], [SELF, "python3 build/stealth_check_x.py2"], []],
+                         ids=["no self-test", "only the self-test", "self-test commented out", "another script", "not run"])
+def test_a_static_check_that_checks_does_not_run_with_its_self_test_is_red(tmp_path, lines):
+    root = static_series(tmp_path, lines)
+    assert "does not run both" in str(hl.reference_problem(root, STATIC, file="dom/A.cpp"))
+
+
+def test_a_static_check_run_only_by_another_workflow_is_red(tmp_path):
+    root = static_series(tmp_path, [SELF, RUN], workflow="other.yml")
+    assert "does not run both" in str(hl.reference_problem(root, STATIC, file="dom/A.cpp"))
+
+
+def test_a_static_check_without_a_self_test_is_red(tmp_path):
+    root = static_series(tmp_path, [SELF, RUN], script="READS = ['dom/A.cpp']\n")
+    assert "has no --self-test" in str(hl.reference_problem(root, STATIC, file="dom/A.cpp"))
+
+
+def test_a_static_check_must_exist_and_name_the_file_of_the_hook(tmp_path):
+    root = static_series(tmp_path, [SELF, RUN], script="READS = ['dom/B.cpp']  # --self-test\n")
+    assert "does not name dom/A.cpp" in str(hl.reference_problem(root, STATIC, file="dom/A.cpp"))
+    assert "is in no folder's src/" in str(hl.reference_problem(root, "static:build/stealth_check_y.py", file="dom/A.cpp"))
+    assert "it is not static:" in str(hl.reference_problem(root, "static:dom/check.py", file="dom/A.cpp"))
+    # the list of files may be a .json beside the script, which the script names
+    build = root / FOLDER / "src" / "build"
+    (build / "reads.json").write_text('{"files": ["dom/A.cpp"]}', encoding="utf-8")
+    assert "does not name" in str(hl.reference_problem(root, STATIC, file="dom/A.cpp"))
+    (build / "stealth_check_x.py").write_text("DATA = 'reads.json'  # --self-test\n", encoding="utf-8")
+    assert hl.reference_problem(root, STATIC, file="dom/A.cpp") is None
 
 
 def test_t3_a_wrapper_test_and_a_series_without_the_workflow_are_not_judged(tmp_path):
@@ -1009,10 +1061,16 @@ WRAPPER_BAD = (
 )
 
 
+ROUND_FILES = {
+    "ci/required-suites.json": "[]\n",
+    ".github/workflows/tests.yml": "      - run: python -m pytest tests/ -q\n      - run: python scripts/gate.py\n",
+}
+
+
 def fake_wrapper(tmp_path, files=None):
     wrapper = tmp_path / "wrapper"
     wrapper.mkdir(parents=True, exist_ok=True)
-    for path, text in (WRAPPER_FILES if files is None else files).items():
+    for path, text in {**ROUND_FILES, **(WRAPPER_FILES if files is None else files)}.items():
         (wrapper / path).parent.mkdir(parents=True, exist_ok=True)
         (wrapper / path).write_text(text, encoding="utf-8", newline="\n")
     return wrapper
@@ -1040,6 +1098,36 @@ def test_a_wrapper_reference_that_does_not_resolve_says_where_what_fix_and_the_r
         got = hl.reference_problem(root, ref, wrapper=wrapper, where="x/HOOKS.json")
         assert got and got.where == "x/HOOKS.json" and why in got.what and "docs/STRUCTURE.md" in got.fix and got.rule == hl.D_HOOK04, ref
         assert hl.reference_problem(root, ref) is None, "without a wrapper only the format is checked: " + ref
+
+
+def test_a_wrapper_test_is_a_test_function_because_the_junit_holds_nothing_else(tmp_path):
+    root = series(tmp_path / "s", top(G1))
+    for ref in ("wrapper:tests/_matrix.py::case:e1-permission", "wrapper:tests/test_a.py::invariant:seed-zero",
+                "wrapper:tests/test_a.py::case:dpr-2", "wrapper:tests/test_a.py::plain_name",
+                "wrapper:tests/test_a.py::TestOne::helper", "wrapper:tests/e2e/test_a.py::case:x"):
+        got = hl.reference_problem(root, ref, where="x/HOOKS.json")
+        assert got and got.where == "x/HOOKS.json" and "not a test function" in got.what and "junit" in got.what, ref
+        assert "test function" in got.fix and "FEATURE.md" in got.fix and got.rule == hl.D_HOOK04, ref
+    for ref in ("wrapper:tests/test_a.py::test_plain", "wrapper:tests/test_a.py::TestOne::test_m", "wrapper:tests/test_a.py::test_plain[1920x1080-dpr1.25]",
+                "wrapper:tests/test_a.py::TestOne::test_m[p-1]", "wrapper:tests/e2e/test_a.py::test_x",
+                "wrapper:scripts/gate.py::invariant:host-free", "wrapper:scripts/gate.py::case:clean"):
+        assert hl.reference_problem(root, ref) is None, ref
+
+
+def test_no_hook_of_the_series_names_a_wrapper_case_that_no_junit_holds():
+    series_root = Path(__file__).resolve().parents[2]
+    rows = []
+    for hooks_json in sorted(series_root.glob("**/HOOKS.json")):
+        if any(part in (".git", "node_modules") for part in hooks_json.relative_to(series_root).parts):
+            continue
+        for e in json.loads(hooks_json.read_text(encoding="utf-8")):
+            ref = e.get("test", "") if isinstance(e, dict) else ""
+            if not ref.startswith("wrapper:tests/"):
+                continue
+            name = ref.partition("::")[2]
+            if not re.fullmatch(r"(?:\w+::)*test_\w*(?:\[.*\])?", name):
+                rows.append("%s: %s" % (hooks_json.relative_to(series_root).as_posix(), ref))
+    assert rows == []
 
 
 def test_the_wrapper_references_command_exits_0_when_all_resolve_and_1_on_a_miss(tmp_path, capsys):
@@ -1076,31 +1164,121 @@ def test_the_wrapper_references_command_runs_as_a_script(tmp_path):
     assert run.returncode == 1 and "does not define test_gone" in run.stdout
 
 
+def feature_series(tmp_path, test_line, hooks=()):
+    root = series_listing(tmp_path, list(hooks or ["wrapper:tests/test_a.py::test_plain"]))
+    (root / FOLDER / "FEATURE.md").write_text("# x\n\nTest: %s\n" % test_line, encoding="utf-8", newline="\n")
+    return root
+
+
+@pytest.mark.parametrize("line,why", [
+    ("wrapper:tests/test_a.py::test_plain, wrapper:tests/test_a.py::test_gone", "does not define test_gone"),
+    ("wrapper:tests/test_gone.py (the file)", "is not a file of the wrapper checkout"),
+    ("wrapper e2e test_that_nobody_wrote", "neither the wrapper nor the series has a test"),
+])
+def test_a_test_a_feature_names_that_the_wrapper_does_not_have_is_red(tmp_path, capsys, line, why):
+    wrapper, root = fake_wrapper(tmp_path), feature_series(tmp_path / "s", line)
+    assert hl.main(["wrapper-refs", "--wrapper", str(wrapper), "--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert out.count("FAIL ") == 1 and why in out and "%s/FEATURE.md" % FOLDER in out
+
+
+NOT_RUN = ("import pytest\n\n\n@pytest.mark.e2e\ndef test_browser():\n    pass\n\n\n"
+           "@pytest.mark.slow\ndef test_build():\n    pass\n")
+
+
+@pytest.mark.parametrize("hooks,line,named", [
+    (["wrapper:tests/test_b.py::test_browser"], "none", "HOOKS.json"),
+    ((), "wrapper:tests/test_b.py::test_browser", "FEATURE.md"),
+    ((), "wrapper e2e test_build", "FEATURE.md"),
+])
+def test_a_named_test_that_no_round_of_the_wrapper_runs_is_red_and_green_once_a_round_takes_it(tmp_path, capsys, hooks, line, named):
+    wrapper = fake_wrapper(tmp_path, {**WRAPPER_FILES, "tests/test_b.py": NOT_RUN})
+    root = feature_series(tmp_path / "s", line, hooks)
+    command = ["wrapper-refs", "--wrapper", str(wrapper), "--root", str(root)]
+    assert hl.main(command) == 1
+    out = capsys.readouterr().out
+    assert out.count("FAIL ") == 1 and "no round of the wrapper runs" in out and named in out
+    # a row whose marker does not select the test is not a round that runs it
+    rows = wrapper / "ci" / "required-suites.json"
+    rows.write_text(json.dumps([{"id": "r", "tests": ["tests/test_b.py"], "marker": "unit"}]), encoding="utf-8")
+    assert hl.main(command) == 1
+    rows.write_text(json.dumps([{"id": "r", "tests": ["tests/test_b.py"], "marker": "e2e or slow"}]), encoding="utf-8")
+    capsys.readouterr()
+    assert hl.main(command) == 0, capsys.readouterr().out
+
+
+def test_a_workflow_line_that_runs_nothing_does_not_count_as_a_round(tmp_path, capsys):
+    idle = "    paths:\n      - tests/test_b.py\n      # python -m pytest tests/test_b.py\n      - run: pytest tests/ --ignore=tests/test_b.py\n"
+    wrapper = fake_wrapper(tmp_path, {**WRAPPER_FILES, "tests/test_b.py": NOT_RUN, ".github/workflows/tests.yml": idle})
+    root = feature_series(tmp_path / "s", "wrapper:tests/test_b.py::test_browser", ["wrapper:scripts/gate.py::case:clean"])
+    command = ["wrapper-refs", "--wrapper", str(wrapper), "--root", str(root)]
+    (wrapper / ".github" / "workflows" / "g.yml").write_text("      - run: python scripts/gate.py\n", encoding="utf-8")
+    assert hl.main(command) == 1
+    (wrapper / ".github" / "workflows" / "e2e.yml").write_text("      - run: python -m pytest tests/test_b.py -m e2e\n", encoding="utf-8")
+    capsys.readouterr()
+    assert hl.main(command) == 0, capsys.readouterr().out
+
+
+def test_the_wrapper_references_command_cannot_judge_a_checkout_without_its_rounds(tmp_path, capsys):
+    wrapper, root = fake_wrapper(tmp_path), series_listing(tmp_path, list(WRAPPER_GOOD))
+    (wrapper / "ci" / "required-suites.json").unlink()
+    assert hl.main(["wrapper-refs", "--wrapper", str(wrapper), "--root", str(root)]) == hl.CANNOT_RUN
+    assert "what its rounds run cannot be read" in capsys.readouterr().out
+
+
 def real_wrapper_references():
-    return sorted({e["test"] for f in hl.folders(engine.ROOT) for e in hl.load(engine.ROOT, f) or [] if str(e.get("test", "")).startswith("wrapper:")})
+    return sorted({ref for _where, ref in hl.wrapper_refs(engine.ROOT)[0]})
 
 
 def wrapper_tree_of(tmp_path, refs):
-    """A wrapper tree that holds exactly what the references name: one file per path, a def per test (a class around a `Class::test`)."""
-    files = {}
+    """A wrapper tree that holds exactly what the series names, and runs it: one file per path, a def per test (a class around a
+    `Class::test`), the bare names of the Test lines in one file, the whole unit run and a command per script."""
+    files, commands = {}, ["python -m pytest tests/ -q"]
     for ref in refs:
         path, _, name = ref[len("wrapper:"):].partition("::")
         label, colon, bare = name.partition(":")
-        if colon and label in ("invariant", "case"):
+        if not name:
+            piece = ""
+        elif colon and label in ("invariant", "case"):
             piece = "# %s %s\n" % (label, bare)
         else:
             *classes, function = name.partition("[")[0].split("::")
             piece = ("class %s:\n    def %s(self):\n        pass\n" % (classes[0], function)) if classes else "def %s():\n    pass\n" % function
         files[path] = files.get(path, "") + piece
+        if path.startswith("scripts/"):
+            commands.append("python %s" % path)
+    files["tests/test_bare_names.py"] = "".join("def %s():\n    pass\n" % name for name in sorted({n for _w, n in hl.bare_test_names(engine.ROOT)}))
+    files[".github/workflows/tests.yml"] = "".join("      - run: %s\n" % c for c in commands)
+    for _where, path in hl.python_files(engine.ROOT):
+        if not any(p == path or p.endswith("/" + path) for p in hl._series_files(engine.ROOT)):
+            files.setdefault(path, "")
     return fake_wrapper(tmp_path, files)
+
+
+def test_a_python_file_of_a_feature_document_that_nobody_has_is_red(tmp_path):
+    root = tmp_path / "series"
+    (root / "a" / "b").mkdir(parents=True)
+    (root / "SERIES").write_text("a/b\n", encoding="utf-8")
+    (root / "a" / "b" / "FEATURE.md").write_text("`tests/test_gone.py` and tools/x.py and dom/base/gen.py\n", encoding="utf-8")
+    assert [(w, p) for w, p in hl.python_files(root)] == [("a/b/FEATURE.md:1", "tests/test_gone.py"), ("a/b/FEATURE.md:1", "tools/x.py")]
+
+
+def test_wrapper_refs_is_red_on_a_python_file_and_a_bare_name_nobody_has(tmp_path):
+    root = series(tmp_path / "s", top(G1))
+    (root / FOLDER / "FEATURE.md").write_text("`tests/test_here.py`, `tests/test_gone.py` and `invisible_core/tests/test_core.py`.\n"
+                                              "A line that is not the Test line names test_gone_thing.\n", encoding="utf-8")
+    found = [str(f) for f in hl.wrapper_ref_problems(root, fake_wrapper(tmp_path, {"tests/test_here.py": "def test_here():\n    pass\n"}))[1]]
+    assert len(found) == 2, found
+    assert "test_gone_thing" in found[0] and "tests/test_gone.py" in found[1]
 
 
 def test_every_wrapper_reference_of_the_real_series_resolves_in_a_wrapper_that_has_them_and_one_removed_is_red(tmp_path, capsys):
     refs = real_wrapper_references()
     assert len(refs) > 50, "the series names the wrapper tests it relies on"
+    assert any(where.endswith("FEATURE.md") for where, _ref in hl.wrapper_refs(engine.ROOT)[0]), "the FEATURE.md files are read too"
     wrapper = wrapper_tree_of(tmp_path, refs)
     assert hl.main(["wrapper-refs", "--wrapper", str(wrapper)]) == 0, capsys.readouterr().out
-    victim = next(r for r in refs if "[" not in r and "::invariant:" not in r and "::case:" not in r)
+    victim = next(r for r in refs if "::" in r and "[" not in r and "::invariant:" not in r and "::case:" not in r)
     path, _, name = victim[len("wrapper:"):].partition("::")
     target = wrapper / path
     target.write_text(target.read_text(encoding="utf-8").replace("def %s(" % name, "def renamed_away("), encoding="utf-8", newline="\n")
@@ -1108,3 +1286,23 @@ def test_every_wrapper_reference_of_the_real_series_resolves_in_a_wrapper_that_h
     assert hl.main(["wrapper-refs", "--wrapper", str(wrapper)]) == 1
     out = capsys.readouterr().out
     assert victim in out and "does not define %s" % name in out
+
+
+def test_a_node_test_that_only_reads_the_source_is_not_the_proof_of_a_hook(tmp_path):
+    root = series(tmp_path, top(G1))
+    d = root / FOLDER / "src" / "juggler" / "tests"
+    d.mkdir(parents=True)
+    test = d / "x.test.mjs"
+    entries = hl.expected(root, FOLDER)
+    entries[0]["test"] = "node:juggler/tests/x.test.mjs"
+    commit_list(root, entries)
+    reads = "const text = fs.readFileSync('../../dom/A.cpp', 'utf8');\ntest('hello', () => assert.match(text, /x/));\n"
+    test.write_text(reads, encoding="utf-8")
+    assert ["reads the source" in str(p) for p in hl.problems(root)] == [True]
+    test.write_text(reads + "// no vm.runInNewContext(text) here\nconst os = await import('node:os');\n", encoding="utf-8")
+    assert ["reads the source" in str(p) for p in hl.problems(root)] == [True]        # a comment and a module of node run nothing
+    test.write_text(reads + "vm.runInNewContext(text);\n", encoding="utf-8")
+    assert hl.problems(root) == []
+    (d / "module.mjs").write_text("export const a = 1;\n", encoding="utf-8")
+    test.write_text("import { a } from './module.mjs';\n" + reads, encoding="utf-8")
+    assert hl.problems(root) == []

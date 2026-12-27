@@ -1,1 +1,2592 @@
-[]
+[
+ {
+  "key": "C22|automation/downloads|uriloader/exthandler/nsExternalHelperAppService.cpp|NS_IMETHODIMP nsExternalAppHandler::Cancel(nsresult aReason) {|3e50b6c53898",
+  "rule": "C22",
+  "folder": "automation/downloads",
+  "file": "uriloader/exthandler/nsExternalHelperAppService.cpp",
+  "text": "StealthDownloadIntercept::Complete(this, aReason); // STEALTH-HOOK(automation/downloads)"
+ },
+ {
+  "key": "C22|automation/downloads|uriloader/exthandler/nsExternalHelperAppService.cpp|NS_IMETHODIMP nsExternalAppHandler::OnStartRequest(nsIRequest* request) {|39f0f5d02e53",
+  "rule": "C22",
+  "folder": "automation/downloads",
+  "file": "uriloader/exthandler/nsExternalHelperAppService.cpp",
+  "text": "if (StealthDownloadIntercept::Start(this, request)) return NS_OK; // STEALTH-HOOK(automation/downloads)"
+ },
+ {
+  "key": "C22|automation/downloads|uriloader/exthandler/nsExternalHelperAppService.cpp|nsExternalAppHandler::OnSaveComplete(nsIBackgroundFileSaver* aSaver,|79ca6c4bca7d",
+  "rule": "C22",
+  "folder": "automation/downloads",
+  "file": "uriloader/exthandler/nsExternalHelperAppService.cpp",
+  "text": "StealthDownloadIntercept::Complete(this, aStatus); // STEALTH-HOOK(automation/downloads)"
+ },
+ {
+  "key": "C22|automation/element-atoms|remote/marionette/atom.sys.mjs|function executeInContent(name, element, window) {|3ac9ffe47882",
+  "rule": "C22",
+  "folder": "automation/element-atoms",
+  "file": "remote/marionette/atom.sys.mjs",
+  "text": "ChromeUtils.importESModule(\"resource://gre/modules/juggler/StealthAtoms.sys.mjs\").stealthRegisterAtoms(ATOMS); // STEALT"
+ },
+ {
+  "key": "C22|automation/file-chooser|dom/html/HTMLInputElement.cpp|nsresult HTMLInputElement::InitFilePicker(FilePickerType aType) {|4716eaf427be",
+  "rule": "C22",
+  "folder": "automation/file-chooser",
+  "file": "dom/html/HTMLInputElement.cpp",
+  "text": "if (StealthFileChooserIntercepted(doc)) return NS_OK; // STEALTH-HOOK(automation/file-chooser)"
+ },
+ {
+  "key": "C22|automation/first-page-after-nimbus|toolkit/components/nimbus/ExperimentAPI.sys.mjs|export const ExperimentAPI = new (class {|e54e1656cec0",
+  "rule": "C22",
+  "folder": "automation/first-page-after-nimbus",
+  "file": "toolkit/components/nimbus/ExperimentAPI.sys.mjs",
+  "text": "ChromeUtils.importESModule(\"resource://gre/modules/juggler/StealthFirstPage.sys.mjs\").stealthExperimentManagerStarted();"
+ },
+ {
+  "key": "C22|automation/first-page-after-nimbus|toolkit/modules/FirstStartup.sys.mjs|export var FirstStartup = {|09ae558c0631",
+  "rule": "C22",
+  "folder": "automation/first-page-after-nimbus",
+  "file": "toolkit/modules/FirstStartup.sys.mjs",
+  "text": "ChromeUtils.importESModule(\"resource://gre/modules/juggler/StealthFirstPage.sys.mjs\").stealthFirstStartupEnded(this._sta"
+ },
+ {
+  "key": "C22|automation/hybrid-xrays|js/xpconnect/src/Sandbox.cpp|bool SandboxOptions::Parse() {|13fcb3d740f5",
+  "rule": "C22",
+  "folder": "automation/hybrid-xrays",
+  "file": "js/xpconnect/src/Sandbox.cpp",
+  "text": "StealthParseHybridXrays(ParseBoolean(\"wantXrays\", &wantXrays)) && // STEALTH-HOOK(automation/hybrid-xrays)"
+ },
+ {
+  "key": "C22|automation/hybrid-xrays|js/xpconnect/src/Sandbox.cpp|bool SandboxProxyHandler::getPropertyDescriptorImpl(|0b84a43fe36a",
+  "rule": "C22",
+  "folder": "automation/hybrid-xrays",
+  "file": "js/xpconnect/src/Sandbox.cpp",
+  "text": "if (!mozilla::StealthGetPropertyDescriptor(cx, obj, id, desc_, &holder)) { // STEALTH-HOOK(automation/hybrid-xrays)"
+ },
+ {
+  "key": "C22|automation/hybrid-xrays|js/xpconnect/src/Sandbox.cpp|nsresult xpc::CreateSandboxObject(JSContext* cx, MutableHandleValue vp,|2cb96417bf17",
+  "rule": "C22",
+  "folder": "automation/hybrid-xrays",
+  "file": "js/xpconnect/src/Sandbox.cpp",
+  "text": "if (!mozilla::StealthCheckHybridXrays(cx, principal, options)) return NS_ERROR_INVALID_ARG; // STEALTH-HOOK(automation/h"
+ },
+ {
+  "key": "C22|automation/hybrid-xrays|js/xpconnect/src/Sandbox.cpp|nsresult xpc::CreateSandboxObject(JSContext* cx, MutableHandleValue vp,|75b07d773640",
+  "rule": "C22",
+  "folder": "automation/hybrid-xrays",
+  "file": "js/xpconnect/src/Sandbox.cpp",
+  "text": "mozilla::StealthSetHybridXrays(priv, options, sandbox, principal); // STEALTH-HOOK(automation/hybrid-xrays)"
+ },
+ {
+  "key": "C22|automation/hybrid-xrays|js/xpconnect/wrappers/WrapperFactory.cpp|JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,|0b4fec49f7e4",
+  "rule": "C22",
+  "folder": "automation/hybrid-xrays",
+  "file": "js/xpconnect/wrappers/WrapperFactory.cpp",
+  "text": "!mozilla::StealthTargetWantsXrays(cx, targetCompartmentPrivate->wantXrays) && // STEALTH-HOOK(automation/hybrid-xrays)"
+ },
+ {
+  "key": "C22|automation/hybrid-xrays|js/xpconnect/wrappers/WrapperFactory.cpp|JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,|3802f4b386db",
+  "rule": "C22",
+  "folder": "automation/hybrid-xrays",
+  "file": "js/xpconnect/wrappers/WrapperFactory.cpp",
+  "text": "wrapper = mozilla::StealthSelectedWrapper(cx, SelectWrapper(securityWrapper, xrayType, waiveXrays, obj)); // STEALTH-HOO"
+ },
+ {
+  "key": "C22|automation/hybrid-xrays|js/xpconnect/wrappers/WrapperFactory.cpp|JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,|b53c19db2447",
+  "rule": "C22",
+  "folder": "automation/hybrid-xrays",
+  "file": "js/xpconnect/wrappers/WrapperFactory.cpp",
+  "text": "!mozilla::StealthTargetWantsXrays(cx, targetCompartmentPrivate->wantXrays)))) { // STEALTH-HOOK(automation/hybrid-xrays)"
+ },
+ {
+  "key": "C22|automation/hybrid-xrays|js/xpconnect/wrappers/WrapperFactory.cpp|JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,|c259d30a9b57",
+  "rule": "C22",
+  "folder": "automation/hybrid-xrays",
+  "file": "js/xpconnect/wrappers/WrapperFactory.cpp",
+  "text": "mozilla::StealthTargetWantsXrays(cx, targetCompartmentPrivate->wantXrays); // STEALTH-HOOK(automation/hybrid-xrays)"
+ },
+ {
+  "key": "C22|automation/ignore-https-errors|security/manager/ssl/nsCertOverrideService.cpp|static bool IsDebugger() {|925d7625d567",
+  "rule": "C22",
+  "folder": "automation/ignore-https-errors",
+  "file": "security/manager/ssl/nsCertOverrideService.cpp",
+  "text": "if (StealthJugglerPipeConnected()) return true; // STEALTH-HOOK(automation/ignore-https-errors)"
+ },
+ {
+  "key": "C22|automation/input|dom/base/nsContentUtils.cpp|Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(|f4422c47cc37",
+  "rule": "C22",
+  "folder": "automation/input",
+  "file": "dom/base/nsContentUtils.cpp",
+  "text": "StealthJugglerNotAsyncSynthesized(mouseOrPointerEvent); // STEALTH-HOOK(automation/input)"
+ },
+ {
+  "key": "C22|automation/input|dom/events/EventStateManager.cpp|void EventStateManager::BeginTrackingDragGesture(|f0ce401d88d9",
+  "rule": "C22",
+  "folder": "automation/input",
+  "file": "dom/events/EventStateManager.cpp",
+  "text": "StealthDragGestureBegin(mGestureDownFromJuggler, aMouseDownOrTouchDragEvent); // STEALTH-HOOK(automation/input)"
+ },
+ {
+  "key": "C22|automation/input|dom/events/EventStateManager.cpp|void EventStateManager::GenerateDragGesture(|27416f308a9d",
+  "rule": "C22",
+  "folder": "automation/input",
+  "file": "dom/events/EventStateManager.cpp",
+  "text": "if (StealthSkipDragGesture(mGestureDownFromJuggler, aMouseOrTouchOrPointerEvent)) return; // STEALTH-HOOK(automation/inp"
+ },
+ {
+  "key": "C22|automation/input|dom/ipc/CoalescedMouseData.cpp|void CoalescedMouseData::Coalesce(const WidgetMouseEvent& aMouseOrPointerEvent,|3555b37c19d5",
+  "rule": "C22",
+  "folder": "automation/input",
+  "file": "dom/ipc/CoalescedMouseData.cpp",
+  "text": "StealthCoalesceJugglerEventId(*mCoalescedInputEvent, aMouseOrPointerEvent); // STEALTH-HOOK(automation/input)"
+ },
+ {
+  "key": "C22|automation/input|layout/base/PresShell.cpp|nsresult PresShell::HandleEvent(nsIFrame* aFrameForPresShell,|28fdfbca63e7",
+  "rule": "C22",
+  "folder": "automation/input",
+  "file": "layout/base/PresShell.cpp",
+  "text": "StealthJugglerMouseAck jugglerMouseAck(aGUIEvent); // STEALTH-HOOK(automation/input)"
+ },
+ {
+  "key": "C22|automation/input|layout/xul/nsMenuPopupFrame.cpp|ConsumeOutsideClicksResult nsMenuPopupFrame::ConsumeOutsideClicks() {|92cc62fdd3c0",
+  "rule": "C22",
+  "folder": "automation/input",
+  "file": "layout/xul/nsMenuPopupFrame.cpp",
+  "text": "if (StealthWindowsMenuNeverConsumes(ni, parentContent)) return ConsumeOutsideClicks_Never; // STEALTH-HOOK(automation/in"
+ },
+ {
+  "key": "C22|automation/input|toolkit/actors/SelectParent.sys.mjs|export class SelectParent extends JSWindowActorParent {|17e804b0cef3",
+  "rule": "C22",
+  "folder": "automation/input",
+  "file": "toolkit/actors/SelectParent.sys.mjs",
+  "text": "StealthSelectWindowsPopup(popup); // STEALTH-HOOK(automation/input)"
+ },
+ {
+  "key": "C22|automation/input|toolkit/actors/SelectParent.sys.mjs|export var SelectParentHelper = {|0f54d90569f0",
+  "rule": "C22",
+  "folder": "automation/input",
+  "file": "toolkit/actors/SelectParent.sys.mjs",
+  "text": "StealthSelectIgnoreKeys(AppConstants.platform == \"win\" ? \"shortcuts\" : \"false\") // STEALTH-HOOK(automation/input)"
+ },
+ {
+  "key": "C22|automation/input|widget/nsGUIEventIPC.h|struct ParamTraits<mozilla::WidgetMouseEventBase> {|66375828fb4f",
+  "rule": "C22",
+  "folder": "automation/input",
+  "file": "widget/nsGUIEventIPC.h",
+  "text": "StealthReadJugglerEventId(aReader, aResult, ReadParam(aReader, &aResult->mInputSource)); // STEALTH-HOOK(automation/inpu"
+ },
+ {
+  "key": "C22|automation/input|widget/nsGUIEventIPC.h|struct ParamTraits<mozilla::WidgetMouseEventBase> {|c38fb8f4e9b5",
+  "rule": "C22",
+  "folder": "automation/input",
+  "file": "widget/nsGUIEventIPC.h",
+  "text": "WriteParam(aWriter, aParam.mJugglerEventId); // STEALTH-HOOK(automation/input)"
+ },
+ {
+  "key": "C22|automation/navigation|docshell/base/CanonicalBrowsingContext.cpp|void CanonicalBrowsingContext::LoadURI(nsIURI* aURI,|c823b89dad55",
+  "rule": "C22",
+  "folder": "automation/navigation",
+  "file": "docshell/base/CanonicalBrowsingContext.cpp",
+  "text": "StealthNotifyNavigationStarted(this, loadState); // STEALTH-HOOK(automation/navigation)"
+ },
+ {
+  "key": "C22|automation/navigation|docshell/base/nsDocShell.cpp|class OnLinkClickEvent : public CancelableRunnable, public SupportsWeakPtr {|f9cc7e3342f2",
+  "rule": "C22",
+  "folder": "automation/navigation",
+  "file": "docshell/base/nsDocShell.cpp",
+  "text": "mStealth.Done(); // STEALTH-HOOK(automation/navigation)"
+ },
+ {
+  "key": "C22|automation/navigation|docshell/base/nsDocShell.cpp|nsresult nsDocShell::InternalLoad(nsDocShellLoadState* aLoadState,|5dbe5c526a15",
+  "rule": "C22",
+  "folder": "automation/navigation",
+  "file": "docshell/base/nsDocShell.cpp",
+  "text": "StealthNavigationLoad stealthLoad(this, aLoadState); // STEALTH-HOOK(automation/navigation)"
+ },
+ {
+  "key": "C22|automation/navigation|docshell/base/nsDocShell.cpp|nsresult nsDocShell::InternalLoad(nsDocShellLoadState* aLoadState,|beda5ec2a947",
+  "rule": "C22",
+  "folder": "automation/navigation",
+  "file": "docshell/base/nsDocShell.cpp",
+  "text": "stealthLoad.Failed(rv); // STEALTH-HOOK(automation/navigation)"
+ },
+ {
+  "key": "C22|automation/navigation|netwerk/ipc/DocumentLoadListener.cpp|bool DocumentLoadListener::MaybeHandleLoadErrorWithURIFixup(nsresult aStatus) {|c73c1dc5f30b",
+  "rule": "C22",
+  "folder": "automation/navigation",
+  "file": "netwerk/ipc/DocumentLoadListener.cpp",
+  "text": "StealthNotifyHttpsFirstFallback(bc, mLoadIdentifier, loadState->GetLoadIdentifier()); // STEALTH-HOOK(automation/navigat"
+ },
+ {
+  "key": "C22|automation/network-interception|netwerk/protocol/http/InterceptedHttpChannel.cpp|InterceptedHttpChannel::ResetInterception(bool aBypass) {|9b5597e9cf8d",
+  "rule": "C22",
+  "folder": "automation/network-interception",
+  "file": "netwerk/protocol/http/InterceptedHttpChannel.cpp",
+  "text": "if (StealthOwnsInterception()) return StealthInterceptAgain(aBypass); // STEALTH-HOOK(automation/network-interception)"
+ },
+ {
+  "key": "C22|automation/pipe|browser/app/winlauncher/LauncherProcessWin.cpp|Maybe<int> LauncherMain(int& argc, wchar_t* argv[]) {|c19765bfa8bb",
+  "rule": "C22",
+  "folder": "automation/pipe",
+  "file": "browser/app/winlauncher/LauncherProcessWin.cpp",
+  "text": "StealthAddJugglerPipeHandles(argc, argv, attrs); // STEALTH-HOOK(automation/pipe)"
+ },
+ {
+  "key": "C22|automation/pipe|toolkit/xre/nsWindowsWMain.cpp|int wmain(int argc, WCHAR** argv) {|3901ca3835d9",
+  "rule": "C22",
+  "folder": "automation/pipe",
+  "file": "toolkit/xre/nsWindowsWMain.cpp",
+  "text": "StealthJugglerPipeStdio(argc, argv); // STEALTH-HOOK(automation/pipe)"
+ },
+ {
+  "key": "C22|automation/window-size|toolkit/components/windowwatcher/nsWindowWatcher.cpp|uint32_t nsWindowWatcher::CalculateChromeFlagsForContent(|833ad5eeebb2",
+  "rule": "C22",
+  "folder": "automation/window-size",
+  "file": "toolkit/components/windowwatcher/nsWindowWatcher.cpp",
+  "text": "return *aIsPopupRequested ? mozilla::JugglerPopupChromeFlags(aFeatures, nsIWebBrowserChrome::CHROME_MINIMAL_POPUP) // ST"
+ },
+ {
+  "key": "C22|fingerprint/audio/context-values|dom/media/CubebUtils.cpp|uint32_t MaxNumberOfChannels() {|15e460a6e1c0",
+  "rule": "C22",
+  "folder": "fingerprint/audio/context-values",
+  "file": "dom/media/CubebUtils.cpp",
+  "text": "if (uint32_t stealth; StealthAudioMaxChannelCount(&stealth)) return stealth; // STEALTH-HOOK(fingerprint/audio/context-v"
+ },
+ {
+  "key": "C22|fingerprint/audio/context-values|dom/media/GraphDriver.cpp|TimeDuration AudioCallbackDriver::AudioOutputLatency() {|d50f43084627",
+  "rule": "C22",
+  "folder": "fingerprint/audio/context-values",
+  "file": "dom/media/GraphDriver.cpp",
+  "text": "if (TimeDuration stealth; StealthAudioOutputLatency(IsStarted(), rv, mAudioStreamState, mFallbackDriverState, &stealth))"
+ },
+ {
+  "key": "C22|fingerprint/audio/silent-output|dom/media/CubebUtils.cpp|RefPtr<CubebHandle> GetCubebUnlocked() {|0fdd1473347f",
+  "rule": "C22",
+  "folder": "fingerprint/audio/silent-output",
+  "file": "dom/media/CubebUtils.cpp",
+  "text": "StealthSilentCubeb(sCubebHandle, sCubebState, CubebState::Initialized); // STEALTH-HOOK(fingerprint/audio/silent-output)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/bundle|gfx/2d/ScaledFontDWrite.cpp|bool UnscaledFontDWrite::GetFontDescriptor(FontDescriptorOutput aCb,|46b71326e0ee",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/bundle",
+  "file": "gfx/2d/ScaledFontDWrite.cpp",
+  "text": "if (StealthGetSeededDescriptor(aCb, aBaton)) return true; // STEALTH-HOOK(fingerprint/fonts/bundle)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/bundle|gfx/thebes/gfxFontUtils.cpp|TableDirEntry* gfxFontUtils::FindTableDirEntry(const void* aFontData,|d20379f6adfc",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/bundle",
+  "file": "gfx/thebes/gfxFontUtils.cpp",
+  "text": "const SFNTHeader* header = StealthSfntHeader(reinterpret_cast<const SFNTHeader*>(aFontData)); // STEALTH-HOOK(fingerprin"
+ },
+ {
+  "key": "C22|fingerprint/fonts/bundle|gfx/thebes/gfxTextRun.cpp|already_AddRefed<gfxFont> gfxFontGroup::FindFallbackFaceForChar(|c2a8ca08c23c",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/bundle",
+  "file": "gfx/thebes/gfxTextRun.cpp",
+  "text": "StealthFallbackMayDefer(StaticPrefs::gfx_font_rendering_fallback_async()) && // STEALTH-HOOK(fingerprint/fonts/bundle)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/2d/Factory.cpp|already_AddRefed<UnscaledFont> Factory::CreateUnscaledFontFromFontDescriptor(|828b6901447f",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/2d/Factory.cpp",
+  "text": "if (StealthIsBundleFontFile(aData, aDataLength, aIndex)) return StealthBundleUnscaledFont(aData, aDataLength, aIndex); /"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxDWriteFontList.cpp|already_AddRefed<gfxFontEntry> gfxDWriteFontList::CreateFontEntry(|2fbb300c291b",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "text": "if (gfxPlatformFontList::StealthBundleOnly()) return CreateStealthBundleFontEntry(aFace, aFamily); // STEALTH-HOOK(finge"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxDWriteFontList.cpp|bool gfxDWriteFontList::ReadFaceNames(const fontlist::Family* aFamily,|76246f6d6bd1",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "text": "if (gfxPlatformFontList::StealthBundleOnly()) return gfxPlatformFontList::ReadFaceNames(aFamily, aFace, aPSName, aFullNa"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxDWriteFontList.cpp|gfxDWriteFontList::CreateBundledFontsCollection(IDWriteFactory* aFactory) {|d453624a5333",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "text": "if (StealthSkipsBundledCollection(this)) return nullptr; // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxDWriteFontList.cpp|gfxFont* gfxDWriteFontEntry::CreateFontInstance(|30dbed305b0e",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "text": "StealthWithBundlePath(mBundleFilePath, new UnscaledFontDWrite(fontFace, !mIsDataUserFont ? mFont : nullptr)); // STEALTH"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxDWriteFontList.cpp|nsresult gfxDWriteFontEntry::CreateFontFace(|68d7680dcb1e",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "text": "mFaceType, 1, &fontFile, StealthFaceIndex(mBundleFaceIndex, 0), DWRITE_FONT_SIMULATIONS_NONE, // STEALTH-HOOK(fingerprin"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxDWriteFontList.cpp|nsresult gfxDWriteFontEntry::ReadCMAP(FontInfoData* aFontInfoData) {|d8611bd05012",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "text": "if (StealthPublishCharacterMap(this, !IsUserFont()) && mShmemFace) { // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxDWriteFontList.cpp|nsresult gfxDWriteFontList::GetFontSubstitutes() {|718997835179",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "text": "if (StealthSkipsHostSubstitutes(this)) return NS_OK; // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxDWriteFontList.cpp|nsresult gfxDWriteFontList::InitFontListForPlatform() {|5534f55ad9ac",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "text": "if (StealthNoFontsFound(this, mFontFamilies.Count() == kBundledCount)) { // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxDWriteFontList.cpp|void gfxDWriteFontList::GetDirectWriteSubstitutes() {|869a1f549404",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "text": "if (StealthSkipsHostSubstitutes(this)) return; // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxDWriteFontList.cpp|void gfxDWriteFontList::GetFacesInitDataForFamily(|f8da171b74f2",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "text": "if (StealthFacesForFamily(this, aFamily, aFaces)) return; // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxDWriteFontList.cpp|void gfxDWriteFontList::GetFontsFromCollection(|e7de03a3064d",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "text": "if (StealthSkipsHostCollection(this, aCollection, mSystemFonts)) return; // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxDWriteFontList.cpp|void gfxDWriteFontList::InitSharedFontListForPlatform() {|ea045666b9af",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "text": "if (StealthBundledFontsApply(this, mBundledFonts)) { // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxDWriteFontList.cpp|void gfxDWriteFontList::InitSharedFontListForPlatform() {|ffcb65a8897e",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "text": "StealthAppendFamiliesFromCollection(mSystemFonts, families, &forceClassicFams); // STEALTH-HOOK(fingerprint/fonts/font-l"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxDWriteFontList.cpp|void gfxDWriteFontList::ReadFaceNamesForFamily(|5682fb3a9f60",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "text": "if (gfxPlatformFontList::StealthBundleOnly()) return gfxPlatformFontList::ReadFaceNamesForFamily(aFamily, aNeedFullnameP"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxFcPlatformFontList.cpp|FontFamily gfxFcPlatformFontList::GetDefaultFontForPlatform(|e10c877e557b",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxFcPlatformFontList.cpp",
+  "text": "if (gfxPlatformFontList::StealthBundleOnly()) return StealthDefaultFontForPlatform(this, aFontVisibilityProvider); // ST"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxFcPlatformFontList.cpp|already_AddRefed<gfxFontEntry> gfxFcPlatformFontList::CreateFontEntry(|eef6053d1fe2",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxFcPlatformFontList.cpp",
+  "text": "if (gfxPlatformFontList::StealthBundleOnly()) return StealthCreateBundleFontEntry(this, aFace, aFamily); // STEALTH-HOOK"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxFcPlatformFontList.cpp|bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(|00534e6acd2f",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxFcPlatformFontList.cpp",
+  "text": "if (gfxPlatformFontList::StealthBundleOnly()) return gfxPlatformFontList::FindAndAddFamiliesLocked(aFontVisibilityProvid"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxFcPlatformFontList.cpp|bool gfxFcPlatformFontList::UpdateSystemFontOptions() {|518251e5d3e5",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxFcPlatformFontList.cpp",
+  "text": "if (gfxPlatformFontList::StealthBundleOnly()) return StealthUpdateSystemFontOptions(this); // STEALTH-HOOK(fingerprint/f"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxFcPlatformFontList.cpp|nsresult gfxFcPlatformFontList::InitFontListForPlatform() {|c645ce1eb561",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxFcPlatformFontList.cpp",
+  "text": "if (StealthSkipsSystemFontSet(this)) return NS_OK; // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxFcPlatformFontList.cpp|nsresult gfxFontconfigFontEntry::ReadCMAP(FontInfoData* aFontInfoData) {|d8611bd05012",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxFcPlatformFontList.cpp",
+  "text": "if (StealthPublishCharacterMap(this, !IsUserFont()) && mShmemFace) { // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxFcPlatformFontList.cpp|void gfxFcPlatformFontList::AddGenericFonts(|acce8dd129cb",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxFcPlatformFontList.cpp",
+  "text": "if (StealthUsePrefFontList(this, usePrefFontList)) { // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxFcPlatformFontList.cpp|void gfxFcPlatformFontList::AddPatternToFontList(|157b2c22421e",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxFcPlatformFontList.cpp",
+  "text": "if (StealthDropPatternWithoutFamily(aFontFamily)) return; // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxFcPlatformFontList.cpp|void gfxFcPlatformFontList::InitSharedFontListForPlatform() {|51deecdbe650",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxFcPlatformFontList.cpp",
+  "text": "if (StealthPopulateSharedList(this)) return; // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxPlatformFontList.cpp|already_AddRefed<gfxFont> gfxPlatformFontList::CommonFontFallback(|ae4683f742a1",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxPlatformFontList.cpp",
+  "text": "StealthReplaceCommonFallbackFonts(this, aCh, aRunScript, aPresentation, defaultFallbacks); // STEALTH-HOOK(fingerprint/f"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxPlatformFontList.cpp|already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(|8830627604dd",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxPlatformFontList.cpp",
+  "text": "bool useCmaps = StealthUseCmaps(this, IsFontFamilyWhitelistActive()) || // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxPlatformFontList.cpp|already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(|a80a311667ce",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxPlatformFontList.cpp",
+  "text": "StealthMayDeferCmapLoading(this, StaticPrefs::gfx_font_rendering_fallback_async()) && // STEALTH-HOOK(fingerprint/fonts/"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxPlatformFontList.cpp|bool gfxPlatformFontList::FindAndAddFamiliesLocked(|24ad941dc30f",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxPlatformFontList.cpp",
+  "text": "StealthApplyAlias(this, key); // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxPlatformFontList.cpp|bool gfxPlatformFontList::InitializeFamily(fontlist::Family* aFamily,|ee1a4e2fb649",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxPlatformFontList.cpp",
+  "text": "StealthLoadMissingCharacterMaps(list, aFamily, aLoadCmaps); // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxPlatformFontList.cpp|gfxPlatformFontList::MemoryReporter::CollectReports(|9f6e1b20f9e8",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxPlatformFontList.cpp",
+  "text": "StealthReportBundleFiles(aHandleReport, aData); // STEALTH-HOOK(fingerprint/fonts/font-list)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxPlatformFontList.h|class gfxPlatformFontList : public gfxFontInfoLoader {|050ff68a72af",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxPlatformFontList.h",
+  "text": "if (gfxPlatformFontList::StealthBundleOnly()) return StealthReadFaceNames(aFamily, aFace, aPSName, aFullName); // STEALT"
+ },
+ {
+  "key": "C22|fingerprint/fonts/font-list|gfx/thebes/gfxPlatformFontList.h|class gfxPlatformFontList : public gfxFontInfoLoader {|bfd58f6723b2",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/font-list",
+  "file": "gfx/thebes/gfxPlatformFontList.h",
+  "text": "virtual void ReadFaceNamesForFamily_Mozilla(mozilla::fontlist::Family* aFamily, // STEALTH-HOOK(fingerprint/fonts/font-l"
+ },
+ {
+  "key": "C22|fingerprint/fonts/idwr|modules/libpref/Preferences.cpp|already_AddRefed<Preferences> Preferences::GetInstanceForService() {|0d04d168c7c5",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/idwr",
+  "file": "modules/libpref/Preferences.cpp",
+  "text": "mozilla::StealthBindMath(); // STEALTH-HOOK(fingerprint/fonts/idwr)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/idwr|modules/libpref/Preferences.cpp|void Preferences::InitializeUserPrefs() {|0d04d168c7c5",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/idwr",
+  "file": "modules/libpref/Preferences.cpp",
+  "text": "mozilla::StealthBindMath(); // STEALTH-HOOK(fingerprint/fonts/idwr)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/idwr|modules/libpref/init/StaticPrefList.yaml||ce09878d79c1",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/idwr",
+  "file": "modules/libpref/init/StaticPrefList.yaml",
+  "text": "value: false # STEALTH-HOOK(fingerprint/fonts/idwr)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/metrics|gfx/skia/skia/src/core/SkScalerContext.cpp|void SkScalerContext::getImage(const SkGlyph& origGlyph) {|ebdce6e0f3c9",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/metrics",
+  "file": "gfx/skia/skia/src/core/SkScalerContext.cpp",
+  "text": "mozilla::gfx::StealthQuantiseGlyphCoverage(*unfilteredGlyph); // STEALTH-HOOK(fingerprint/fonts/metrics)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/metrics|gfx/thebes/gfxDWriteFonts.cpp|static BYTE GetSystemTextQuality() {|dc6c08f9249e",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/metrics",
+  "file": "gfx/thebes/gfxDWriteFonts.cpp",
+  "text": "if (StealthTextQualityDeclared()) return StealthDeclaredTextQuality(); // STEALTH-HOOK(fingerprint/fonts/metrics)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/metrics|gfx/thebes/gfxDWriteFonts.cpp|void gfxDWriteFont::UpdateClearTypeVars() {|46f74a0e48a6",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/metrics",
+  "file": "gfx/thebes/gfxDWriteFonts.cpp",
+  "text": "if (StealthClearTypeParamsApply(gfxVars::SystemTextQuality() == CLEARTYPE_QUALITY)) { // STEALTH-HOOK(fingerprint/fonts/"
+ },
+ {
+  "key": "C22|fingerprint/fonts/metrics|gfx/thebes/gfxDWriteFonts.cpp|void gfxDWriteFont::UpdateClearTypeVars() {|c2a9a144288a",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/metrics",
+  "file": "gfx/thebes/gfxDWriteFonts.cpp",
+  "text": "HRESULT hr = StealthDWriteFactory(Factory::GetDWriteFactory())->CreateRenderingParams( // STEALTH-HOOK(fingerprint/fonts"
+ },
+ {
+  "key": "C22|fingerprint/fonts/metrics|gfx/thebes/gfxFT2FontBase.cpp|bool gfxFT2FontBase::GetGlyphBounds(uint16_t aGID, gfxRect* aBounds,|c6fc2c5b8b23",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/metrics",
+  "file": "gfx/thebes/gfxFT2FontBase.cpp",
+  "text": "if (StealthDesignGlyphBounds(*this, aGID, aBounds)) return true; // STEALTH-HOOK(fingerprint/fonts/metrics)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/metrics|gfx/thebes/gfxFT2FontBase.cpp|void gfxFT2FontBase::InitExtraMetrics(gfxFloat aEmHeight,|7465f7cae77b",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/metrics",
+  "file": "gfx/thebes/gfxFT2FontBase.cpp",
+  "text": "StealthDWriteAveCharWidth(*this, mMetrics); // STEALTH-HOOK(fingerprint/fonts/metrics)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/metrics|gfx/thebes/gfxFT2FontBase.cpp|void gfxFT2FontBase::InitExtraMetrics(gfxFloat aEmHeight,|e9d917dcda04",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/metrics",
+  "file": "gfx/thebes/gfxFT2FontBase.cpp",
+  "text": "StealthDWriteVerticalMetrics(*this, mMetrics); // STEALTH-HOOK(fingerprint/fonts/metrics)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/metrics|gfx/thebes/gfxFont.cpp|void gfxFont::SanitizeMetrics(bool aIsBadUnderlineFont) {|331f8c02a6e4",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/metrics",
+  "file": "gfx/thebes/gfxFont.cpp",
+  "text": "StealthImposeBundleVMetrics(mFontEntry, GetAdjustedSize(), &mMetrics); // STEALTH-HOOK(fingerprint/fonts/metrics)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/synthetic-bold|gfx/2d/ScaledFontFontconfig.cpp|ScaledFontFontconfig::InstanceData::InstanceData(FcPattern* aPattern)|0a0bbacf4d63",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/synthetic-bold",
+  "file": "gfx/2d/ScaledFontFontconfig.cpp",
+  "text": "mFlags = StealthMultistrikeBoldFlags(aPattern, mFlags, AUTOHINT); // STEALTH-HOOK(fingerprint/fonts/synthetic-bold)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/synthetic-bold|gfx/2d/ScaledFontFontconfig.cpp|bool ScaledFontFontconfig::GetWRFontInstanceOptions(|ce41b7b2908c",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/synthetic-bold",
+  "file": "gfx/2d/ScaledFontFontconfig.cpp",
+  "text": "StealthAddMultistrikeBold(mInstanceData.mFlags, wr::FontInstanceFlags::SYNTHETIC_BOLD, &options.flags); // STEALTH-HOOK("
+ },
+ {
+  "key": "C22|fingerprint/fonts/synthetic-bold|gfx/thebes/gfxFT2FontBase.cpp|void gfxFT2FontBase::InitExtraMetrics(gfxFloat aEmHeight,|a234c2294457",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/synthetic-bold",
+  "file": "gfx/thebes/gfxFT2FontBase.cpp",
+  "text": "StealthSyntheticBoldMetrics(*this, mMetrics); // STEALTH-HOOK(fingerprint/fonts/synthetic-bold)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/synthetic-bold|gfx/thebes/gfxFcPlatformFontList.cpp|gfxFont* gfxFontconfigFontEntry::CreateFontInstance(|727806355803",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/synthetic-bold",
+  "file": "gfx/thebes/gfxFcPlatformFontList.cpp",
+  "text": "StealthDeclareSyntheticBold(renderPattern, this, aFontStyle); // STEALTH-HOOK(fingerprint/fonts/synthetic-bold)"
+ },
+ {
+  "key": "C22|fingerprint/fonts/synthetic-bold|gfx/thebes/gfxFcPlatformFontList.cpp|gfxFontconfigFont::gfxFontconfigFont(|743024ea28a4",
+  "rule": "C22",
+  "folder": "fingerprint/fonts/synthetic-bold",
+  "file": "gfx/thebes/gfxFcPlatformFontList.cpp",
+  "text": "mApplySyntheticBold = mozilla::gfx::StealthMultistrikeBoldApplied(aPattern, mApplySyntheticBold); // STEALTH-HOOK(finger"
+ },
+ {
+  "key": "C22|fingerprint/geolocation/no-host-provider|dom/geolocation/GeolocationSystemWin.cpp|SystemGeolocationPermissionBehavior GetGeolocationPermissionBehavior() {|22f28d48755c",
+  "rule": "C22",
+  "folder": "fingerprint/geolocation/no-host-provider",
+  "file": "dom/geolocation/GeolocationSystemWin.cpp",
+  "text": "if (StealthSystemLocationDeclaredOn()) return SystemGeolocationPermissionBehavior::NoPrompt; // STEALTH-HOOK(fingerprint"
+ },
+ {
+  "key": "C22|fingerprint/geolocation/no-host-provider|dom/permission/PermissionObserver.cpp|void PermissionObserver::EnsureMonitoringInParent(PermissionName aName) {|1f1885f06765",
+  "rule": "C22",
+  "folder": "fingerprint/geolocation/no-host-provider",
+  "file": "dom/permission/PermissionObserver.cpp",
+  "text": "if (StealthSkipsPermissionMonitor(aName)) return; // STEALTH-HOOK(fingerprint/geolocation/no-host-provider)"
+ },
+ {
+  "key": "C22|fingerprint/geolocation/no-host-provider|modules/libpref/init/all.js|pref(\"network.tcp.keepalive.idle_time\", 600); // seconds; 10 mins|a1c2cf322755",
+  "rule": "C22",
+  "folder": "fingerprint/geolocation/no-host-provider",
+  "file": "modules/libpref/init/all.js",
+  "text": "pref(\"geo.provider.network.url\", \"\"); // STEALTH-HOOK(fingerprint/geolocation/no-host-provider)"
+ },
+ {
+  "key": "C22|fingerprint/geolocation/no-host-provider|toolkit/components/geolocation/GeolocationService.cpp|nsresult GeolocationService::Init() {|b2cd25619b66",
+  "rule": "C22",
+  "folder": "fingerprint/geolocation/no-host-provider",
+  "file": "toolkit/components/geolocation/GeolocationService.cpp",
+  "text": "if (StealthSelectGeolocationProvider(mProvider)) return NS_OK; // STEALTH-HOOK(fingerprint/geolocation/no-host-provider)"
+ },
+ {
+  "key": "C22|fingerprint/hardware/concurrency|dom/workers/RuntimeService.cpp|uint32_t RuntimeService::ClampedHardwareConcurrency(bool aRFPHardcoded,|87a872705a0c",
+  "rule": "C22",
+  "folder": "fingerprint/hardware/concurrency",
+  "file": "dom/workers/RuntimeService.cpp",
+  "text": "if (uint32_t stealth; StealthClampedHardwareConcurrency(&stealth)) return stealth; // STEALTH-HOOK(fingerprint/hardware/"
+ },
+ {
+  "key": "C22|fingerprint/input/event-birth|dom/base/TextInputProcessor.cpp|TextInputProcessor::CommitCompositionWith(const nsAString& aCommitString,|d30c37c1212a",
+  "rule": "C22",
+  "folder": "fingerprint/input/event-birth",
+  "file": "dom/base/TextInputProcessor.cpp",
+  "text": "StealthKeyBirthScope stealthBirth(mStealthKeyBirth); // STEALTH-HOOK(fingerprint/input/event-birth)"
+ },
+ {
+  "key": "C22|fingerprint/input/event-birth|dom/base/TextInputProcessor.cpp|TextInputProcessor::Keydown(Event* aDOMKeyEvent, uint32_t aKeyFlags,|d30c37c1212a",
+  "rule": "C22",
+  "folder": "fingerprint/input/event-birth",
+  "file": "dom/base/TextInputProcessor.cpp",
+  "text": "StealthKeyBirthScope stealthBirth(mStealthKeyBirth); // STEALTH-HOOK(fingerprint/input/event-birth)"
+ },
+ {
+  "key": "C22|fingerprint/input/event-birth|dom/base/TextInputProcessor.cpp|TextInputProcessor::Keyup(Event* aDOMKeyEvent, uint32_t aKeyFlags,|d30c37c1212a",
+  "rule": "C22",
+  "folder": "fingerprint/input/event-birth",
+  "file": "dom/base/TextInputProcessor.cpp",
+  "text": "StealthKeyBirthScope stealthBirth(mStealthKeyBirth); // STEALTH-HOOK(fingerprint/input/event-birth)"
+ },
+ {
+  "key": "C22|fingerprint/input/event-birth|dom/base/TextInputProcessor.cpp|nsresult TextInputProcessor::CommitCompositionInternal(|cd202cf2ccc6",
+  "rule": "C22",
+  "folder": "fingerprint/input/event-birth",
+  "file": "dom/base/TextInputProcessor.cpp",
+  "text": "rv = kungFuDeathGrip->CommitComposition(status, aCommitString, StealthKeyBirthScope::StealthEventTime()); // STEALTH-HOO"
+ },
+ {
+  "key": "C22|fingerprint/input/event-birth|dom/base/TextInputProcessor.cpp|nsresult TextInputProcessor::KeydownInternal(|7d462bf3b8d6",
+  "rule": "C22",
+  "folder": "fingerprint/input/event-birth",
+  "file": "dom/base/TextInputProcessor.cpp",
+  "text": "StealthKeyBirthScope::Stamp(keyEvent); // STEALTH-HOOK(fingerprint/input/event-birth)"
+ },
+ {
+  "key": "C22|fingerprint/input/event-birth|dom/base/TextInputProcessor.cpp|nsresult TextInputProcessor::KeyupInternal(|7d462bf3b8d6",
+  "rule": "C22",
+  "folder": "fingerprint/input/event-birth",
+  "file": "dom/base/TextInputProcessor.cpp",
+  "text": "StealthKeyBirthScope::Stamp(keyEvent); // STEALTH-HOOK(fingerprint/input/event-birth)"
+ },
+ {
+  "key": "C22|fingerprint/input/host-pointer|widget/gtk/nsWindow.cpp|void nsWindow::OnEnterNotifyEvent(GdkEventCrossing* aEvent) {|c5fa2946b310",
+  "rule": "C22",
+  "folder": "fingerprint/input/host-pointer",
+  "file": "widget/gtk/nsWindow.cpp",
+  "text": "if (StealthIgnoresHostPointer()) return; // STEALTH-HOOK(fingerprint/input/host-pointer)"
+ },
+ {
+  "key": "C22|fingerprint/input/host-pointer|widget/gtk/nsWindow.cpp|void nsWindow::OnLeaveNotifyEvent(GdkEventCrossing* aEvent) {|c5fa2946b310",
+  "rule": "C22",
+  "folder": "fingerprint/input/host-pointer",
+  "file": "widget/gtk/nsWindow.cpp",
+  "text": "if (StealthIgnoresHostPointer()) return; // STEALTH-HOOK(fingerprint/input/host-pointer)"
+ },
+ {
+  "key": "C22|fingerprint/input/host-pointer|widget/gtk/nsWindow.cpp|void nsWindow::OnMotionNotifyEvent(GdkEventMotion* aEvent) {|c5fa2946b310",
+  "rule": "C22",
+  "folder": "fingerprint/input/host-pointer",
+  "file": "widget/gtk/nsWindow.cpp",
+  "text": "if (StealthIgnoresHostPointer()) return; // STEALTH-HOOK(fingerprint/input/host-pointer)"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/branding|chrome/nsChromeRegistry.cpp|nsChromeRegistry::ConvertChromeURL(nsIURI* aChromeURI, nsIURI** aResult) {|33cfbc05e5e5",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/branding",
+  "file": "chrome/nsChromeRegistry.cpp",
+  "text": "return mozilla::net::StealthBrandingChromeURL(NS_NewURI(aResult, path, nullptr, baseURI), aResult); // STEALTH-HOOK(fing"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/branding|chrome/nsChromeRegistryChrome.cpp|void nsChromeRegistryChrome::ManifestContent(ManifestProcessingContext& cx,|0a5d956ae526",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/branding",
+  "file": "chrome/nsChromeRegistryChrome.cpp",
+  "text": "mozilla::net::StealthBrandingRegisterPackage(packageName, entry->baseURI); // STEALTH-HOOK(fingerprint/js-surface/brandi"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/branding|chrome/nsChromeRegistryContent.cpp|void nsChromeRegistryContent::RegisterPackage(const ChromePackage& aPackage) {|ba166e20f0ac",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/branding",
+  "file": "chrome/nsChromeRegistryContent.cpp",
+  "text": "mozilla::net::StealthBrandingRegisterPackage(aPackage.package, content); // STEALTH-HOOK(fingerprint/js-surface/branding"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/branding|netwerk/protocol/res/SubstitutingProtocolHandler.cpp|nsresult SubstitutingProtocolHandler::HasSubstitution(|51fa61182bdb",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/branding",
+  "file": "netwerk/protocol/res/SubstitutingProtocolHandler.cpp",
+  "text": "nsresult SubstitutingProtocolHandler::ResolveURI_Mozilla(nsIURI* uri, // STEALTH-HOOK(fingerprint/js-surface/branding)"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/branding|netwerk/protocol/res/SubstitutingProtocolHandler.h|class SubstitutingProtocolHandler {|18f8260cbdf1",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/branding",
+  "file": "netwerk/protocol/res/SubstitutingProtocolHandler.h",
+  "text": "nsresult ResolveURI_Mozilla(nsIURI* aResURI, nsACString& aResult); // STEALTH-HOOK(fingerprint/js-surface/branding)"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/branding|security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp|void SandboxBrokerPolicyFactory::InitContentPolicy() {|8be4bc7b2abf",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/branding",
+  "file": "security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp",
+  "text": "StealthBrandingAddReadRule(policy); // STEALTH-HOOK(fingerprint/js-surface/branding)"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/branding|security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp|void SandboxBroker::SetSecurityLevelForContentProcess(int32_t aSandboxLevel,|c10e95063bf4",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/branding",
+  "file": "security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp",
+  "text": "StealthBrandingAddReadRule(config); // STEALTH-HOOK(fingerprint/js-surface/branding)"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/clipboard-html|widget/gtk/nsClipboard.cpp|nsClipboard::GetNativeClipboardData(const nsACString& aFlavor,|bbf860dcb5bf",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/clipboard-html",
+  "file": "widget/gtk/nsClipboard.cpp",
+  "text": "if (nsCOMPtr<nsISupports> rv; mozilla::widget::StealthReadNativeHTML(mContext.get(), aFlavor, aWhichClipboard, &rv)) ret"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/clipboard-html|widget/gtk/nsClipboard.cpp|static bool FlavorMatchesTarget(const nsACString& aFlavor, GdkAtom aTarget) {|bac41c4256fe",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/clipboard-html",
+  "file": "widget/gtk/nsClipboard.cpp",
+  "text": "if (mozilla::widget::StealthTargetGivesNativeHTML(aFlavor, aTarget)) return true; // STEALTH-HOOK(fingerprint/js-surface"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/clipboard-html|widget/gtk/nsClipboard.cpp|void nsClipboard::SelectionGetEvent(GtkClipboard* aClipboard,|1c3d613c72a5",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/clipboard-html",
+  "file": "widget/gtk/nsClipboard.cpp",
+  "text": "AppendUTF16toUTF8(mozilla::widget::StealthWrappedHTMLFragment(ucs2string), html); // STEALTH-HOOK(fingerprint/js-surface"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/clipboard-html|widget/gtk/nsGtkHtmlUtils.cpp|bool DecodeHTMLData(Span<const char> aData, nsString& aOutDecoded) {|b5eaeefcb674",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/clipboard-html",
+  "file": "widget/gtk/nsGtkHtmlUtils.cpp",
+  "text": "return mozilla::widget::StealthCFHTMLLineBreaks(aOutDecoded, NS_SUCCEEDED(rv)); // STEALTH-HOOK(fingerprint/js-surface/c"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/debugger|devtools/server/actors/thread.js|class ThreadActor extends Actor {|cf3fa35a9e3e",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/debugger",
+  "file": "devtools/server/actors/thread.js",
+  "text": "if (Services.prefs.getBoolPref(\"zoom.stealth.debugger.force_detach\", false)) return; // STEALTH-HOOK(fingerprint/js-surf"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/gzip-os-code|third_party/rust/zlib-rs/src/c_api.rs|impl gz_header {|5b6858fb0f12",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/gzip-os-code",
+  "file": "third_party/rust/zlib-rs/src/c_api.rs",
+  "text": "10 // STEALTH-HOOK(fingerprint/js-surface/gzip-os-code)"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/line-endings|dom/serializers/nsPlainTextSerializer.cpp|static void DetermineLineBreak(const int32_t aFlags, nsAString& aLineBreak) {|aec77b5c2eb6",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/line-endings",
+  "file": "dom/serializers/nsPlainTextSerializer.cpp",
+  "text": "aLineBreak.AssignLiteral(STEALTH_NATIVE_ULINEBREAK); // STEALTH-HOOK(fingerprint/js-surface/line-endings)"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/line-endings|dom/serializers/nsXMLContentSerializer.cpp|nsXMLContentSerializer::Init(uint32_t aFlags, uint32_t aWrapColumn,|ddcad644633a",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/line-endings",
+  "file": "dom/serializers/nsXMLContentSerializer.cpp",
+  "text": "mLineBreak.AssignLiteral(STEALTH_NATIVE_LINEBREAK); // STEALTH-HOOK(fingerprint/js-surface/line-endings)"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/opfs-names|dom/fs/shared/FileSystemHelpers.cpp|bool IsValidName(const mozilla::dom::fs::Name& aName) {|c1ec4202dc4e",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/opfs-names",
+  "file": "dom/fs/shared/FileSystemHelpers.cpp",
+  "text": "if (StealthIsReservedName(aName)) return false; // STEALTH-HOOK(fingerprint/js-surface/opfs-names)"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/stack-frames|js/src/vm/ErrorObject.cpp|bool js::ErrorObject::getStack_impl(JSContext* cx, const CallArgs& args) {|9436773a0a8b",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/stack-frames",
+  "file": "js/src/vm/ErrorObject.cpp",
+  "text": "JSPrincipals* principals = StealthObserverPrincipals(cx, obj->as<ErrorObject>().realm())->principals(); // STEALTH-HOOK("
+ },
+ {
+  "key": "C22|fingerprint/js-surface/stack-frames|js/src/vm/FrameIter.cpp|bool FrameIter::principalsSubsumeFrame() const {|fda269b98cfc",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/stack-frames",
+  "file": "js/src/vm/FrameIter.cpp",
+  "text": "return subsumes(data_.principals_, StealthTagPrincipals(realm())->principals()); // STEALTH-HOOK(fingerprint/js-surface/"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/stack-frames|js/src/vm/JSFunction.cpp|static bool CallerGetterImpl(JSContext* cx, const CallArgs& args) {|cf7556aed882",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/stack-frames",
+  "file": "js/src/vm/JSFunction.cpp",
+  "text": "JSObject* callerObj = StealthCallerSeenBy(cx, CheckedUnwrapStatic(caller)); // STEALTH-HOOK(fingerprint/js-surface/stack"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/stack-frames|js/src/vm/SavedStacks.cpp|JS_PUBLIC_API bool BuildStackString(JSContext* cx, JSPrincipals* principals,|05ce52ce78bd",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/stack-frames",
+  "file": "js/src/vm/SavedStacks.cpp",
+  "text": "roots, StealthUnwrapVisibleFrame(cx, principals, stack, // STEALTH-HOOK(fingerprint/js-surface/stack-frames)"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/stack-frames|js/src/vm/SavedStacks.cpp|JS_PUBLIC_API bool BuildStackString(JSContext* cx, JSPrincipals* principals,|129f079b64e6",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/stack-frames",
+  "file": "js/src/vm/SavedStacks.cpp",
+  "text": "nextFrame = StealthFirstVisibleFrame(cx, principals, parent, // STEALTH-HOOK(fingerprint/js-surface/stack-frames)"
+ },
+ {
+  "key": "C22|fingerprint/js-surface/stack-frames|js/src/vm/SavedStacks.cpp|bool SavedStacks::insertFrames(JSContext* cx, MutableHandle<SavedFrame*> frame,|ff8d07827d15",
+  "rule": "C22",
+  "folder": "fingerprint/js-surface/stack-frames",
+  "file": "js/src/vm/SavedStacks.cpp",
+  "text": "auto principals = StealthTagPrincipals(iter.realm())->principals(); // STEALTH-HOOK(fingerprint/js-surface/stack-frames)"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/language|dom/base/nsGlobalWindowInner.cpp|nsresult nsGlobalWindowInner::Observe(nsISupports* aSubject, const char* aTopic,|8736f219a93b",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/language",
+  "file": "dom/base/nsGlobalWindowInner.cpp",
+  "text": "if (StealthPrefLanguageEventIsTheFields(this, !IsCurrentInnerWindow())) { // STEALTH-HOOK(fingerprint/locale-time/langua"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/language|intl/locale/nsLanguageAtomService.cpp|nsAtom* nsLanguageAtomService::GetLocaleLanguage() {|10ebe0834fb7",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/language",
+  "file": "intl/locale/nsLanguageAtomService.cpp",
+  "text": "if (nsAtom* worker = intl::WorkerLocaleLanguage()) return worker; // STEALTH-HOOK(fingerprint/locale-time/language)"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/session-declaration|intl/locale/OSPreferences.cpp|OSPreferences::GetSystemLocale(nsACString& aRetVal) {|1a3bbf12c8f7",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/session-declaration",
+  "file": "intl/locale/OSPreferences.cpp",
+  "text": "if (SessionSystemLocale(aRetVal)) return NS_OK; // STEALTH-HOOK(fingerprint/locale-time/session-declaration)"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/session-declaration|intl/locale/OSPreferences.cpp|OSPreferences::GetSystemLocales(nsTArray<nsCString>& aRetVal) {|d4144b2c176e",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/session-declaration",
+  "file": "intl/locale/OSPreferences.cpp",
+  "text": "if (SessionSystemLocales(aRetVal)) return NS_OK; // STEALTH-HOOK(fingerprint/locale-time/session-declaration)"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/timezone|docshell/base/BrowsingContext.cpp|void BrowsingContext::Attach(bool aFromIPC, ContentParent* aOriginProcess) {|4eaa3702a13d",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/timezone",
+  "file": "docshell/base/BrowsingContext.cpp",
+  "text": "SeedDeclaredTimezoneAndLanguage(this); // STEALTH-HOOK(fingerprint/locale-time/timezone)"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/timezone|docshell/base/BrowsingContext.cpp|void BrowsingContext::DidSet(FieldIndex<IDX_LanguageOverride>,|aba914e1d99d",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/timezone",
+  "file": "docshell/base/BrowsingContext.cpp",
+  "text": "const nsCString& languageOverride = StealthLanguageOrSession(GetLanguageOverride()); // STEALTH-HOOK(fingerprint/locale-"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/timezone|docshell/base/BrowsingContext.cpp|void BrowsingContext::DidSet(FieldIndex<IDX_LanguageOverride>,|e32bbae67cdc",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/timezone",
+  "file": "docshell/base/BrowsingContext.cpp",
+  "text": "StealthSetRealmLocaleOverride( // STEALTH-HOOK(fingerprint/locale-time/timezone)"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/timezone|docshell/base/BrowsingContext.cpp|void BrowsingContext::DidSet(FieldIndex<IDX_TimezoneOverride>,|f486704e8297",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/timezone",
+  "file": "docshell/base/BrowsingContext.cpp",
+  "text": "const nsString& timezoneOverride = StealthTimezoneOrSession(GetTimezoneOverride()); // STEALTH-HOOK(fingerprint/locale-t"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/timezone|dom/base/Document.cpp|static void GetFormattedTimeString(PRTime aTime, bool aUniversal,|dce7e5060988",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/timezone",
+  "file": "dom/base/Document.cpp",
+  "text": "StealthExplodeTime(aTime, aUniversal ? PR_GMTParameters : PR_LocalTimeParameters, // STEALTH-HOOK(fingerprint/locale-tim"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/timezone|dom/base/Document.cpp|void Document::GetLastModified(nsAString& aLastModified) const {|0c3f9ffd435e",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/timezone",
+  "file": "dom/base/Document.cpp",
+  "text": "StealthTimeDocumentScope stealthTimeDocument(this); // STEALTH-HOOK(fingerprint/locale-time/timezone)"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/timezone|dom/base/Document.cpp|void Document::RecomputeLanguageFromCharset() {|ccf2efa299ac",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/timezone",
+  "file": "dom/base/Document.cpp",
+  "text": "nsAtom* language = StealthDocumentCharsetLanguage(this, mozilla::intl::EncodingToLang::Lookup(mCharacterSet)); // STEALT"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/timezone|dom/base/Document.cpp|void Document::RetrieveRelevantHeaders(nsIChannel* aChannel) {|0c3f9ffd435e",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/timezone",
+  "file": "dom/base/Document.cpp",
+  "text": "StealthTimeDocumentScope stealthTimeDocument(this); // STEALTH-HOOK(fingerprint/locale-time/timezone)"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/timezone|dom/base/Document.cpp|void Document::SetContainer(nsDocShell* aContainer) {|ef8fd6d5be03",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/timezone",
+  "file": "dom/base/Document.cpp",
+  "text": "StealthDocumentContainerSet(this, aContainer); // STEALTH-HOOK(fingerprint/locale-time/timezone)"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/timezone|js/xpconnect/src/Sandbox.cpp|nsresult xpc::CreateSandboxObject(JSContext* cx, MutableHandleValue vp,|601663e89439",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/timezone",
+  "file": "js/xpconnect/src/Sandbox.cpp",
+  "text": "mozilla::intl::StealthPrimaryLanguageTag(PromiseFlatCString(localeOverride)).get()); // STEALTH-HOOK(fingerprint/locale-"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/timezone|js/xpconnect/src/nsXPConnect.cpp|void InitGlobalObjectOptions(JS::RealmOptions& aOptions,|a37c4e2d8cea",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/timezone",
+  "file": "js/xpconnect/src/nsXPConnect.cpp",
+  "text": "mozilla::dom::SetDeclaredRealmTimeAndLanguage(aOptions, aForceUTC, aLocaleEnUS, aLanguageOverride, aTimezoneOverride); /"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/workers|dom/serviceworkers/ServiceWorkerPrivate.cpp|void ServiceWorkerPrivate::RefreshRemoteWorkerData(|b127c9254651",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/workers",
+  "file": "dom/serviceworkers/ServiceWorkerPrivate.cpp",
+  "text": "StealthWorkerDeclaration(mInfo->Principal(), mRemoteWorkerData); // STEALTH-HOOK(fingerprint/locale-time/workers)"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/workers|dom/workers/WorkerPrivate.cpp|WorkerPrivate::WorkerPrivate(|5a152c191328",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/workers",
+  "file": "dom/workers/WorkerPrivate.cpp",
+  "text": "StealthDeclareWorkerLanguageAndZone(mLoadInfo); // STEALTH-HOOK(fingerprint/locale-time/workers)"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/workers|dom/workers/WorkerPrivate.cpp|void WorkerPrivate::UpdateLanguageOverrideInternal(|803afeb8de7d",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/workers",
+  "file": "dom/workers/WorkerPrivate.cpp",
+  "text": "StealthWorkerLanguageEventScope stealthLanguageEvent(this, aLanguageOverride); // STEALTH-HOOK(fingerprint/locale-time/w"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/workers|dom/workers/WorkerPrivate.cpp|void WorkerPrivate::UpdateLanguagesInternal(|7418e660b193",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/workers",
+  "file": "dom/workers/WorkerPrivate.cpp",
+  "text": "if (StealthWorkerFollowsOwnerLanguage(this)) return; // STEALTH-HOOK(fingerprint/locale-time/workers)"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/workers|dom/worklet/WorkletGlobalScope.cpp|JS::RealmOptions WorkletGlobalScope::CreateRealmOptions() const {|8a4735291e70",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/workers",
+  "file": "dom/worklet/WorkletGlobalScope.cpp",
+  "text": "StealthDeclareWorkletRealm(this, options); // STEALTH-HOOK(fingerprint/locale-time/workers)"
+ },
+ {
+  "key": "C22|fingerprint/locale-time/workers|dom/worklet/WorkletImpl.cpp|WorkletLoadInfo::WorkletLoadInfo(nsPIDOMWindowInner* aWindow)|fe7d7e137682",
+  "rule": "C22",
+  "folder": "fingerprint/locale-time/workers",
+  "file": "dom/worklet/WorkletImpl.cpp",
+  "text": "StealthWorkletAccess::Declare(this, aWindow); // STEALTH-HOOK(fingerprint/locale-time/workers)"
+ },
+ {
+  "key": "C22|fingerprint/media/bundled-h264-aac|media/ffvpx/libavutil/moz.build|if CONFIG[\"MOZ_WIDGET_TOOLKIT\"] == \"android\":|46f18f5da64b",
+  "rule": "C22",
+  "folder": "fingerprint/media/bundled-h264-aac",
+  "file": "media/ffvpx/libavutil/moz.build",
+  "text": "SYMBOLS_FILE = 'StealthAvutil.symbols' # STEALTH-HOOK(fingerprint/media/bundled-h264-aac)"
+ },
+ {
+  "key": "C22|fingerprint/media/decode-declaration|dom/media/mediacapabilities/MediaCapabilities.cpp|static bool IsSWEncodeSmooth(const CodecType aCodec,|1bfc76bbf35d",
+  "rule": "C22",
+  "folder": "fingerprint/media/decode-declaration",
+  "file": "dom/media/mediacapabilities/MediaCapabilities.cpp",
+  "text": "const auto GetNumberOfProcessors = StealthDeclaredNumberOfProcessors; // STEALTH-HOOK(fingerprint/media/decode-declarati"
+ },
+ {
+  "key": "C22|fingerprint/media/decode-declaration|dom/media/mediacapabilities/MediaCapabilities.cpp|void MediaCapabilities::CreateNonWebRTCDecodingInfo(|3fe443da3967",
+  "rule": "C22",
+  "folder": "fingerprint/media/decode-declaration",
+  "file": "dom/media/mediacapabilities/MediaCapabilities.cpp",
+  "text": "StealthDeclarePowerEfficient(aConfiguration, drmInfo.mPowerEfficient); // STEALTH-HOOK(fingerprint/media/decode-declarat"
+ },
+ {
+  "key": "C22|fingerprint/media/decode-declaration|dom/media/mediacapabilities/MediaCapabilities.cpp|void MediaCapabilities::CreateNonWebRTCDecodingInfo(|c37ced0ece03",
+  "rule": "C22",
+  "folder": "fingerprint/media/decode-declaration",
+  "file": "dom/media/mediacapabilities/MediaCapabilities.cpp",
+  "text": "if (auto d = StealthDeclaredDecodingInfoFor(aConfiguration)) return promise->MaybeResolve(std::move(*d)); // STEALTH-HOO"
+ },
+ {
+  "key": "C22|fingerprint/media/decode-declaration|dom/media/platforms/PDMFactory.cpp|DecodeSupportSet PDMFactory::Supports(|e3a1f9d9d92b",
+  "rule": "C22",
+  "folder": "fingerprint/media/decode-declaration",
+  "file": "dom/media/platforms/PDMFactory.cpp",
+  "text": "if (DecodeSupportSet declared; StealthDeclaredDecodeSupportFor(aParams, &declared)) return declared; // STEALTH-HOOK(fin"
+ },
+ {
+  "key": "C22|fingerprint/media/decode-declaration|dom/media/platforms/PDMFactory.cpp|RefPtr<PDMSupportsDecoderPromise> PDMFactory::SupportsAsync(|b2a454e5debb",
+  "rule": "C22",
+  "folder": "fingerprint/media/decode-declaration",
+  "file": "dom/media/platforms/PDMFactory.cpp",
+  "text": "if (auto declared = StealthDeclaredDecodeSupportAsyncFor(aParams)) return declared; // STEALTH-HOOK(fingerprint/media/de"
+ },
+ {
+  "key": "C22|fingerprint/media/decode-declaration|dom/media/webrtc/jsapi/DefaultCodecPreferences.cpp|bool DefaultCodecPreferences::HardwareH264EnabledStatic() {|13317ca92a25",
+  "rule": "C22",
+  "folder": "fingerprint/media/decode-declaration",
+  "file": "dom/media/webrtc/jsapi/DefaultCodecPreferences.cpp",
+  "text": "if (bool declared; StealthDeclaredSoftwareH264(&declared)) return declared; // STEALTH-HOOK(fingerprint/media/decode-dec"
+ },
+ {
+  "key": "C22|fingerprint/media/decode-declaration|dom/media/webrtc/jsapi/DefaultCodecPreferences.cpp|bool DefaultCodecPreferences::SoftwareH264EnabledStatic() {|13317ca92a25",
+  "rule": "C22",
+  "folder": "fingerprint/media/decode-declaration",
+  "file": "dom/media/webrtc/jsapi/DefaultCodecPreferences.cpp",
+  "text": "if (bool declared; StealthDeclaredSoftwareH264(&declared)) return declared; // STEALTH-HOOK(fingerprint/media/decode-dec"
+ },
+ {
+  "key": "C22|fingerprint/media/decode-declaration|dom/media/webrtc/libwebrtcglue/WebrtcVideoCodecFactory.cpp|WebrtcVideoEncoderFactory::SupportsCodec(const EncoderConfig& aConfig) {|d54804f50f9b",
+  "rule": "C22",
+  "folder": "fingerprint/media/decode-declaration",
+  "file": "dom/media/webrtc/libwebrtcglue/WebrtcVideoCodecFactory.cpp",
+  "text": "if (auto declared = StealthDeclaredWebrtcEncodeSupport(aConfig)) return declared; // STEALTH-HOOK(fingerprint/media/deco"
+ },
+ {
+  "key": "C22|fingerprint/media/enumeration|dom/media/MediaManager.cpp|RefPtr<ConstDeviceSetPromise> MediaManager::GetPhysicalDevices() {|5fcacac519a8",
+  "rule": "C22",
+  "folder": "fingerprint/media/enumeration",
+  "file": "dom/media/MediaManager.cpp",
+  "text": "StealthDeclaredEnumeration( // STEALTH-HOOK(fingerprint/media/enumeration)"
+ },
+ {
+  "key": "C22|fingerprint/media/enumeration|dom/media/MediaManager.cpp|RefPtr<ConstDeviceSetPromise> MediaManager::GetPhysicalDevices() {|a45d69124134",
+  "rule": "C22",
+  "folder": "fingerprint/media/enumeration",
+  "file": "dom/media/MediaManager.cpp",
+  "text": "}), // STEALTH-HOOK(fingerprint/media/enumeration)"
+ },
+ {
+  "key": "C22|fingerprint/media/presentation-times|dom/media/platforms/ffmpeg/FFmpegDecoderModule.h|class FFmpegDecoderModule : public PlatformDecoderModule {|9e1305a34f51",
+  "rule": "C22",
+  "folder": "fingerprint/media/presentation-times",
+  "file": "dom/media/platforms/ffmpeg/FFmpegDecoderModule.h",
+  "text": "decoder->mStealthTimes.StealthKeep(aParams, V); // STEALTH-HOOK(fingerprint/media/presentation-times)"
+ },
+ {
+  "key": "C22|fingerprint/media/presentation-times|dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp|FFmpegVideoDecoder<LIBAV_VER>::ProcessFlush() {|2889086c0e5c",
+  "rule": "C22",
+  "folder": "fingerprint/media/presentation-times",
+  "file": "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp",
+  "text": "mStealthTimes.StealthClear(); // STEALTH-HOOK(fingerprint/media/presentation-times)"
+ },
+ {
+  "key": "C22|fingerprint/media/presentation-times|dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp|MediaResult FFmpegVideoDecoder<LIBAV_VER>::DoDecode(|01557c8f04e3",
+  "rule": "C22",
+  "folder": "fingerprint/media/presentation-times",
+  "file": "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp",
+  "text": "mStealthTimes.StealthPicture(&mFrame->pts, mCodecContext->has_b_frames, IsKeyFrame(mFrame)); // STEALTH-HOOK(fingerprint"
+ },
+ {
+  "key": "C22|fingerprint/media/presentation-times|dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp|MediaResult FFmpegVideoDecoder<LIBAV_VER>::DoDecode(|49f7f2fb9386",
+  "rule": "C22",
+  "folder": "fingerprint/media/presentation-times",
+  "file": "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp",
+  "text": "mStealthTimes.StealthPacket(packet->pts, aData, aSize, aSample); // STEALTH-HOOK(fingerprint/media/presentation-times)"
+ },
+ {
+  "key": "C22|fingerprint/media/presentation-times|dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp|void FFmpegVideoDecoder<LIBAV_VER>::InitCodecContext() {|7d9d4dfef48b",
+  "rule": "C22",
+  "folder": "fingerprint/media/presentation-times",
+  "file": "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp",
+  "text": "mStealthTimes.StealthDepth(&mCodecContext->has_b_frames); // STEALTH-HOOK(fingerprint/media/presentation-times)"
+ },
+ {
+  "key": "C22|fingerprint/media/presentation-times|dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp|void FFmpegVideoDecoder<LIBAV_VER>::InitHWCodecContext(ContextType aType) {|7d9d4dfef48b",
+  "rule": "C22",
+  "folder": "fingerprint/media/presentation-times",
+  "file": "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp",
+  "text": "mStealthTimes.StealthDepth(&mCodecContext->has_b_frames); // STEALTH-HOOK(fingerprint/media/presentation-times)"
+ },
+ {
+  "key": "C22|fingerprint/media/speech-voices|dom/media/webspeech/synth/nsSynthVoiceRegistry.cpp|nsSynthVoiceRegistry::AddVoice(nsISpeechService* aService,|aff38e583e5b",
+  "rule": "C22",
+  "folder": "fingerprint/media/speech-voices",
+  "file": "dom/media/webspeech/synth/nsSynthVoiceRegistry.cpp",
+  "text": "if (StealthDivertHostVoice(aService, aUri, aName, aLang, aLocalService, aQueuesUtterances)) return NS_OK; // STEALTH-HOO"
+ },
+ {
+  "key": "C22|fingerprint/media/speech-voices|dom/media/webspeech/synth/nsSynthVoiceRegistry.cpp|nsSynthVoiceRegistry::NotifyVoicesChanged() {|87c89dfbf50d",
+  "rule": "C22",
+  "folder": "fingerprint/media/speech-voices",
+  "file": "dom/media/webspeech/synth/nsSynthVoiceRegistry.cpp",
+  "text": "if (StealthHostNotifySuppressed()) return NS_OK; // STEALTH-HOOK(fingerprint/media/speech-voices)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/focus|widget/gtk/nsWindow.cpp|void nsWindow::OnContainerFocusOutEvent(GdkEventFocus* aEvent) {|767bf70d53ec",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/focus",
+  "file": "widget/gtk/nsWindow.cpp",
+  "text": "if (StealthRollupAtFocusOut(this, shouldRollupMenus)) { // STEALTH-HOOK(fingerprint/screen-window/focus)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/focus|xpfe/appshell/AppWindow.cpp|void AppWindow::WindowActivated() {|671291a68c82",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/focus",
+  "file": "xpfe/appshell/AppWindow.cpp",
+  "text": "StealthLowerActiveWindow(window, fm); // STEALTH-HOOK(fingerprint/screen-window/focus)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/focus|xpfe/appshell/AppWindow.cpp|void AppWindow::WindowDeactivated() {|36b398af0531",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/focus",
+  "file": "xpfe/appshell/AppWindow.cpp",
+  "text": "if (StealthKeepsActivation()) return; // STEALTH-HOOK(fingerprint/screen-window/focus)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|browser/actors/ContextMenuParent.sys.mjs|export class ContextMenuParent extends JSWindowActorParent {|3ad7ad6e8855",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "browser/actors/ContextMenuParent.sys.mjs",
+  "text": "context = StealthContextScreenToReal(wgp.browsingContext, context); // STEALTH-HOOK(fingerprint/screen-window/geometry)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|browser/actors/FormValidationParent.sys.mjs|export class FormValidationParent extends JSWindowActorParent {|562c4eeeea1a",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "browser/actors/FormValidationParent.sys.mjs",
+  "text": "let rect = StealthScreenRectToReal(this.browsingContext, aPanelData.screenRect); // STEALTH-HOOK(fingerprint/screen-wind"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|browser/components/genai/GenAI.sys.mjs|export const GenAI = {|5700c6141102",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "browser/components/genai/GenAI.sys.mjs",
+  "text": "data = StealthContextScreenToReal(browser.browsingContext, data); // STEALTH-HOOK(fingerprint/screen-window/geometry)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|dom/ipc/BrowserParent.cpp|mozilla::ipc::IPCResult BrowserParent::RecvSetDimensions(|ac45affe687c",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "dom/ipc/BrowserParent.cpp",
+  "text": "webBrowserChrome->SetDimensions(StealthRealDimensionRequest(this, std::move(aRequest))); // STEALTH-HOOK(fingerprint/scr"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|dom/ipc/BrowserParent.cpp|void BrowserParent::SetChildToParentConversionMatrix(|2cad96a6bde1",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "dom/ipc/BrowserParent.cpp",
+  "text": "(void)StealthSendChildToParentMatrix(this, ToUnknownMatrix(aMatrix), aRemoteDocumentRect); // STEALTH-HOOK(fingerprint/s"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|dom/ipc/BrowserParent.cpp|void BrowserParent::UpdateDimensions(const LayoutDeviceIntRect& rect,|95af2017e4c2",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "dom/ipc/BrowserParent.cpp",
+  "text": "DimensionInfo BrowserParent::GetDimensionInfo_Mozilla() { // STEALTH-HOOK(fingerprint/screen-window/geometry)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|dom/ipc/BrowserParent.h|class BrowserParent final : public PBrowserParent,|59a9fa73dc28",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "dom/ipc/BrowserParent.h",
+  "text": "DimensionInfo GetDimensionInfo_Mozilla(); // STEALTH-HOOK(fingerprint/screen-window/geometry)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|layout/generic/nsSubDocumentFrame.cpp|WebRenderCommandsResult nsDisplayRemote::CreateWebRenderCommands(|48db189d53cb",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "layout/generic/nsSubDocumentFrame.cpp",
+  "text": "mOffset = StealthRemoteLayerOffset(mFrame, LayoutDevicePoint::FromAppUnits(layerOffset, auPerDevPixel)); // STEALTH-HOOK"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|toolkit/actors/AutoCompleteParent.sys.mjs|export class AutoCompleteParent extends JSWindowActorParent {|50b3364b5a78",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "toolkit/actors/AutoCompleteParent.sys.mjs",
+  "text": "rect = StealthScreenRectToReal(this.browsingContext, rect); // STEALTH-HOOK(fingerprint/screen-window/geometry)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|toolkit/actors/AutoScrollParent.sys.mjs|export class AutoScrollParent extends JSWindowActorParent {|8a91c3fd0692",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "toolkit/actors/AutoScrollParent.sys.mjs",
+  "text": "...StealthContextScreenToReal(this.browsingContext, data), // STEALTH-HOOK(fingerprint/screen-window/geometry)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|toolkit/actors/InputPickerParentCommon.sys.mjs|export class InputPickerParentCommon extends JSWindowActorParent {|a40ab987dd69",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "toolkit/actors/InputPickerParentCommon.sys.mjs",
+  "text": "let rect = StealthScreenRectToReal(this.browsingContext, aData.rect); // STEALTH-HOOK(fingerprint/screen-window/geometry"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|toolkit/actors/SelectParent.sys.mjs|export class SelectParent extends JSWindowActorParent {|5cd3867cdf70",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "toolkit/actors/SelectParent.sys.mjs",
+  "text": "StealthScreenRectToReal(this.browsingContext, data.rect), // STEALTH-HOOK(fingerprint/screen-window/geometry)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|toolkit/components/pictureinpicture/PictureInPicture.sys.mjs|export class PictureInPictureToggleParent extends JSWindowActorParent {|7004ade04c7b",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "toolkit/components/pictureinpicture/PictureInPicture.sys.mjs",
+  "text": "PictureInPicture.openToggleContextMenu(win, StealthContextScreenToReal(this.browsingContext, aMessage.data)); // STEALTH"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/gtk/nsWindow.cpp|LayoutDeviceIntMargin nsWindow::NormalSizeModeClientToWindowMargin() {|b11c11aead72",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/gtk/nsWindow.cpp",
+  "text": "if (StealthGtkHasDeclaredFrame(this)) return StealthClientToWindowMargin(this, LayoutDeviceIntMargin()); // STEALTH-HOOK"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/gtk/nsWindow.cpp|LayoutDeviceIntRect nsWindow::GetClientBounds() {|cef2c65e81b8",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/gtk/nsWindow.cpp",
+  "text": "if (StealthGtkHasDeclaredFrame(this)) return StealthDeclaredClientBounds(this, GetBounds()); // STEALTH-HOOK(fingerprint"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/gtk/nsWindow.cpp|LayoutDeviceIntSize nsWindow::GetClientSize() {|118a4a247540",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/gtk/nsWindow.cpp",
+  "text": "if (StealthGtkHasDeclaredFrame(this)) return StealthDeclaredClientSize(this, GetBounds().Size()); // STEALTH-HOOK(finger"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/gtk/nsWindow.cpp|void nsWindow::SetSizeConstraints(const SizeConstraints& aConstraints) {|291d0be15168",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/gtk/nsWindow.cpp",
+  "text": "if (StealthGtkHasDeclaredFrame(this)) mozilla::widget::StealthClampConstraintsToDeclaredMinimum(this, mSizeConstraints);"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/headless/HeadlessWidget.cpp|void HeadlessWidget::ResizeInternal(int32_t aWidth, int32_t aHeight,|cf59451430e5",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/headless/HeadlessWidget.cpp",
+  "text": "mozilla::widget::StealthClampToDeclaredClientMinimum(this, &aWidth, &aHeight); // STEALTH-HOOK(fingerprint/screen-window"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/nsBaseDragService.cpp|nsBaseDragSession::SendStoreDropTargetAndDelayEndDragSession(|55a407630fae",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/nsBaseDragService.cpp",
+  "text": "StealthDragPoint(mDelayedDropBrowserParent, aEvent->WidgetEventPtr()->mRefPoint), dropEffect, mDragAction, // STEALTH-HO"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/nsBaseDragService.cpp|nsresult nsBaseDragSession::DrawDrag(nsINode* aDOMNode,|16fdac0380bb",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/nsBaseDragService.cpp",
+  "text": "StealthMapDragRect(mSourceTopWindowContext, aScreenDragRect); // STEALTH-HOOK(fingerprint/screen-window/geometry)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/nsBaseDragService.cpp|nsresult nsBaseDragSession::EndDragSessionImpl(bool aDoneDrag,|4b5746445ec6",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/nsBaseDragService.cpp",
+  "text": "(void)bp->SendEndDragSession(aDoneDrag, mUserCancelled, StealthDragPoint(mSourceTopWindowContext, mEndDragPoint), // STE"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/nsIWidget.cpp|void nsIWidget::InfallibleMakeFullScreen(bool aFullScreen) {|ed23b52cbf7b",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/nsIWidget.cpp",
+  "text": "doReposition(mozilla::widget::StealthFullscreenRectOr(*this, DesktopRect(screen->GetRectDisplayPix()))); // STEALTH-HOOK"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/windows/nsWindow.cpp|LayoutDeviceIntMargin nsWindow::NormalSizeModeClientToWindowMargin() {|2fc2d06593d0",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/windows/nsWindow.cpp",
+  "text": "if (mozilla::widget::StealthHasDeclaredNormalMargin(this, mCustomNonClient, WindowStyle())) return mozilla::widget::Stea"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/windows/nsWindow.cpp|bool nsWindow::ProcessMessageInternal(UINT msg, WPARAM& wParam, LPARAM& lParam,|1e04aa76c0f8",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/windows/nsWindow.cpp",
+  "text": "mozilla::widget::StealthDeclaredFullscreenTrackSize(*this, lParam); // STEALTH-HOOK(fingerprint/screen-window/geometry)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/windows/nsWindow.cpp|bool nsWindow::ProcessMessageInternal(UINT msg, WPARAM& wParam, LPARAM& lParam,|9f0803bcc3f1",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/windows/nsWindow.cpp",
+  "text": "mozilla::widget::StealthDeclaredMaximizedTrackSize(*this, lParam); // STEALTH-HOOK(fingerprint/screen-window/geometry)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/windows/nsWindow.cpp|bool nsWindow::ProcessMessageInternal(UINT msg, WPARAM& wParam, LPARAM& lParam,|b946d0218b99",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/windows/nsWindow.cpp",
+  "text": "mozilla::widget::StealthDeclaredMinimumTrackSize(*this, lParam); // STEALTH-HOOK(fingerprint/screen-window/geometry)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/windows/nsWindow.cpp|bool nsWindow::ProcessMessageInternal(UINT msg, WPARAM& wParam, LPARAM& lParam,|f633ad9bc2dc",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/windows/nsWindow.cpp",
+  "text": "result = mozilla::widget::StealthDeclaredNonClientCalcSize(*this, wParam, lParam, aRetValue, mCustomNonClient, result); "
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/windows/nsWindow.cpp|bool nsWindow::UpdateNonClientMargins(bool aReflowWindow) {|331fc33f37de",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/windows/nsWindow.cpp",
+  "text": "hasCaption ? mozilla::widget::StealthGetSystemMetricsForDpi(SM_CYCAPTION, dpi) : 0; // STEALTH-HOOK(fingerprint/screen-w"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/windows/nsWindow.cpp|nsWindow::ResizeMargins nsWindow::DefaultResizeMargins(UINT aDpi) const {|541ca98f9b8d",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/windows/nsWindow.cpp",
+  "text": "HasCaption() ? mozilla::widget::StealthGetSystemMetricsForDpi(SM_CXPADDEDBORDER, aDpi) // STEALTH-HOOK(fingerprint/scree"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/windows/nsWindow.cpp|nsWindow::ResizeMargins nsWindow::DefaultResizeMargins(UINT aDpi) const {|8740963f252c",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/windows/nsWindow.cpp",
+  "text": "if (mozilla::widget::StealthHasDeclaredResizeBorder()) return mozilla::widget::StealthDeclaredResizeMargins(); // STEALT"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/windows/nsWindow.cpp|void nsWindow::OnWindowPosChanging(WINDOWPOS* info) {|1bf81a65f4f3",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/windows/nsWindow.cpp",
+  "text": "mozilla::widget::StealthHoldDeclaredMaximized(*this, info); // STEALTH-HOOK(fingerprint/screen-window/geometry)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/windows/nsWindow.cpp|void nsWindow::OnWindowPosChanging(WINDOWPOS* info) {|a138f388c44b",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/windows/nsWindow.cpp",
+  "text": "mozilla::widget::StealthHoldDeclaredFullscreen(*this, info); // STEALTH-HOOK(fingerprint/screen-window/geometry)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|widget/windows/nsWindow.cpp|void nsWindow::SetSizeConstraints(const SizeConstraints& aConstraints) {|fba7be6a11b9",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "widget/windows/nsWindow.cpp",
+  "text": "mozilla::widget::StealthDeclaredMinimumConstraint(aConstraints.mMinSize, scale, c.mMinSize); // STEALTH-HOOK(fingerprint"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|xpfe/appshell/AppWindow.cpp|NS_IMETHODIMP AppWindow::SetXULBrowserWindow(|63c415d9595f",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "xpfe/appshell/AppWindow.cpp",
+  "text": "mXULBrowserWindow = StealthMapTooltipOfBrowserWindow(aXULBrowserWindow); // STEALTH-HOOK(fingerprint/screen-window/geome"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|xpfe/appshell/AppWindow.cpp|nsresult AppWindow::GetPersistentValue(const nsAtom* aAttr, nsAString& aValue) {|541b3bf1eb59",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "xpfe/appshell/AppWindow.cpp",
+  "text": "aValue)); // STEALTH-HOOK(fingerprint/screen-window/geometry)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/geometry|xpfe/appshell/AppWindow.cpp|nsresult AppWindow::GetPersistentValue(const nsAtom* aAttr, nsAString& aValue) {|8244a35d4d74",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/geometry",
+  "file": "xpfe/appshell/AppWindow.cpp",
+  "text": "StealthPersistedValue(this, aAttr, aValue, // STEALTH-HOOK(fingerprint/screen-window/geometry)"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/orientation|hal/windows/WindowsScreenConfiguration.cpp|RefPtr<GenericNonExclusivePromise> LockScreenOrientation(|c794aa493229",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/orientation",
+  "file": "hal/windows/WindowsScreenConfiguration.cpp",
+  "text": "if (StealthOrientationLockRefused()) return GenericNonExclusivePromise::CreateAndReject(NS_ERROR_DOM_NOT_SUPPORTED_ERR, "
+ },
+ {
+  "key": "C22|fingerprint/screen-window/orientation|widget/windows/WindowsUIUtils.cpp|void WindowsUIUtils::UpdateInWin10TabletMode() {|e3e00ee224e8",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/orientation",
+  "file": "widget/windows/WindowsUIUtils.cpp",
+  "text": "if (mozilla::widget::StealthTabletModeDeclared(sInTabletModeState)) return; // STEALTH-HOOK(fingerprint/screen-window/or"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/orientation|widget/windows/WindowsUIUtils.cpp|void WindowsUIUtils::UpdateInWin11TabletMode(TabletModeUpdateReason aReason) {|e3e00ee224e8",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/orientation",
+  "file": "widget/windows/WindowsUIUtils.cpp",
+  "text": "if (mozilla::widget::StealthTabletModeDeclared(sInTabletModeState)) return; // STEALTH-HOOK(fingerprint/screen-window/or"
+ },
+ {
+  "key": "C22|fingerprint/screen-window/popup-position|toolkit/components/windowwatcher/nsWindowWatcher.cpp|static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,|1bd14c3ba322",
+  "rule": "C22",
+  "folder": "fingerprint/screen-window/popup-position",
+  "file": "toolkit/components/windowwatcher/nsWindowWatcher.cpp",
+  "text": "mozilla::StealthPlacePopupAtDefault(aIsCallerChrome, treeOwnerAsWin, aSizeSpec, left, top, positionSpecified); // STEALT"
+ },
+ {
+  "key": "C22|fingerprint/webgl/multisample|dom/canvas/WebGLContextState.cpp|Maybe<double> WebGLContext::GetParameter(const GLenum pname) {|fad0ff4f16ff",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/multisample",
+  "file": "dom/canvas/WebGLContextState.cpp",
+  "text": "return Some(StealthDeclaredFramebufferSamples(mBoundDrawFramebuffer->Attachments(), gl->GetIntAs<uint32_t>(LOCAL_GL_SAMP"
+ },
+ {
+  "key": "C22|fingerprint/webgl/multisample|dom/canvas/WebGLFormats.h|struct FormatUsageInfo {|fb0665133f46",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/multisample",
+  "file": "dom/canvas/WebGLFormats.h",
+  "text": "if (const auto declared = StealthDeclaredMaxSamples(maxSamplesKnown, format->sizedFormat)) return *declared; // STEALTH-"
+ },
+ {
+  "key": "C22|fingerprint/webgl/multisample|dom/canvas/WebGLRenderbuffer.cpp|GLint WebGLRenderbuffer::GetRenderbufferParameter(RBParam pname) const {|9562a247609b",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/multisample",
+  "file": "dom/canvas/WebGLRenderbuffer.cpp",
+  "text": "if (GLint rv; StealthDeclaredRenderbufferSamples(pname.get(), mImageInfo.mSamples, &rv)) return rv; // STEALTH-HOOK(fing"
+ },
+ {
+  "key": "C22|fingerprint/webgl/multisample|dom/canvas/WebGLRenderbuffer.cpp|static GLenum DoRenderbufferStorageMaybeMultisample(gl::GLContext* gl,|877e3abd4291",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/multisample",
+  "file": "dom/canvas/WebGLRenderbuffer.cpp",
+  "text": "samples = StealthPhysicalRenderbufferSamples(gl, internalFormat, samples); // STEALTH-HOOK(fingerprint/webgl/multisample"
+ },
+ {
+  "key": "C22|fingerprint/webgl/multisample|gfx/gl/GLContext.h|class GLContext : public GenericAtomicRefCounted, public SupportsWeakPtr {|16ba43483c91",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/multisample",
+  "file": "gfx/gl/GLContext.h",
+  "text": "if (StealthDeclaredInternalformativ(this, target, internalformat, pname, bufSize, params)) return; // STEALTH-HOOK(finge"
+ },
+ {
+  "key": "C22|fingerprint/webgl/own-gl|gfx/gl/GLContextProviderLinux.cpp|already_AddRefed<GLContext> GLContextProviderLinux::CreateHeadless(|fd6690b57fab",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/own-gl",
+  "file": "gfx/gl/GLContextProviderLinux.cpp",
+  "text": "if (StealthOwnGLRequired()) return StealthOwnGLCreateHeadless(desc, out_failureId); // STEALTH-HOOK(fingerprint/webgl/ow"
+ },
+ {
+  "key": "C22|fingerprint/webgl/own-gl|gfx/gl/GLLibraryEGL.cpp|bool GLLibraryEGL::Init(nsACString* const out_failureId) {|e8ac82b278e8",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/own-gl",
+  "file": "gfx/gl/GLLibraryEGL.cpp",
+  "text": "if (StealthOwnGLRefused(&mEGLLibrary, &mGLLibrary, out_failureId)) return false; // STEALTH-HOOK(fingerprint/webgl/own-g"
+ },
+ {
+  "key": "C22|fingerprint/webgl/own-gl|gfx/gl/GLLibraryEGL.cpp|std::shared_ptr<EglDisplay> GLLibraryEGL::CreateDisplayLocked(|54e3bf93c5d7",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/own-gl",
+  "file": "gfx/gl/GLLibraryEGL.cpp",
+  "text": "if (StealthOwnGLRequired()) return StealthOwnGLSurfacelessDisplay(*this, aProofOfLock); // STEALTH-HOOK(fingerprint/webg"
+ },
+ {
+  "key": "C22|fingerprint/webgl/parameters|dom/canvas/ClientWebGLContext.cpp|ClientWebGLContext::GetShaderPrecisionFormat(const GLenum shadertype,|7476a93c846c",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/parameters",
+  "file": "dom/canvas/ClientWebGLContext.cpp",
+  "text": "if (already_AddRefed<WebGLShaderPrecisionFormatJS> rv; StealthWebGLShaderPrecisionFormat(shadertype, precisiontype, &rv)"
+ },
+ {
+  "key": "C22|fingerprint/webgl/parameters|dom/canvas/ClientWebGLContext.cpp|bool ClientWebGLContext::CreateHostContext(const uvec2& requestedSize) {|1c91e5f1b11b",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/parameters",
+  "file": "dom/canvas/ClientWebGLContext.cpp",
+  "text": "if (!outOfProcess->SendInitialize(StealthWithDeclaredLimits(initDesc), &notLost.info)) { // STEALTH-HOOK(fingerprint/web"
+ },
+ {
+  "key": "C22|fingerprint/webgl/parameters|dom/canvas/ClientWebGLContext.cpp|void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,|07420b57cfb5",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/parameters",
+  "file": "dom/canvas/ClientWebGLContext.cpp",
+  "text": "if (StealthWebGLParameter(*this, cx, pname, retval, rv, debug)) return; // STEALTH-HOOK(fingerprint/webgl/parameters)"
+ },
+ {
+  "key": "C22|fingerprint/webgl/parameters|dom/canvas/ClientWebGLContext.cpp|void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,|1e27977406b7",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/parameters",
+  "file": "dom/canvas/ClientWebGLContext.cpp",
+  "text": "const StealthWebGLParameterAnswer stealthAnswer(*this, cx, pname, retval, rv); // STEALTH-HOOK(fingerprint/webgl/paramet"
+ },
+ {
+  "key": "C22|fingerprint/webgl/parameters|dom/canvas/WebGLContextExtensions.cpp|bool WebGLContext::IsExtensionSupported(WebGLExtensionID ext) const {|55418a7bca1a",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/parameters",
+  "file": "dom/canvas/WebGLContextExtensions.cpp",
+  "text": "if (StealthWebGLExtensionServed(this, ext)) return true; // STEALTH-HOOK(fingerprint/webgl/parameters)"
+ },
+ {
+  "key": "C22|fingerprint/webgl/parameters|dom/canvas/WebGLContextExtensions.cpp|void WebGLContext::RequestExtension(const WebGLExtensionID ext,|d438ebccdf53",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/parameters",
+  "file": "dom/canvas/WebGLContextExtensions.cpp",
+  "text": "if (StealthWebGLExtensionUnserved(this, ext)) return; // STEALTH-HOOK(fingerprint/webgl/parameters)"
+ },
+ {
+  "key": "C22|fingerprint/webgl/parameters|dom/canvas/WebGLContextFramebufferOperations.cpp|void WebGLContext::ColorMask(const Maybe<GLuint> i, const uint8_t mask) {|2ef549f58c15",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/parameters",
+  "file": "dom/canvas/WebGLContextFramebufferOperations.cpp",
+  "text": "if (StealthWebGLDrawBuffersIndexedMissing(this)) return; // STEALTH-HOOK(fingerprint/webgl/parameters)"
+ },
+ {
+  "key": "C22|fingerprint/webgl/parameters|dom/canvas/WebGLContextGL.cpp|void WebGLContext::BlendEquationSeparate(Maybe<GLuint> i, GLenum modeRGB,|2ef549f58c15",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/parameters",
+  "file": "dom/canvas/WebGLContextGL.cpp",
+  "text": "if (StealthWebGLDrawBuffersIndexedMissing(this)) return; // STEALTH-HOOK(fingerprint/webgl/parameters)"
+ },
+ {
+  "key": "C22|fingerprint/webgl/parameters|dom/canvas/WebGLContextGL.cpp|void WebGLContext::BlendFuncSeparate(Maybe<GLuint> i, GLenum srcRGB,|2ef549f58c15",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/parameters",
+  "file": "dom/canvas/WebGLContextGL.cpp",
+  "text": "if (StealthWebGLDrawBuffersIndexedMissing(this)) return; // STEALTH-HOOK(fingerprint/webgl/parameters)"
+ },
+ {
+  "key": "C22|fingerprint/webgl/parameters|dom/canvas/WebGLContextGL.cpp|void WebGLContext::ClipControlEXT(const GLenum origin, const GLenum depth) {|e60a36e05907",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/parameters",
+  "file": "dom/canvas/WebGLContextGL.cpp",
+  "text": "if (StealthWebGLClipControlMissing(this)) return; // STEALTH-HOOK(fingerprint/webgl/parameters)"
+ },
+ {
+  "key": "C22|fingerprint/webgl/parameters|dom/canvas/WebGLContextGL.cpp|void WebGLContext::PolygonOffsetClampEXT(const GLfloat factor,|63fa246bef12",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/parameters",
+  "file": "dom/canvas/WebGLContextGL.cpp",
+  "text": "if (StealthWebGLPolygonOffsetClampMissing(this)) return; // STEALTH-HOOK(fingerprint/webgl/parameters)"
+ },
+ {
+  "key": "C22|fingerprint/webgl/parameters|dom/canvas/WebGLContextGL.cpp|void WebGLContext::ProvokingVertex(const webgl::ProvokingVertex mode) const {|feda0e6759d5",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/parameters",
+  "file": "dom/canvas/WebGLContextGL.cpp",
+  "text": "if (StealthWebGLProvokingVertexMissing(this)) return; // STEALTH-HOOK(fingerprint/webgl/parameters)"
+ },
+ {
+  "key": "C22|fingerprint/webgl/parameters|dom/canvas/WebGLContextValidate.cpp|bool WebGLContext::InitAndValidateGL(FailureReason* const out_failReason) {|9dd2fc7db8c8",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/parameters",
+  "file": "dom/canvas/WebGLContextValidate.cpp",
+  "text": "StealthDeclareContextLimits(*this); // STEALTH-HOOK(fingerprint/webgl/parameters)"
+ },
+ {
+  "key": "C22|fingerprint/webgl/parameters|dom/canvas/WebGLContextValidate.cpp|static webgl::Limits MakeLimits(const WebGLContext& webgl) {|d9bb74728409",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/parameters",
+  "file": "dom/canvas/WebGLContextValidate.cpp",
+  "text": "StealthDeclareLimits(webgl, &limits); // STEALTH-HOOK(fingerprint/webgl/parameters)"
+ },
+ {
+  "key": "C22|fingerprint/webgl/parameters|dom/canvas/WebGLProgram.cpp|bool WebGLProgram::ValidateAfterTentativeLink(|a2dc97f5cc54",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/parameters",
+  "file": "dom/canvas/WebGLProgram.cpp",
+  "text": "StealthDeclareTfComponents(*mContext, linkInfo->transformFeedbackBufferMode, maxComponentsPerIndex); // STEALTH-HOOK(fin"
+ },
+ {
+  "key": "C22|fingerprint/webgl/shader-language|dom/canvas/WebGLContext.cpp|webgl::CompileResult WebGLContext::GetCompileResult(|c329170cadab",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/shader-language",
+  "file": "dom/canvas/WebGLContext.cpp",
+  "text": "ret.translatedSource = ToCString(StealthPageObjectCode(shader, info->mObjectCode)); // STEALTH-HOOK(fingerprint/webgl/sh"
+ },
+ {
+  "key": "C22|fingerprint/webgl/shader-language|dom/canvas/WebGLShader.cpp|void WebGLShader::CompileShader() {|982324f05788",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/shader-language",
+  "file": "dom/canvas/WebGLShader.cpp",
+  "text": "StealthSetObjectCodeForPage(); // STEALTH-HOOK(fingerprint/webgl/shader-language)"
+ },
+ {
+  "key": "C22|fingerprint/webgl/shader-language|dom/canvas/WebGLShaderValidator.cpp|static ShCompileOptions ChooseValidatorCompileOptions(|d3c78f484d37",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/shader-language",
+  "file": "dom/canvas/WebGLShaderValidator.cpp",
+  "text": "ShShaderOutput ShaderOutputForDriver(gl::GLContext* gl) { // STEALTH-HOOK(fingerprint/webgl/shader-language)"
+ },
+ {
+  "key": "C22|fingerprint/webgl/shader-language|dom/canvas/WebGLShaderValidator.cpp|std::unique_ptr<webgl::ShaderValidator> WebGLContext::CreateShaderValidator(|8741253e3382",
+  "rule": "C22",
+  "folder": "fingerprint/webgl/shader-language",
+  "file": "dom/canvas/WebGLShaderValidator.cpp",
+  "text": "const auto outputLanguage = StealthShaderOutputLanguage(gl, mStealthPerPage); // STEALTH-HOOK(fingerprint/webgl/shader-l"
+ },
+ {
+  "key": "C22|fingerprint/webgpu/adapter-declaration|dom/webgpu/Adapter.cpp|bool AdapterInfo::IsFallbackAdapter() const {|032c80dbda00",
+  "rule": "C22",
+  "folder": "fingerprint/webgpu/adapter-declaration",
+  "file": "dom/webgpu/Adapter.cpp",
+  "text": "if (StealthWebGPUDeclared()) return StealthWebGPUIsFallback(mParent.get()); // STEALTH-HOOK(fingerprint/webgpu/adapter-d"
+ },
+ {
+  "key": "C22|fingerprint/webgpu/adapter-declaration|dom/webgpu/Instance.cpp|already_AddRefed<dom::Promise> Instance::RequestAdapter(|6b2b2c651172",
+  "rule": "C22",
+  "folder": "fingerprint/webgpu/adapter-declaration",
+  "file": "dom/webgpu/Instance.cpp",
+  "text": "if (StealthWebGPUNoAdapter(promise)) return promise.forget(); // STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)"
+ },
+ {
+  "key": "C22|fingerprint/webgpu/adapter-declaration|dom/webgpu/Instance.cpp|already_AddRefed<dom::Promise> Instance::RequestAdapter(|96e74339c5ec",
+  "rule": "C22",
+  "folder": "fingerprint/webgpu/adapter-declaration",
+  "file": "dom/webgpu/Instance.cpp",
+  "text": "StealthWebGPUNoteRequest(this, adapter_id, aOptions.mForceFallbackAdapter); // STEALTH-HOOK(fingerprint/webgpu/adapter-d"
+ },
+ {
+  "key": "C22|fingerprint/webgpu/adapter-declaration|dom/webgpu/ipc/WebGPUParent.cpp|extern void wgpu_parent_get_compositor_device_luid(|af8574e251f5",
+  "rule": "C22",
+  "folder": "fingerprint/webgpu/adapter-declaration",
+  "file": "dom/webgpu/ipc/WebGPUParent.cpp",
+  "text": "StealthWebGPUZeroLuid(aOutLuid); // STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)"
+ },
+ {
+  "key": "C22|fingerprint/webgpu/adapter-declaration|gfx/wgpu_bindings/src/server.rs|pub extern \"C\" fn wgpu_server_new(owner: WebGPUParentPtr) -> *mut Global {|23ad3ed7bb0a",
+  "rule": "C22",
+  "folder": "fingerprint/webgpu/adapter-declaration",
+  "file": "gfx/wgpu_bindings/src/server.rs",
+  "text": "let backends = stealth_webgpu_adapter::stealth_bundled_vulkan(backends); // STEALTH-HOOK(fingerprint/webgpu/adapter-decl"
+ },
+ {
+  "key": "C22|fingerprint/webgpu/adapter-declaration|gfx/wgpu_bindings/src/server.rs|unsafe fn process_message(|8ce51e8b57fe",
+  "rule": "C22",
+  "folder": "fingerprint/webgpu/adapter-declaration",
+  "file": "gfx/wgpu_bindings/src/server.rs",
+  "text": "stealth_webgpu_adapter::settle(global, &desc, adapter_id, &mut result); // STEALTH-HOOK(fingerprint/webgpu/adapter-decla"
+ },
+ {
+  "key": "C22|fingerprint/webgpu/adapter-declaration|modules/libpref/init/StaticPrefList.yaml||8813887ca12c",
+  "rule": "C22",
+  "folder": "fingerprint/webgpu/adapter-declaration",
+  "file": "modules/libpref/init/StaticPrefList.yaml",
+  "text": "value: true # STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)"
+ },
+ {
+  "key": "C22|fingerprint/webrtc/declared-network|dom/media/webrtc/transport/ipc/StunAddrsRequestParent.cpp|StunAddrsRequestParent::MDNSServiceWrapper::MDNSServiceWrapper(|b0ea440b3b2d",
+  "rule": "C22",
+  "folder": "fingerprint/webrtc/declared-network",
+  "file": "dom/media/webrtc/transport/ipc/StunAddrsRequestParent.cpp",
+  "text": ": mAddrsString(StealthMdnsInterfaces(aAddrsString)) {} // STEALTH-HOOK(fingerprint/webrtc/declared-network)"
+ },
+ {
+  "key": "C22|fingerprint/webrtc/declared-network|dom/media/webrtc/transport/ipc/StunAddrsRequestParent.cpp|void StunAddrsRequestParent::SendStunAddrs(const NrIceStunAddrArray& addrs) {|905c7f49033b",
+  "rule": "C22",
+  "folder": "fingerprint/webrtc/declared-network",
+  "file": "dom/media/webrtc/transport/ipc/StunAddrsRequestParent.cpp",
+  "text": "if (StealthMdnsResponderWanted(!addrstring.empty())) { // STEALTH-HOOK(fingerprint/webrtc/declared-network)"
+ },
+ {
+  "key": "C22|fingerprint/webrtc/declared-network|dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp|void WebrtcTCPSocket::OpenWithoutHttpProxy(nsIProxyInfo* aSocksProxyInfo) {|b92a9d7fea87",
+  "rule": "C22",
+  "folder": "fingerprint/webrtc/declared-network",
+  "file": "dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp",
+  "text": "StealthTcpSocketBorn(this, &prAddr); // STEALTH-HOOK(fingerprint/webrtc/declared-network)"
+ },
+ {
+  "key": "C22|fingerprint/webrtc/declared-network|dom/media/webrtc/transport/nricectx.cpp|void nr_ice_compute_codeword(char* buf, int len, char* codeword) {|edb7c0ee8954",
+  "rule": "C22",
+  "folder": "fingerprint/webrtc/declared-network",
+  "file": "dom/media/webrtc/transport/nricectx.cpp",
+  "text": "int nr_socket_local_create_Mozilla(void* obj, nr_transport_addr* addr, // STEALTH-HOOK(fingerprint/webrtc/declared-netwo"
+ },
+ {
+  "key": "C22|fingerprint/webrtc/declared-network|dom/media/webrtc/transport/test/gtest_utils.h|class MtransportTest : public ::testing::Test {|5bf953b4a3ca",
+  "rule": "C22",
+  "folder": "fingerprint/webrtc/declared-network",
+  "file": "dom/media/webrtc/transport/test/gtest_utils.h",
+  "text": "StealthDeclareTestNetwork(); // STEALTH-HOOK(fingerprint/webrtc/declared-network)"
+ },
+ {
+  "key": "C22|fingerprint/webrtc/declared-network|dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.cpp|int nr_ice_set_local_addresses(nr_ice_ctx *ctx,|16358a620670",
+  "rule": "C22",
+  "folder": "fingerprint/webrtc/declared-network",
+  "file": "dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.cpp",
+  "text": "if (int rv; nr_stealth_exit_addrs_guard(ctx, stun_addrs, stun_addr_ct, &rv)) return rv; // STEALTH-HOOK(fingerprint/webr"
+ },
+ {
+  "key": "C22|fingerprint/webrtc/declared-network|dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.cpp|static int nr_ice_get_default_local_address(nr_ice_ctx *ctx, int ip_version, nr_|ba9b7ea6d876",
+  "rule": "C22",
+  "folder": "fingerprint/webrtc/declared-network",
+  "file": "dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.cpp",
+  "text": "if (int rv; nr_stealth_default_local_address_guard(ctx, ip_version, addrs, addr_ct, addrp, &rv)) return rv; // STEALTH-H"
+ },
+ {
+  "key": "C22|fingerprint/webrtc/declared-network|dom/media/webrtc/transport/third_party/nICEr/src/stun/addrs.cpp|nr_stun_get_addrs(nr_local_addr addrs[], int maxaddrs, int *count)|dfe23b34b243",
+  "rule": "C22",
+  "folder": "fingerprint/webrtc/declared-network",
+  "file": "dom/media/webrtc/transport/third_party/nICEr/src/stun/addrs.cpp",
+  "text": "_status = nr_stealth_declared_addrs(addrs, maxaddrs, count); // STEALTH-HOOK(fingerprint/webrtc/declared-network)"
+ },
+ {
+  "key": "C22|network/doh|dom/media/webrtc/jsapi/MediaTransportHandler.cpp|void MediaTransportImplNicer::SetProxyConfig(|cf5e52728a5d",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "dom/media/webrtc/jsapi/MediaTransportHandler.cpp",
+  "text": "StealthIceResolverSetContext(mDNSResolver, aProxyConfig); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|dom/media/webrtc/transport/nriceresolver.cpp|int NrIceResolver::resolve(nr_resolver_resource* resource,|c8491237de3c",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "dom/media/webrtc/transport/nriceresolver.cpp",
+  "text": "StealthIceResolverLookupAttributes(this, &attrs); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/base/TRRLoadInfo.cpp|already_AddRefed<nsILoadInfo> TRRLoadInfo::Clone() const {|3e8d99696719",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/base/TRRLoadInfo.cpp",
+  "text": "StealthTRRCloneContext(this, new TRRLoadInfo(mResultPrincipalURI, mInternalContentPolicyType)); // STEALTH-HOOK(network/"
+ },
+ {
+  "key": "C22|network/doh|netwerk/base/TRRLoadInfo.cpp|nsresult TRRLoadInfo::SetOriginAttributes(|90179a02704b",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/base/TRRLoadInfo.cpp",
+  "text": "if (nsresult rv; StealthTRRSetOriginAttributes(mOriginAttributes, aOriginAttributes, &rv)) return rv; // STEALTH-HOOK(ne"
+ },
+ {
+  "key": "C22|network/doh|netwerk/base/nsIOService.cpp|IOServiceProxyCallback::OnProxyAvailable(nsICancelable* request,|cab188c50663",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/base/nsIOService.cpp",
+  "text": "if (StealthSpeculativeThroughProxy(channel, pi, status, mCallbacks, mOriginAttributes)) return NS_OK; // STEALTH-HOOK(ne"
+ },
+ {
+  "key": "C22|network/doh|netwerk/dns/TRR.cpp|nsresult TRR::SendHTTPRequest() {|03820814b989",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/dns/TRR.cpp",
+  "text": "StealthTRRConnInfoUsable(mOriginSuffix, StaticPrefs::network_trr_async_connInfo())) { // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/dns/TRR.cpp|nsresult TRR::SendHTTPRequest() {|2d89570c2c29",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/dns/TRR.cpp",
+  "text": "StealthRequestTRRModeScope trrScope(mRec); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/dns/TRRService.cpp|uint32_t TRRService::GetRequestTimeout() {|e36e55be8f5e",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/dns/TRRService.cpp",
+  "text": "if (StealthRequestResolverMode(mMode) == nsIDNSService::MODE_TRRONLY) { // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/dns/nsDNSService2.cpp|nsDNSService::GetCurrentTrrMode(nsIDNSService::ResolverMode* aMode) {|cadff0f62de8",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/dns/nsDNSService2.cpp",
+  "text": "if (StealthRequestTRRMode(aMode)) return NS_OK; // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/dns/nsHostResolver.cpp|nsHostResolver::LookupStatus nsHostResolver::CompleteLookupLocked(|1bb925072ab1",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/dns/nsHostResolver.cpp",
+  "text": "newRRSet = StealthSessionOrderOfTheExit(rec->mEffectiveTRRMode, rec->mTrrServer, rec->originSuffix, newRRSet); // STEALT"
+ },
+ {
+  "key": "C22|network/doh|netwerk/ipc/ProxyConfigLookup.cpp|nsresult ProxyConfigLookup::DoProxyResolve(nsICancelable** aLookupCancellable) {|4602713f2483",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/ipc/ProxyConfigLookup.cpp",
+  "text": "if (StealthApplyTRRLookupContext(channel, &rv)) return rv; // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/ipc/ProxyConfigLookupChild.cpp|bool ProxyConfigLookupChild::Create(|798b0ae58031",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/ipc/ProxyConfigLookupChild.cpp",
+  "text": "StealthSendTRRLookupContext(socketChild); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/AlternateServices.cpp|void AltSvcCache::UpdateAltServiceMapping(|794cd57a2fa5",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/AlternateServices.cpp",
+  "text": "if (StealthHappyEyeballsWithProxy(pi, originAttributes, StaticPrefs::network_http_happy_eyeballs_enabled() && !pi)) { //"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/AlternateServices.cpp|void AltSvcMapping::GetConnectionInfo(|801599184e5c",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/AlternateServices.cpp",
+  "text": "StealthHappyEyeballsWithProxy(pi, originAttributes, StaticPrefs::network_http_happy_eyeballs_enabled() && !pi)) // STEAL"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/AlternateServices.cpp|void Http3FirstAltSvcMapping::GetConnectionInfo(|801599184e5c",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/AlternateServices.cpp",
+  "text": "StealthHappyEyeballsWithProxy(pi, originAttributes, StaticPrefs::network_http_happy_eyeballs_enabled() && !pi)) // STEAL"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/ConnectionEstablisher.cpp|void ConnectionEstablisher::FinishInternal(nsresult aResult) {|1b5225f1aebe",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/ConnectionEstablisher.cpp",
+  "text": "StealthTunnelCostRecordConnect(mConnInfo, mConnectStart, mTcpConnectEnd); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/DnsAndConnectSocket.cpp|nsresult DnsAndConnectSocket::SetupConn(bool isPrimary, nsresult status) {|660514794f80",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/DnsAndConnectSocket.cpp",
+  "text": "if (StealthTunnelDrivesConnect(mTransaction, ent->mConnInfo->FirstHopSSL() && !ent->mConnInfo->UsingConnect())) { // STE"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/DnsAndConnectSocket.cpp|nsresult DnsAndConnectSocket::SetupDnsFlags(ConnectionEntry* ent) {|134718e86864",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/DnsAndConnectSocket.cpp",
+  "text": "StealthProxyNameAttributes(mProxyNotTransparent, mConnInfo->GetOriginAttributes()), getter_AddRefs(record)); // STEALTH-"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/DnsAndConnectSocket.cpp|nsresult DnsAndConnectSocket::TransportSetup::ResolveHost(|a842d0b075d3",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/DnsAndConnectSocket.cpp",
+  "text": "StealthProxyNameAttributes(dnsAndSock->mProxyNotTransparent, dnsAndSock->mConnInfo->GetOriginAttributes()), // STEALTH-H"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/DnsAndConnectSocket.cpp|nsresult DnsAndConnectSocket::TransportSetup::SetupConn(|0fa7aebdb02f",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/DnsAndConnectSocket.cpp",
+  "text": "StealthConnectDnsPhase(conn, transaction, nullTrans, dnsAndSock->mObservedTimings); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/DnsAndConnectSocket.cpp|nsresult DnsAndConnectSocket::TransportSetup::SetupStreams(|35ba3dfcce2e",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/DnsAndConnectSocket.cpp",
+  "text": "if (StealthConnectDisablesRfc1918(dnsAndSock->mConnInfo, !dnsAndSock->Allow1918())) { // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/DnsAndConnectSocket.cpp|nsresult DnsAndConnectSocket::TransportSetup::SetupStreams(|a842d0b075d3",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/DnsAndConnectSocket.cpp",
+  "text": "StealthProxyNameAttributes(dnsAndSock->mProxyNotTransparent, dnsAndSock->mConnInfo->GetOriginAttributes()), // STEALTH-H"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/HTTPSRecordResolver.cpp|nsresult HTTPSRecordResolver::FetchHTTPSRRInternal(|a94536f12f75",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/HTTPSRecordResolver.cpp",
+  "text": "if (!StealthHttpsRecordChecksTheCname(mConnInfo, mTransaction, StaticPrefs::network_dns_https_rr_check_record_with_cname"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/HappyEyeballsConnectionAttempt.cpp|nsresult HappyEyeballsConnectionAttempt::CreateHappyEyeballs(|26012b956a0e",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/HappyEyeballsConnectionAttempt.cpp",
+  "text": "const StealthTunnelCostScope stealthCost(mConnInfo); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/HappyEyeballsConnectionAttempt.cpp|nsresult HappyEyeballsConnectionAttempt::CreateHappyEyeballs(|ab9bb0e8e0fe",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/HappyEyeballsConnectionAttempt.cpp",
+  "text": "StealthPreferIPv4ForTheExit(mConnInfo, ShouldPreferIPv4DueToNoIPv6Connectivity())) { // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/Http2StreamTunnel.cpp|nsresult Http2StreamTunnel::GenerateHeaders(nsCString& aCompressedData,|87a0c156b4ff",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/Http2StreamTunnel.cpp",
+  "text": "authorityHeader.AppendInt(StealthConnectPort(this, mConnectionInfo->OriginPort())); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/Http2StreamTunnel.cpp|nsresult Http2StreamTunnel::GenerateHeaders(nsCString& aCompressedData,|9dfc204ad575",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/Http2StreamTunnel.cpp",
+  "text": "authorityHeader = StealthConnectHost(this, mConnectionInfo->GetOrigin()); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/TLSTransportLayer.cpp|bool TLSTransportLayer::Init(const char* aTLSHost, int32_t aTLSPort) {|68bd81dc6ce0",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/TLSTransportLayer.cpp",
+  "text": "PR_AF_INET, aTLSHost, aTLSPort, nullptr, StealthTransportContext(this, OriginAttributes()), 0, 0, mFD, // STEALTH-HOOK(n"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/TRRServiceChannel.cpp|TRRServiceChannel::OnProxyAvailable(nsICancelable* request, nsIChannel* channel,|9337413b50f2",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/TRRServiceChannel.cpp",
+  "text": "if (StealthTRRServiceOnProxyAnswer(this, status, pi)) return NS_OK; // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/TRRServiceChannel.cpp|nsresult TRRServiceChannel::BeginConnect() {|1fd9e6c87080",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/TRRServiceChannel.cpp",
+  "text": "host, port, \"\"_ns, mUsername, proxyInfo, StealthTRRConnectionAttributes(this, OriginAttributes()), isHttps); // STEALTH-"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/TRRServiceChannel.cpp|nsresult TRRServiceChannel::BeginConnect() {|673570350f6b",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/TRRServiceChannel.cpp",
+  "text": "StealthTRRConnectionAttributes(this, OriginAttributes())); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/TRRServiceChannel.cpp|nsresult TRRServiceChannel::Connect() {|eefda21c1bac",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/TRRServiceChannel.cpp",
+  "text": "if (StealthTRRWarmConnect(this, mConnectionInfo, mCaps)) return NS_BINDING_ABORTED; // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/TRRServiceChannel.cpp|nsresult TRRServiceChannel::MaybeResolveProxyAndBeginConnect() {|b5ebee40ecdf",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/TRRServiceChannel.cpp",
+  "text": "NS_SUCCEEDED(StealthTRRServiceProxyLookup(this, ResolveProxy()))) { // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/TRRServiceChannel.cpp|nsresult TRRServiceChannel::ResolveProxy() {|4683ca02e1ad",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/TRRServiceChannel.cpp",
+  "text": "StealthSetTRRLookupContext(this); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/TlsHandshaker.cpp|void TlsHandshaker::ReportSecureConnectionStart() {|3a9e039d8c86",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/TlsHandshaker.cpp",
+  "text": "if (StealthTunnelStartsHandshakeLater(mOwner)) return; // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/happy_eyeballs_glue/src/lib.rs|pub unsafe extern \"C\" fn happy_eyeballs_create(|f7b9c7d0ca8d",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/happy_eyeballs_glue/src/lib.rs",
+  "text": "let connection_attempt_delay_ms = stealth_tunnel::stealth_add(connection_attempt_delay_ms); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpChannel.cpp|nsHttpChannel::ComputeProxyDNSStrategy() {|d589c3e192a4",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpChannel.cpp",
+  "text": "if (StealthChannelResolvesTheOrigin(this, mConnectionInfo)) return nsIHttpChannelInternal::PROXY_DNS_STRATEGY_ORIGIN; //"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpChannel.cpp|nsHttpChannel::OnProxyAvailable(nsICancelable* request, nsIChannel* channel,|3282e3682e1e",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpChannel.cpp",
+  "text": "if (StealthChannelOnProxyAnswer(this, status, pi)) return NS_OK; // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpChannel.cpp|nsresult nsHttpChannel::BeginConnect() {|9e5b3411f130",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpChannel.cpp",
+  "text": "StealthChannelAsksForTheRecordInATunnel(this, mConnectionInfo, !mConnectionInfo->UsingConnect()) && canUseHTTPSRRonNetwo"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpChannel.cpp|nsresult nsHttpChannel::BeginConnect() {|db79f7b4c28a",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpChannel.cpp",
+  "text": "if (StealthProxyTurnsHappyEyeballsOff(mConnectionInfo, mProxyInfo)) { // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpChannel.cpp|nsresult nsHttpChannel::BeginConnect() {|dc2b596c8284",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpChannel.cpp",
+  "text": "StealthRequestTRRModeScope trrScope(this); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpChannel.cpp|nsresult nsHttpChannel::MaybeUseHTTPSRRForUpgrade(bool aShouldUpgrade,|dc2b596c8284",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpChannel.cpp",
+  "text": "StealthRequestTRRModeScope trrScope(this); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpChannel.cpp|void nsHttpChannel::MaybeResolveProxyAndBeginConnect() {|a0f30ba3931d",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpChannel.cpp",
+  "text": "} else if (NS_SUCCEEDED(StealthChannelProxyLookup(this, ResolveProxy()))) { // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpChannel.cpp|void nsHttpChannel::MaybeStartDNSPrefetch() {|dc2b596c8284",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpChannel.cpp",
+  "text": "StealthRequestTRRModeScope trrScope(this); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpConnection.cpp|nsHttpConnection::OnTransportStatus(nsITransport* trans, nsresult status,|43e4b3113641",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpConnection.cpp",
+  "text": "if (StealthTunnelHoldsStatus(this, status, mTlsHandshaker)) return NS_OK; // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpConnection.cpp|nsresult nsHttpConnection::MakeConnectString(nsAHttpTransaction* trans,|af4a88b53224",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpConnection.cpp",
+  "text": "StealthDohConnectAuthorization(trans, request); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpConnectionInfo.cpp|already_AddRefed<nsHttpConnectionInfo> nsHttpConnectionInfo::Clone() const {|95900ce0e105",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpConnectionInfo.cpp",
+  "text": "StealthConnectCarryLiteral(this, clone); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpConnectionInfo.cpp|bool nsHttpConnectionInfo::HostIsLocalIPLiteral() const {|748baea97244",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpConnectionInfo.cpp",
+  "text": "nsAutoCString host(StealthConnectSiteHost(this, ProxyHost() ? ProxyHost() : Origin())); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpConnectionMgr.cpp|nsresult nsHttpConnectionMgr::DispatchTransaction(ConnectionEntry* ent,|73c218612317",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpConnectionMgr.cpp",
+  "text": "StealthConnectCarryLiteral(ent->mConnInfo, trans->ConnectionInfo()); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpConnectionMgr.cpp|nsresult nsHttpConnectionMgr::MakeNewConnection(|3bc44c62bb8e",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpConnectionMgr.cpp",
+  "text": "if (StealthConnectTargetPending(this, trans, ent->mConnInfo)) return NS_ERROR_NOT_AVAILABLE; // STEALTH-HOOK(network/doh"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpConnectionMgr.cpp|nsresult nsHttpConnectionMgr::ProcessNewTransaction(nsHttpTransaction* trans) {|b1b47ede5745",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpConnectionMgr.cpp",
+  "text": "if (StealthConnectTargetPending(this, trans, ent->mConnInfo, true)) return NS_OK; // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpConnectionMgr.cpp|void nsHttpConnectionMgr::DoSpeculativeConnectionInternal(|039cacd3f562",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpConnectionMgr.cpp",
+  "text": "strategy = StealthSpeculationDNSStrategy(aEnt->mConnInfo, strategy); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|netwerk/protocol/http/nsHttpConnectionMgr.cpp|void nsHttpConnectionMgr::DoSpeculativeConnectionInternal(|20d54fad1d08",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "netwerk/protocol/http/nsHttpConnectionMgr.cpp",
+  "text": "if (StealthConnectSpeculationPending(this, aEnt, aTrans, aFetchHTTPSRR)) return; // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|security/manager/ssl/nsNSSCallbacks.cpp|OCSPRequest::Run() {|8a95bc1eb6c1",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "security/manager/ssl/nsNSSCallbacks.cpp",
+  "text": "mozilla::net::StealthKeepRequestContext(mOriginAttributes, attrs); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|toolkit/components/parentalcontrols/nsParentalControlsServiceWin.cpp|nsParentalControlsService::nsParentalControlsService()|a45a87172b9a",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "toolkit/components/parentalcontrols/nsParentalControlsServiceWin.cpp",
+  "text": "if (StealthParentalControlsDeclared()) return; // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|toolkit/components/url-classifier/UrlClassifierHashCompleter.sys.mjs|class HashCompleterRequestBase {|3cfca19ac326",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "toolkit/components/url-classifier/UrlClassifierHashCompleter.sys.mjs",
+  "text": "stealthApplyContext(channel, this); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/doh|toolkit/components/url-classifier/UrlClassifierHashCompleter.sys.mjs|export class HashCompleter {|7ca722a65ba9",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "toolkit/components/url-classifier/UrlClassifierHashCompleter.sys.mjs",
+  "text": "if (stealthCompleteInContext(this, aPartialHash, aGethashUrl, aTableName, aCallback)) { return; } // STEALTH-HOOK(networ"
+ },
+ {
+  "key": "C22|network/doh|toolkit/components/url-classifier/nsUrlClassifierDBService.cpp|nsUrlClassifierDBService::Classify(nsIPrincipal* aPrincipal,|7ee066e1da65",
+  "rule": "C22",
+  "folder": "network/doh",
+  "file": "toolkit/components/url-classifier/nsUrlClassifierDBService.cpp",
+  "text": "mozilla::net::StealthLookupContextScope stealthScope(aPrincipal); // STEALTH-HOOK(network/doh)"
+ },
+ {
+  "key": "C22|network/ipv6-literal|netwerk/base/nsSocketTransport2.cpp|nsresult nsSocketTransport::InitiateSocket() {|2feae7f43847",
+  "rule": "C22",
+  "folder": "network/ipv6-literal",
+  "file": "netwerk/base/nsSocketTransport2.cpp",
+  "text": "status = StealthConnect(this, fd, &prAddr, NS_SOCKET_CONNECT_TIMEOUT); // STEALTH-HOOK(network/ipv6-literal)"
+ },
+ {
+  "key": "C22|network/proxy-udp|dom/media/webrtc/jsapi/PeerConnectionImpl.cpp|nsresult PeerConnectionImpl::SetConfiguration(|f7d1eb4e9bf8",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "dom/media/webrtc/jsapi/PeerConnectionImpl.cpp",
+  "text": "auto proxyConfig = StealthProxyConfigOf(mWindow.get(), mForceProxy, GetProxyConfig()); // STEALTH-HOOK(network/proxy-udp"
+ },
+ {
+  "key": "C22|network/proxy-udp|dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp|NS_IMETHODIMP WebrtcTCPSocket::OnProxyAvailable(nsICancelable* aRequest,|59f71e10e931",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp",
+  "text": "if (StealthTcpSocketRefusesDirect(this, aResult, aProxyinfo)) return NS_OK; // STEALTH-HOOK(network/proxy-udp)"
+ },
+ {
+  "key": "C22|network/proxy-udp|dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp|nsresult WebrtcTCPSocket::DoProxyConfigLookup() {|5382d7d8318b",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp",
+  "text": "if (StealthSwapTcpLookupChannel(this, channel, &rv)) return rv; // STEALTH-HOOK(network/proxy-udp)"
+ },
+ {
+  "key": "C22|network/proxy-udp|dom/media/webrtc/transport/nr_socket_proxy_config.cpp|NrSocketProxyConfig::NrSocketProxyConfig(|c40e3367e980",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "dom/media/webrtc/transport/nr_socket_proxy_config.cpp",
+  "text": ": mPrivate(net::StealthPcUdpProxyOf(aProxyConfig, new Private({aProxyConfig}))) {} // STEALTH-HOOK(network/proxy-udp)"
+ },
+ {
+  "key": "C22|network/proxy-udp|dom/media/webrtc/transport/nr_socket_prsock.cpp|int NrSocket::create(nr_transport_addr* addr) {|1b8c4ff0fd49",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "dom/media/webrtc/transport/nr_socket_prsock.cpp",
+  "text": "if (StealthUdpProxyAttachRefused(fd_, mProxyConfig)) ABORT(R_INTERNAL); // STEALTH-HOOK(network/proxy-udp)"
+ },
+ {
+  "key": "C22|network/proxy-udp|dom/media/webrtc/transport/nr_socket_prsock.cpp|int NrSocket::create(nr_transport_addr* addr) {|1e0c141a192f",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "dom/media/webrtc/transport/nr_socket_prsock.cpp",
+  "text": "status = StealthPRBind(fd_, &naddr); // STEALTH-HOOK(network/proxy-udp)"
+ },
+ {
+  "key": "C22|network/proxy-udp|dom/media/webrtc/transport/nr_socket_prsock.cpp|int NrSocketBase::CreateSocket(|7338babcd03a",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "dom/media/webrtc/transport/nr_socket_prsock.cpp",
+  "text": "if (config) ABORT(R_REJECTED); // STEALTH-HOOK(network/proxy-udp)"
+ },
+ {
+  "key": "C22|network/proxy-udp|dom/media/webrtc/transport/nricectx.cpp|nsresult NrIceCtx::StartGathering(bool default_route_only,|9956e9963bdc",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "dom/media/webrtc/transport/nricectx.cpp",
+  "text": "if (StealthIceGatherWaitsForProxy(this, default_route_only, obfuscate_host_addresses)) return NS_OK; // STEALTH-HOOK(net"
+ },
+ {
+  "key": "C22|network/proxy-udp|netwerk/base/nsUDPSocket.cpp|int64_t nsUDPSocket::GetFileDescriptor() {|a7b0b894a492",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "netwerk/base/nsUDPSocket.cpp",
+  "text": "if (StealthSocksUdpHasNoHandle(mFD)) return -1; // STEALTH-HOOK(network/proxy-udp)"
+ },
+ {
+  "key": "C22|network/proxy-udp|netwerk/base/nsUDPSocket.cpp|nsUDPSocket::InitWithAddress(const NetAddr* aAddr, nsIPrincipal* aPrincipal,|c5055fb682c8",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "netwerk/base/nsUDPSocket.cpp",
+  "text": "if (StealthSocksUdpLayerFailed(mFD, mSocksProxy)) goto fail; // STEALTH-HOOK(network/proxy-udp)"
+ },
+ {
+  "key": "C22|network/proxy-udp|netwerk/base/nsUDPSocket.cpp|nsUDPSocket::InitWithAddress(const NetAddr* aAddr, nsIPrincipal* aPrincipal,|d1702cc433af",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "netwerk/base/nsUDPSocket.cpp",
+  "text": "StealthSocksUdpBorn(mFD); // STEALTH-HOOK(network/proxy-udp)"
+ },
+ {
+  "key": "C22|network/proxy-udp|netwerk/dns/TRRServiceBase.cpp|already_AddRefed<nsHttpConnectionInfo> TRRServiceBase::CreateConnInfoHelper(|627ba434039a",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "netwerk/dns/TRRServiceBase.cpp",
+  "text": "bool http3Allowed = StealthRoadCarriesHttp3Of(aProxyInfo, proxyInfo ? proxyInfo->IsDirect() : true); // STEALTH-HOOK(net"
+ },
+ {
+  "key": "C22|network/proxy-udp|netwerk/ipc/ProxyConfigLookup.cpp|nsresult ProxyConfigLookup::DoProxyResolve(nsICancelable** aLookupCancellable) {|e7e999da5de5",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "netwerk/ipc/ProxyConfigLookup.cpp",
+  "text": "if (StealthSwapLookupChannel(mURI, mProxyResolveFlags, channel, &rv)) return rv; // STEALTH-HOOK(network/proxy-udp)"
+ },
+ {
+  "key": "C22|network/proxy-udp|netwerk/ipc/ProxyConfigLookupChild.cpp|bool ProxyConfigLookupChild::Create(|b78fed7a3452",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "netwerk/ipc/ProxyConfigLookupChild.cpp",
+  "text": "StealthSendLookupLoadInfo(socketChild); // STEALTH-HOOK(network/proxy-udp)"
+ },
+ {
+  "key": "C22|network/proxy-udp|netwerk/protocol/http/AlternateServices.cpp|void AltSvcCache::UpdateAltServiceMapping(|a2f927389b34",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "netwerk/protocol/http/AlternateServices.cpp",
+  "text": "bool isProxyAllowed = StealthProxyAllowsHttp3(pi, pi ? (pi->IsDirect() || pi->IsHttp3Proxy()) : true); // STEALTH-HOOK(n"
+ },
+ {
+  "key": "C22|network/proxy-udp|netwerk/protocol/http/DnsAndConnectSocket.cpp|DnsAndConnectSocket::DnsAndConnectSocket(nsHttpConnectionInfo* ci,|fb099d83fe3b",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "netwerk/protocol/http/DnsAndConnectSocket.cpp",
+  "text": "mIsHttp3 = StealthHttp3ThroughSocks5(mConnInfo, mConnInfo->IsHttp3ProxyConnection()); // STEALTH-HOOK(network/proxy-udp)"
+ },
+ {
+  "key": "C22|network/proxy-udp|netwerk/protocol/http/DnsAndConnectSocket.cpp|void DnsAndConnectSocket::CheckProxyConfig() {|0d7bd41e4c13",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "netwerk/protocol/http/DnsAndConnectSocket.cpp",
+  "text": "if (StealthSocksResolvesHost(mIsHttp3, mProxyTransparentResolvesHost)) { // STEALTH-HOOK(network/proxy-udp)"
+ },
+ {
+  "key": "C22|network/proxy-udp|netwerk/protocol/http/Http3Session.cpp|nsresult Http3Session::Init(nsHttpConnectionInfo* aConnInfo,|aaa27856c663",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "netwerk/protocol/http/Http3Session.cpp",
+  "text": "StealthUseNsprForSocksUdp(aConnInfo, StaticPrefs::network_http_http3_use_nspr_for_io() || aIsTunnel); // STEALTH-HOOK(ne"
+ },
+ {
+  "key": "C22|network/proxy-udp|netwerk/protocol/http/HttpBaseChannel.cpp|bool HttpBaseChannel::Http3Allowed() const {|035f6b7de472",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "netwerk/protocol/http/HttpBaseChannel.cpp",
+  "text": "StealthSocksProxyIsHttp3Capable(mProxyInfo.get(), static_cast<nsProxyInfo*>(mProxyInfo.get())->IsHttp3Proxy())) // STEAL"
+ },
+ {
+  "key": "C22|network/proxy-udp|netwerk/protocol/http/TRRServiceChannel.cpp|nsresult TRRServiceChannel::SetupTransaction() {|42a3210dda04",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "netwerk/protocol/http/TRRServiceChannel.cpp",
+  "text": "if (!Http3Allowed() || StealthRoadBlocksHttp3(mConnectionInfo->ProxyInfo(), useNonDirectProxy)) { // STEALTH-HOOK(networ"
+ },
+ {
+  "key": "C22|network/proxy-udp|netwerk/socket/nsSOCKSIOLayer.cpp|nsresult nsSOCKSIOLayerAddToSocket(int32_t family, const char* host,|6a90b48c58ad",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "netwerk/socket/nsSOCKSIOLayer.cpp",
+  "text": "mozilla::net::nsSOCKSUDPIOLayerWarm(proxy, socksVersion); // STEALTH-HOOK(network/proxy-udp)"
+ },
+ {
+  "key": "C22|network/proxy-udp|toolkit/xre/nsAppRunner.cpp|nsresult XREMain::XRE_mainRun() {|58ea98f2542b",
+  "rule": "C22",
+  "folder": "network/proxy-udp",
+  "file": "toolkit/xre/nsAppRunner.cpp",
+  "text": "StealthLockIcePrefs(); // STEALTH-HOOK(network/proxy-udp)"
+ },
+ {
+  "key": "C22|network/proxy|modules/libpref/init/StaticPrefList.yaml||e719a2ed461d",
+  "rule": "C22",
+  "folder": "network/proxy",
+  "file": "modules/libpref/init/StaticPrefList.yaml",
+  "text": "value: 0 # STEALTH-HOOK(network/proxy)"
+ },
+ {
+  "key": "C22|platform/build-tools|python/mozbuild/mozbuild/backend/recursivemake.py|class RecursiveMakeBackend(MakeBackend):|8360e97cefc6",
+  "rule": "C22",
+  "folder": "platform/build-tools",
+  "file": "python/mozbuild/mozbuild/backend/recursivemake.py",
+  "text": "objs_ref = \" \\\\\\n \".join(stealth_absolute_object_path(o, os.path.relpath(o, obj.objdir)) for o in objs) # STEALTH-HOOK(p"
+ },
+ {
+  "key": "C22|platform/build-tools|python/mozbuild/mozbuild/jar.py|class JarMaker:|2146ab58a487",
+  "rule": "C22",
+  "folder": "platform/build-tools",
+  "file": "python/mozbuild/mozbuild/jar.py",
+  "text": "out = stealth_long_path(out) # STEALTH-HOOK(platform/build-tools)"
+ },
+ {
+  "key": "C22|platform/build-tools|third_party/python/vsdownload/vsdownload.py|def _downloadPayload(payload, destname, fileid, allowHashMismatch):|91c1f8dc583d",
+  "rule": "C22",
+  "folder": "platform/build-tools",
+  "file": "third_party/python/vsdownload/vsdownload.py",
+  "text": "stealth_urlretrieve(payload, destname, fileid, download=lambda: urllib.request.urlretrieve(payload[\"url\"], destname)) # "
+ },
+ {
+  "key": "C22|platform/hidden-desktop|third_party/libwebrtc/modules/desktop_capture/cropping_window_capturer_win.cc|bool CroppingWindowCapturerWin::ShouldUseScreenCapturer() {|4db14257fea2",
+  "rule": "C22",
+  "folder": "platform/hidden-desktop",
+  "file": "third_party/libwebrtc/modules/desktop_capture/cropping_window_capturer_win.cc",
+  "text": "if (mozilla::StealthIsOffInputDesktop(selected)) return false; // STEALTH-HOOK(platform/hidden-desktop)"
+ },
+ {
+  "key": "C22|platform/prefs|browser/app/profile/firefox.js|pref(\"media.contextmenu.video-overlay-detection\", true);|3821566969f2",
+  "rule": "C22",
+  "folder": "platform/prefs",
+  "file": "browser/app/profile/firefox.js",
+  "text": "pref(\"browser.translations.enable\", false); // STEALTH-HOOK(platform/prefs)"
+ },
+ {
+  "key": "C22|platform/prefs|browser/app/profile/firefox.js|pref(\"media.contextmenu.video-overlay-detection\", true);|7695802fe317",
+  "rule": "C22",
+  "folder": "platform/prefs",
+  "file": "browser/app/profile/firefox.js",
+  "text": "pref(\"browser.translations.select.enable\", false); // STEALTH-HOOK(platform/prefs)"
+ },
+ {
+  "key": "C22|platform/prefs|modules/libpref/Preferences.cpp|static bool ShouldSanitizePreference(const Pref* const aPref) {|fe604f092453",
+  "rule": "C22",
+  "folder": "platform/prefs",
+  "file": "modules/libpref/Preferences.cpp",
+  "text": "if (StealthPrefAllowedInContent(aPref->Name())) return false; // STEALTH-HOOK(platform/prefs)"
+ },
+ {
+  "key": "C22|platform/script-cache|js/xpconnect/loader/ScriptPreloader.cpp|Result<Ok, nsresult> ScriptPreloader::WriteCache() {|93198749c278",
+  "rule": "C22",
+  "folder": "platform/script-cache",
+  "file": "js/xpconnect/loader/ScriptPreloader.cpp",
+  "text": "StealthMapWrittenCache(cacheFile); // STEALTH-HOOK(platform/script-cache)"
+ },
+ {
+  "key": "C22|platform/script-cache|js/xpconnect/loader/ScriptPreloader.cpp|nsresult ScriptPreloader::CollectReports(nsIHandleReportCallback* aHandleReport,|fe6680148177",
+  "rule": "C22",
+  "folder": "platform/script-cache",
+  "file": "js/xpconnect/loader/ScriptPreloader.cpp",
+  "text": "StealthReportWrittenCache(aHandleReport, aData); // STEALTH-HOOK(platform/script-cache)"
+ },
+ {
+  "key": "C22|platform/untrusted-modules|toolkit/xre/dllservices/UntrustedModulesData.cpp|void ModuleRecord::GetVersionAndVendorInfo(const nsAString& aPath) {|e5bb696a5b2f",
+  "rule": "C22",
+  "folder": "platform/untrusted-modules",
+  "file": "toolkit/xre/dllservices/UntrustedModulesData.cpp",
+  "text": "UniquePtr<wchar_t[]> signedBy(StealthSignatureLookupUnlessOwn(aPath, dllSvc)->GetBinaryOrgName( // STEALTH-HOOK(platform"
+ },
+ {
+  "key": "C22|platform/windows-version|accessible/windows/msaa/CompatibilityUIA.cpp|void Compatibility::GetUiaClientPids(nsTArray<DWORD>& aPids) {|6ec25ef21c8a",
+  "rule": "C22",
+  "folder": "platform/windows-version",
+  "file": "accessible/windows/msaa/CompatibilityUIA.cpp",
+  "text": "if (StealthIsWin11OrLater()) { // STEALTH-HOOK(platform/windows-version)"
+ },
+ {
+  "key": "C22|platform/windows-version|gfx/thebes/gfxDWriteFontList.cpp|nsresult gfxDWriteFontEntry::CreateFontFace(|32b7dc719381",
+  "rule": "C22",
+  "folder": "platform/windows-version",
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "text": "if (StealthWithFontFace5(mFontFace5, !mVariationSettings.IsEmpty())) { // STEALTH-HOOK(platform/windows-version)"
+ },
+ {
+  "key": "C22|platform/windows-version|gfx/thebes/gfxPlatform.cpp|void gfxPlatform::InitWebGPUConfig() {|7d181d414315",
+  "rule": "C22",
+  "folder": "platform/windows-version",
+  "file": "gfx/thebes/gfxPlatform.cpp",
+  "text": "&& StealthIsWin10CreatorsUpdateOrLater() // STEALTH-HOOK(platform/windows-version)"
+ },
+ {
+  "key": "C22|platform/windows-version|gfx/thebes/gfxPlatform.cpp|void gfxPlatform::InitWebRenderConfig() {|47d2db8289c2",
+  "rule": "C22",
+  "folder": "platform/windows-version",
+  "file": "gfx/thebes/gfxPlatform.cpp",
+  "text": "StealthIsWin10AnniversaryUpdateOrLater() && // STEALTH-HOOK(platform/windows-version)"
+ },
+ {
+  "key": "C22|platform/windows-version|mozglue/misc/WindowsDpiInitialization.cpp|WindowsDpiInitializationResult WindowsDpiInitialization() {|0708634b93e6",
+  "rule": "C22",
+  "folder": "platform/windows-version",
+  "file": "mozglue/misc/WindowsDpiInitialization.cpp",
+  "text": "if (StealthIsWin10AnniversaryUpdateOrLater()) { // STEALTH-HOOK(platform/windows-version)"
+ },
+ {
+  "key": "C22|platform/windows-version|netwerk/dns/nsHostResolver.cpp|nsresult nsHostResolver::Init() MOZ_NO_THREAD_SAFETY_ANALYSIS {|0c0efac32341",
+  "rule": "C22",
+  "folder": "platform/windows-version",
+  "file": "netwerk/dns/nsHostResolver.cpp",
+  "text": "sNativeHTTPSSupported = StealthIsWin11OrLater(); // STEALTH-HOOK(platform/windows-version)"
+ },
+ {
+  "key": "C22|platform/windows-version|security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp|bool BuildUtilitySandbox(sandbox::TargetConfig* config,|ecfa18f49750",
+  "rule": "C22",
+  "folder": "platform/windows-version",
+  "file": "security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp",
+  "text": "if (us.mUseWin32kLockdown && StealthIsWin10FallCreatorsUpdateOrLater()) { // STEALTH-HOOK(platform/windows-version)"
+ },
+ {
+  "key": "C22|platform/windows-version|security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp|static bool IsLowPrivilegedAppContainerSupported() {|8e82dc820249",
+  "rule": "C22",
+  "folder": "platform/windows-version",
+  "file": "security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp",
+  "text": "return StealthIsWin10Sep2018UpdateOrLater(); // STEALTH-HOOK(platform/windows-version)"
+ },
+ {
+  "key": "C22|platform/windows-version|security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp|static sandbox::MitigationFlags DynamicCodeFlagForSystemMediaLibraries() {|05dbb0cbfad7",
+  "rule": "C22",
+  "folder": "platform/windows-version",
+  "file": "security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp",
+  "text": "if (StealthIsWin10CreatorsUpdateOrLater()) { // STEALTH-HOOK(platform/windows-version)"
+ },
+ {
+  "key": "C22|platform/windows-version|security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp|static sandbox::MitigationFlags DynamicCodeFlagForSystemMediaLibraries() {|0708634b93e6",
+  "rule": "C22",
+  "folder": "platform/windows-version",
+  "file": "security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp",
+  "text": "if (StealthIsWin10AnniversaryUpdateOrLater()) { // STEALTH-HOOK(platform/windows-version)"
+ },
+ {
+  "key": "C22|platform/windows-version|toolkit/modules/WindowsRegistry.sys.mjs|export var WindowsRegistry = {|1cf0c7495d8d",
+  "rule": "C22",
+  "folder": "platform/windows-version",
+  "file": "toolkit/modules/WindowsRegistry.sys.mjs",
+  "text": "if (stealthDeclaresWindowsVersionValue(aRoot, aPath, aKey)) { return stealthWindowsVersionValue(aKey); } // STEALTH-HOOK"
+ },
+ {
+  "key": "C22|platform/windows-version|toolkit/xre/dllservices/mozglue/WindowsMsctfInitialization.cpp|bool WindowsMsctfInitialization() {|a11177687c30",
+  "rule": "C22",
+  "folder": "platform/windows-version",
+  "file": "toolkit/xre/dllservices/mozglue/WindowsMsctfInitialization.cpp",
+  "text": "if (!StealthIsWin1122H2OrLater()) { // STEALTH-HOOK(platform/windows-version)"
+ },
+ {
+  "key": "C22|platform/windows-version|toolkit/xre/nsAppRunner.cpp|nsIXULRuntime::ContentWin32kLockdownState GetLiveWin32kLockdownState() {|2bb49b64b04a",
+  "rule": "C22",
+  "folder": "platform/windows-version",
+  "file": "toolkit/xre/nsAppRunner.cpp",
+  "text": "if (!StealthIsWin10FallCreatorsUpdateOrLater()) { // STEALTH-HOOK(platform/windows-version)"
+ },
+ {
+  "key": "C22|platform/windows-version|widget/windows/WinUtils.cpp|bool WinUtils::MicaAvailable() {|a11177687c30",
+  "rule": "C22",
+  "folder": "platform/windows-version",
+  "file": "widget/windows/WinUtils.cpp",
+  "text": "if (!StealthIsWin1122H2OrLater()) { // STEALTH-HOOK(platform/windows-version)"
+ },
+ {
+  "key": "C22|platform/windows-version|xpcom/base/nsSystemInfo.cpp|nsresult CollectProcessInfo(ProcessInfo& info) {|b3fa50eda3aa",
+  "rule": "C22",
+  "folder": "platform/windows-version",
+  "file": "xpcom/base/nsSystemInfo.cpp",
+  "text": "if (StealthIsWin10Sep2018UpdateOrLater()) { // STEALTH-HOOK(platform/windows-version)"
+ },
+ {
+  "key": "C22|stillborn/api-keys|toolkit/components/url-classifier/SafeBrowsing.sys.mjs|export var SafeBrowsing = {|eb68c17250b9",
+  "rule": "C22",
+  "folder": "stillborn/api-keys",
+  "file": "toolkit/components/url-classifier/SafeBrowsing.sys.mjs",
+  "text": "StealthObserveApiKey(this); // STEALTH-HOOK(stillborn/api-keys)"
+ },
+ {
+  "key": "C22|stillborn/api-keys|toolkit/components/urlformatter/URLFormatter.sys.mjs|nsURLFormatterService.prototype = {|210b6c3eb70f",
+  "rule": "C22",
+  "folder": "stillborn/api-keys",
+  "file": "toolkit/components/urlformatter/URLFormatter.sys.mjs",
+  "text": "aMsg = StealthTrimApiKeys(aMsg); // STEALTH-HOOK(stillborn/api-keys)"
+ },
+ {
+  "key": "C22|stillborn/api-keys|toolkit/components/urlformatter/URLFormatter.sys.mjs|nsURLFormatterService.prototype = {|9c3145aaf7de",
+  "rule": "C22",
+  "folder": "stillborn/api-keys",
+  "file": "toolkit/components/urlformatter/URLFormatter.sys.mjs",
+  "text": "StealthApplyApiKeys(nsURLFormatterService.prototype); // STEALTH-HOOK(stillborn/api-keys)"
+ },
+ {
+  "key": "C22|stillborn/security-state|security/manager/ssl/RemoteSecuritySettings.sys.mjs|export var RemoteSecuritySettings = {|5538a331a0cd",
+  "rule": "C22",
+  "folder": "stillborn/security-state",
+  "file": "security/manager/ssl/RemoteSecuritySettings.sys.mjs",
+  "text": "if (ChromeUtils.importESModule(\"resource://gre/modules/psm/StealthSecurityState.sys.mjs\").StealthSecurityState.ownsSync("
+ },
+ {
+  "key": "C22|stillborn/telemetry|toolkit/components/telemetry/app/TelemetrySend.sys.mjs|export var TelemetrySendImpl = {|fc5a36d29f11",
+  "rule": "C22",
+  "folder": "stillborn/telemetry",
+  "file": "toolkit/components/telemetry/app/TelemetrySend.sys.mjs",
+  "text": "StealthRoutedProcess(process).runAsync(params, params.length, observer); // STEALTH-HOOK(stillborn/telemetry)"
+ },
+ {
+  "key": "C22|stillborn/updater|browser/branding/unofficial/pref/firefox-branding.js|pref(\"startup.homepage_override_url\", \"\");|045ac8a7d243",
+  "rule": "C22",
+  "folder": "stillborn/updater",
+  "file": "browser/branding/unofficial/pref/firefox-branding.js",
+  "text": "pref(\"app.update.interval\", 21600); // STEALTH-HOOK(stillborn/updater)"
+ },
+ {
+  "key": "C22|stillborn/updater|browser/branding/unofficial/pref/firefox-branding.js|pref(\"startup.homepage_override_url\", \"\");|082eaeb828f2",
+  "rule": "C22",
+  "folder": "stillborn/updater",
+  "file": "browser/branding/unofficial/pref/firefox-branding.js",
+  "text": "pref(\"app.update.promptWaitTime\", 691200); // STEALTH-HOOK(stillborn/updater)"
+ },
+ {
+  "key": "C22|stillborn/updater|browser/branding/unofficial/pref/firefox-branding.js|pref(\"startup.homepage_override_url\", \"\");|17ff42c01294",
+  "rule": "C22",
+  "folder": "stillborn/updater",
+  "file": "browser/branding/unofficial/pref/firefox-branding.js",
+  "text": "pref(\"app.update.url.details\", \"https://www.mozilla.org/%LOCALE%/firefox/notes\"); // STEALTH-HOOK(stillborn/updater)"
+ },
+ {
+  "key": "C22|stillborn/updater|browser/branding/unofficial/pref/firefox-branding.js|pref(\"startup.homepage_override_url\", \"\");|25a821b3084a",
+  "rule": "C22",
+  "folder": "stillborn/updater",
+  "file": "browser/branding/unofficial/pref/firefox-branding.js",
+  "text": "pref(\"app.update.badgeWaitTime\", 345600); // STEALTH-HOOK(stillborn/updater)"
+ },
+ {
+  "key": "C22|stillborn/updater|browser/branding/unofficial/pref/firefox-branding.js|pref(\"startup.homepage_override_url\", \"\");|5234142d0860",
+  "rule": "C22",
+  "folder": "stillborn/updater",
+  "file": "browser/branding/unofficial/pref/firefox-branding.js",
+  "text": "pref(\"app.update.url.manual\", \"https://www.mozilla.org/%LOCALE%/firefox/new?reason=manual-update\"); // STEALTH-HOOK(stil"
+ },
+ {
+  "key": "C22|stillborn/updater|browser/branding/unofficial/pref/firefox-branding.js|pref(\"startup.homepage_override_url\", \"\");|59962ebece26",
+  "rule": "C22",
+  "folder": "stillborn/updater",
+  "file": "browser/branding/unofficial/pref/firefox-branding.js",
+  "text": "pref(\"app.update.checkInstallTime.days\", 63); // STEALTH-HOOK(stillborn/updater)"
+ },
+ {
+  "key": "C22|stillborn/updater|toolkit/mozapps/update/BackgroundUpdate.sys.mjs|export var BackgroundUpdate = {|af7e72bd6389",
+  "rule": "C22",
+  "folder": "stillborn/updater",
+  "file": "toolkit/mozapps/update/BackgroundUpdate.sys.mjs",
+  "text": "if (StealthUpdate.refusesHostTask()) return null; // STEALTH-HOOK(stillborn/updater)"
+ },
+ {
+  "key": "C22|stillborn/updater|toolkit/mozapps/update/UpdateService.sys.mjs|export class CheckerService {|b3a7c5b38c2f",
+  "rule": "C22",
+  "folder": "stillborn/updater",
+  "file": "toolkit/mozapps/update/UpdateService.sys.mjs",
+  "text": "updates = StealthNoneOffered(this.#parseUpdates(request)); // STEALTH-HOOK(stillborn/updater)"
+ }
+]

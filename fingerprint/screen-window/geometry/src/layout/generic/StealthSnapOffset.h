@@ -17,6 +17,9 @@ namespace mozilla {
 
 // aOffset rounded to a whole number of device pixels on each axis, as
 // LayoutDeviceIntPoint::FromAppUnitsRounded rounds the same point in app units.
+// STEALTH-MIRROR(point-rounding-from-app-units)
+// LayoutDeviceIntPoint::FromAppUnitsRounded of Units.h at
+// FIREFOX_159_0_RELEASE.
 inline LayoutDevicePoint StealthSnapToWholeDevicePx(
     const LayoutDevicePoint& aOffset) {
   return LayoutDevicePoint(float(NSToIntRound(aOffset.x)),

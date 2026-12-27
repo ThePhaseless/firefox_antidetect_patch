@@ -1,5 +1,5 @@
 diff --git a/dom/media/MediaManager.cpp b/dom/media/MediaManager.cpp
-index a3d6a13aa50e48125243e7e15c0322e5e97f5937..6439f8fa3678891ec77928c8b6dfcfc665334126 100644
+index a3d6a13aa50e48125243e7e15c0322e5e97f5937..bcd981243facf35c9e9bcb62a227a21ed3609e0e 100644
 --- a/dom/media/MediaManager.cpp
 +++ b/dom/media/MediaManager.cpp
 @@ -76,6 +76,8 @@
@@ -11,42 +11,6 @@ index a3d6a13aa50e48125243e7e15c0322e5e97f5937..6439f8fa3678891ec77928c8b6dfcfc6
  // A specialization of nsMainThreadPtrHolder for
  // mozilla::dom::CallbackObjectHolder.  See documentation for
  // nsMainThreadPtrHolder in nsProxyRelease.h.  This specialization lets us avoid
-@@ -2151,7 +2153,7 @@ bool MediaManager::EnumerationParams::RealDeviceRequested() const {
-   auto isReal = [](const auto& aDev) { return aDev.mType == DeviceType::Real; };
-   return mVideo.map(isReal).valueOr(false) ||
-          mAudio.map(isReal).valueOr(false) ||
--         mFlags.contains(EnumerationFlag::EnumerateAudioOutputs);
-+         StealthHostSpeakersRequested(mFlags.contains(EnumerationFlag::EnumerateAudioOutputs));  // STEALTH-HOOK(fingerprint/media/enumeration)
- }
- 
- MediaSourceEnum MediaManager::EnumerationParams::VideoInputType() const {
-@@ -2262,7 +2264,7 @@ MediaManager::MaybeRequestPermissionAndEnumerateRawDevices(
-   const bool hasVideo = aParams.mVideo.isSome();
-   const bool hasAudio = aParams.mAudio.isSome();
-   const bool hasAudioOutput =
--      aParams.mFlags.contains(EnumerationFlag::EnumerateAudioOutputs);
-+      StealthHostSpeakersRequested(aParams.mFlags.contains(EnumerationFlag::EnumerateAudioOutputs));  // STEALTH-HOOK(fingerprint/media/enumeration)
-   const bool hasFakeCams = aParams.HasFakeCams();
-   const bool hasFakeMics = aParams.HasFakeMics();
-   // True if at least one of video input or audio input is a real device
-@@ -2410,7 +2412,7 @@ MediaManager::EnumerateRawDevices(EnumerationParams aParams) {
-                     video->mForcedDeviceName.get());
-     devices->AppendElements(std::move(videos));
-   }
--  if (aParams.mFlags.contains(EnumerationFlag::EnumerateAudioOutputs)) {
-+  if (StealthHostSpeakersRequested(aParams.mFlags.contains(EnumerationFlag::EnumerateAudioOutputs))) {  // STEALTH-HOOK(fingerprint/media/enumeration)
-     MediaDeviceSet outputs;
-     MOZ_ASSERT(realBackend);
-     realBackend->EnumerateDevices(MediaSourceEnum::Other,
-@@ -2438,7 +2440,7 @@ MediaManager::EnumerateRawDevices(EnumerationParams aParams) {
-       GetMediaDevices(videoBackend, MediaSourceEnum::Microphone, audios,
-                       aParams.mVideo->mForcedMicrophoneName.get());
-     }
--    if (videoBackend == realBackend) {
-+    if (StealthHostSpeakersForCorrelation(videoBackend == realBackend)) {  // STEALTH-HOOK(fingerprint/media/enumeration)
-       // When using the real backend for video, there could also be
-       // speakers to correlate with. There are no fake speakers.
-       if (speakers.isSome()) {
 @@ -2472,6 +2474,7 @@ RefPtr<ConstDeviceSetPromise> MediaManager::GetPhysicalDevices() {
                                EnumerationFlag::EnumerateAudioOutputs))
        ->Then(
@@ -65,14 +29,42 @@ index a3d6a13aa50e48125243e7e15c0322e5e97f5937..6439f8fa3678891ec77928c8b6dfcfc6
              MOZ_ASSERT_UNREACHABLE(
                  "MaybeRequestPermissionAndEnumerateRawDevices does not reject");
 diff --git a/dom/media/gtest/moz.build b/dom/media/gtest/moz.build
-index 546c548b995a55a882f5de8afdc4f2f188eb7c21..6fc91a11352061e288c4e65048d58e4e3829609c 100644
+index 3c6bacb696914982e6ed508bed1a24fd456b0a77..33ea9f52e5a4930140aa10317bbc228193b7ff2c 100644
 --- a/dom/media/gtest/moz.build
 +++ b/dom/media/gtest/moz.build
-@@ -103,6 +103,7 @@ UNIFIED_SOURCES += [
- ]
- UNIFIED_SOURCES += ["TestStealthAudioNoise.cpp"]  # STEALTH-HOOK(fingerprint/audio/noise)
- UNIFIED_SOURCES += ["TestStealthMediaDeclaration.cpp"]  # STEALTH-HOOK(fingerprint/media/decode-declaration)
-+UNIFIED_SOURCES += ["TestStealthMediaEnumeration.cpp"]  # STEALTH-HOOK(fingerprint/media/enumeration)
+@@ -105,6 +105,7 @@ SOURCES += ["TestStealthBundledCodecs.cpp"]  # STEALTH-HOOK(fingerprint/media/bu
+ SOURCES += ["TestStealthAudioContextValues.cpp"]  # STEALTH-HOOK(fingerprint/audio/context-values)
+ SOURCES += ["TestStealthAudioOutputLatency.cpp"]  # STEALTH-HOOK(fingerprint/audio/context-values)
+ SOURCES += ["TestStealthMediaDeclaration.cpp"]  # STEALTH-HOOK(fingerprint/media/decode-declaration)
++SOURCES += ["TestStealthMediaEnumeration.cpp"]  # STEALTH-HOOK(fingerprint/media/enumeration)
+ SOURCES += ["TestStealthSilentCubeb.cpp"]  # STEALTH-HOOK(fingerprint/audio/silent-output)
  
  if CONFIG["MOZ_WEBRTC"]:
-     LOCAL_INCLUDES += [
+diff --git a/dom/media/webrtc/MediaEngineWebRTC.cpp b/dom/media/webrtc/MediaEngineWebRTC.cpp
+index d915abb45daf277e7c4cfc368a67ceebdfc5c018..f6368284183a6637f5107912775b1dabb77ff00a 100644
+--- a/dom/media/webrtc/MediaEngineWebRTC.cpp
++++ b/dom/media/webrtc/MediaEngineWebRTC.cpp
+@@ -10,6 +10,7 @@
+ #include "MediaManager.h"
+ #include "mozilla/Logging.h"
+ 
++#include "StealthMediaEnumeration.h"  // STEALTH-HOOK(fingerprint/media/enumeration)
+ // Pipewire detection support
+ #if defined(WEBRTC_USE_PIPEWIRE)
+ #  include "modules/desktop_capture/desktop_capturer.h"
+@@ -40,6 +41,7 @@ already_AddRefed<CubebDeviceEnumerator> GetEnumerator() {
+ 
+ MediaEngineWebRTC::MediaEngineWebRTC() {
+   AssertIsOnOwningThread();
++  if (!StealthHostDevicesMayBeAsked()) return;  // STEALTH-HOOK(fingerprint/media/enumeration)
+ 
+   GetChildAndCall(
+       &CamerasChild::ConnectDeviceListChangeListener<MediaEngineWebRTC>,
+@@ -208,6 +210,7 @@ void MediaEngineWebRTC::EnumerateMicrophoneDevices(
+ void MediaEngineWebRTC::EnumerateSpeakerDevices(
+     nsTArray<RefPtr<MediaDevice>>* aDevices) {
+   AssertIsOnOwningThread();
++  if (!StealthHostSpeakersMayBeAsked()) return;  // STEALTH-HOOK(fingerprint/media/enumeration)
+ 
+   RefPtr<CubebDeviceEnumerator> enumerator = GetEnumerator();
+   RefPtr<const AudioDeviceSet> devices =

@@ -4,11 +4,11 @@
 The run builds a never-merged branch and runs only the gtests a regression row names, to prove them red on the old code. A red gtest is the point, so
 the verdict does not read the tests: it reads whether the run PROVED anything.
 
-  green  the build of every leg succeeded, the node was not lost, every gtest job ended, and every gtest leg produced its reports
+  green  the build of every leg succeeded, every gtest job ended, and every gtest leg produced its reports
          (the artifact `gtest-reports-<leg>` holds at least one gtest report that reads as JSON), WHATEVER the reports say
-  red    a build failed, a node was lost, a gtest job did not end, or a leg has no report; never green on a missing report
+  red    a build failed (a runner lost mid-build is a failed build job), a gtest job did not end, or a leg has no report; never green on a missing report
 
-    python3 red_on_old_verdict.py --reports DIR --build R --gtest-win R --gtest-linux R --node R --watch VERDICT [VERDICT ...] [--junit-out DIR]
+    python3 red_on_old_verdict.py --reports DIR --build R --gtest-win R --gtest-linux R [--junit-out DIR]
 
 --junit-out DIR --judge FILE turns each leg's gtest JSON into junit XML (a testcase per test, a <failure> for a failed one), for the registry prover, which reads
 artifacts named `junit-*` or `junitpart-*`: the workflow uploads each as a part, `junitpart-*` (the judge reads `junit-*` by kind and would refuse another), as `junitpart-gtest-red-on-old-<leg>`. What a gtest case IS (failed, skipped, not run, passed) is decided by the one
@@ -31,10 +31,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import legs  # noqa: E402
-
-#: What latitude_node.py's watch says when a machine was lost, or the watch gave the run up.
-NODE_LOST = ("lost", "failed")
-
 
 def reports_of(folder: Path) -> list:
     """The gtest reports in `folder`: the JSON files that read as a report (gtest's own: a `tests` count). A backtrace or a log is not one."""
@@ -106,16 +102,11 @@ def write_junit(reports_dir: Path, out: Path, judge) -> list:
     return written
 
 
-def judge(reports_dir: Path, build: str, gtests: dict, node: str, watches: list):
+def judge(reports_dir: Path, build: str, gtests: dict):
     """(green, the line to print). `gtests` maps a leg's name to the result of its gtest job."""
     problems, said = [], []
     if build != "success":
         problems.append("the build ended %s" % (build or "with no result"))
-    if node != "success":
-        problems.append("the node job ended %s" % (node or "with no result"))
-    lost = [w for w in watches if w in NODE_LOST]
-    if lost:
-        problems.append("a node was lost (the watch said %s)" % ", ".join(lost))
     for leg in legs.LEGS:
         result = gtests.get(leg.leg, "")
         if result != "success":
@@ -137,12 +128,10 @@ def main(argv=None) -> int:
     ap.add_argument("--build", default="")
     ap.add_argument("--gtest-win", default="")
     ap.add_argument("--gtest-linux", default="")
-    ap.add_argument("--node", default="")
-    ap.add_argument("--watch", nargs="*", default=[])
     ap.add_argument("--junit-out", type=Path, help="also write junitpart-gtest-red-on-old-<leg>/gtest.xml here, from each leg's reports (whatever the verdict)")
     ap.add_argument("--judge", type=Path, help="tools/hook_tests_judge.py (main's), whose gtest_outcome says what each gtest case is; needed with --junit-out")
     a = ap.parse_args(argv)
-    green, line = judge(a.reports, a.build, {"win-x86_64": a.gtest_win, "linux-x86_64": a.gtest_linux}, a.node, a.watch)
+    green, line = judge(a.reports, a.build, {"win-x86_64": a.gtest_win, "linux-x86_64": a.gtest_linux})
     print(line)
     if a.junit_out:
         # Whatever the verdict says; a judge that cannot be loaded is red (no junit, nothing for the prover to read), never a junit written another way.

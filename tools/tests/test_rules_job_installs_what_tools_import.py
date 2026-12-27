@@ -1,15 +1,15 @@
 """The rules job of checks.yml (the one workflow both rounds call) installs every module the repository's tools and tests
 import that Python does not ship.
 
-On 2026-11-05 test_node_jobs_find_their_scripts.py started reading the workflows with
+On 2026-11-05 the test of the jobs' scripts (now test_leg_jobs_find_their_scripts.py) started reading the workflows with
 yaml, and the job still installed pytest alone: `rules` went red on every push to main
 with "No module named 'yaml'", which reads as a broken rule, not a missing package.
 
     python -m pytest tools/tests
 
-A module nothing imports can still be required: a pytest plugin that a command line asks for. The gate runs `pytest -n auto tools/tests` (pytest-xdist) and the
-candidate 45735957970 went red on `rules` because the lock, which had pytest alone, had no xdist (it was installed on the PC that exported): the second test reads
-the pytest command lines of tools/ for the flags that need a plugin.
+A module nothing imports can still be required: a pytest plugin that a command line asks for (pytest-xdist for `-n`) must be in the lock. The candidate
+45735957970 went red on `rules` when a tool ran `pytest -n auto tools/tests` and the lock had pytest alone, no xdist: the second test reads the pytest command
+lines of tools/ for the flags that need a plugin.
 """
 import ast
 import re
@@ -70,8 +70,8 @@ def test_the_rules_job_installs_every_module_the_tools_import():
                          "add it to the lock the rules job installs (scripts/ci/locks/<name>.in, then py_deps.py lock)" % ", ".join(PIP_NAME.get(n, n) for n in missing))
 
 
-def pytest_plugins_required():
-    """{plugin: where} for every pytest command line a file of tools/ builds: a list literal with "pytest" among its strings and a flag that a plugin reads."""
+def pytest_command_lines():
+    """{where: words} for every pytest command line a file of tools/ builds: a list or tuple literal with "pytest" among its strings; where is `file:line`."""
     found = {}
     for source in (ROOT / "tools").rglob("*.py"):
         if "tests" in source.relative_to(ROOT / "tools").parts:
@@ -80,15 +80,28 @@ def pytest_plugins_required():
             if isinstance(node, (ast.List, ast.Tuple)):
                 words = [e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
                 if "pytest" in words:
-                    for flag, plugin in PYTEST_FLAG_PLUGIN.items():
-                        if flag in words:
-                            found.setdefault(plugin, "%s (%s)" % (source.relative_to(ROOT).as_posix(), flag))
+                    found["%s:%d" % (source.relative_to(ROOT).as_posix(), node.lineno)] = words
+    return found
+
+
+def pytest_plugins_required(lines=None):
+    """{plugin: where} for every pytest command line a file of tools/ builds that has a flag a plugin reads (`lines`: {where: words}, those of
+    pytest_command_lines() when None)."""
+    found = {}
+    for where, words in (pytest_command_lines() if lines is None else lines).items():
+        for flag, plugin in PYTEST_FLAG_PLUGIN.items():
+            if flag in words:
+                found.setdefault(plugin, "%s (%s)" % (where, flag))
     return found
 
 
 def test_the_pytest_plugins_the_tools_command_lines_need_are_in_the_lock():
     required = pytest_plugins_required()
-    assert "pytest-xdist" in required, "the gate no longer runs pytest with -n: this test reads that line (tools/export_gate.py); update PYTEST_FLAG_PLUGIN if it changed"
     missing = sorted((p, w) for p, w in required.items() if p not in rules_job_installs())
     assert not missing, ("the rules job of checks.yml does not install %s, which a pytest command line of tools/ needs: add it to scripts/ci/locks/tools.in, then "
                          "py_deps.py lock tools" % ", ".join("%s (%s)" % m for m in missing))
+
+
+def test_a_command_line_with_a_flag_of_a_plugin_needs_that_plugin():
+    assert pytest_plugins_required({"tools/x.py:3": ["-m", "pytest", "-n", "auto", "tools/tests"]}) == {"pytest-xdist": "tools/x.py:3 (-n)"}
+    assert pytest_plugins_required({"tools/x.py:3": ["-m", "pytest", "-q", "-rfE", "tools/tests"]}) == {}

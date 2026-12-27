@@ -22,3 +22,9 @@ ValidateFontDescriptor refactor), which is not this commit.
 ## Hooks in Mozilla files
 
 - `gfx/2d/ScaledFontFontconfig.cpp` (UnscaledFontFontconfig::CreateFromFontDescriptor, the block after FcFontMatch, hard): the diff of the commit.
+
+## Shape
+
+chosen: hooks=0 files=1 removed=12 conflicts=0; a fix of ours called from `ScaledFontFontconfig.cpp`: hooks=2 files=1 removed=0 conflicts=0; why the backport is the diff of Mozilla and leaves with no work when the new tag has it, while code of ours would stay and repeat the fix.
+
+The numbers of the other shape are an estimate: one include and one call. At a port the folder is removed if the tag has the upstream change; if not, the upstream diff is applied again.

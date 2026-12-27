@@ -1,39 +1,17 @@
 [
  {
-  "file": "startupcache/StartupCache.cpp",
-  "function": "",
-  "kind": "add",
-  "form": "registration",
-  "line": "#include \"StealthStartupCache.h\"  // STEALTH-HOOK(platform/startup-cache)",
-  "test": "gtest:StealthStartupCache.AWriteNeverLowersItsIOPriority"
- },
- {
-  "file": "startupcache/StartupCache.cpp",
-  "function": "void StartupCache::MaybeWriteOffMainThread(WriteType aWriteType,",
+  "file": "startupcache/StartupCache.h",
+  "function": "class StartupCache : public nsIMemoryReporter {",
   "kind": "rewrite",
-  "form": "wrap-expression",
-  "line": "        if (StealthWritesMayLowerIOPriority(aUseLowPriorityIO)) {  // STEALTH-HOOK(platform/startup-cache)",
-  "removed": "        if (aUseLowPriorityIO) {",
-  "test": "gtest:StealthStartupCache.AWriteNeverLowersItsIOPriority",
+  "form": "declared-value",
+  "line": "                               bool aUseLowPriorityIO = false);  // STEALTH-HOOK(platform/startup-cache)",
+  "removed": "                               bool aUseLowPriorityIO = true);",
+  "test": "static:build/stealth_check_sources.py",
+  "why": "il valore nasce nella dichiarazione: i chiamanti senza argomento lo prendono da li'",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51524870311",
   "quiet_anchor_why": {
    "kind": "only-place",
-   "why": "The value is born on this line: the hook wraps the condition that decides whether the write lowers its I/O priority, and no other line of the lambda decides it."
+   "why": "The default argument of MaybeWriteOffMainThread is written once, in this declaration of the class: the value changes where Mozilla declares it and nowhere else, and a quieter line of the header declares another member."
   }
- },
- {
-  "file": "startupcache/moz.build",
-  "function": "EXPORTS.mozilla.scache += [",
-  "kind": "add",
-  "form": "registration",
-  "line": "EXPORTS.mozilla.scache += [\"StealthStartupCache.h\"]  # STEALTH-HOOK(platform/startup-cache)",
-  "test": "gtest:StealthStartupCache.AWriteNeverLowersItsIOPriority"
- },
- {
-  "file": "startupcache/test/moz.build",
-  "function": "",
-  "kind": "add",
-  "form": "registration",
-  "line": "UNIFIED_SOURCES += [\"TestStealthStartupCache.cpp\"]  # STEALTH-HOOK(platform/startup-cache)",
-  "test": "gtest:StealthStartupCache.AWriteNeverLowersItsIOPriority"
  }
 ]

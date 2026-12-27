@@ -1,0 +1,28 @@
+{
+ "modified": [
+  "toolkit/components/passwordmgr/BreachAlertsData.sys.mjs"
+ ],
+ "added": {
+  "juggler/StealthBreachList.sys.mjs": "100644",
+  "juggler/tests/a_closed_window_leaves_no_breach_list_behind.test.mjs": "100644"
+ },
+ "sha256": {
+  "juggler/StealthBreachList.sys.mjs": "a52cd94367b128b9371439587915f913e4b6d86ec6a3cc46dc1fe375c28611a2",
+  "juggler/tests/a_closed_window_leaves_no_breach_list_behind.test.mjs": "cbccde204eba3b78bbb23f0b8e09c9fa49c528562eb60093f52de7e6e4b1a6b5"
+ },
+ "inventory": [
+  {
+   "file": "toolkit/components/passwordmgr/BreachAlertsData.sys.mjs",
+   "category": "platform",
+   "feature": "platform-breach-list",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "the last line of the module, after export class BreachAlertsData",
+   "notes": "Hands the class to juggler/StealthBreachList.sys.mjs so that its instances answer from one shared instance. It breaks if upstream renames the class, getAllBreaches or subscribe."
+  }
+ ]
+}

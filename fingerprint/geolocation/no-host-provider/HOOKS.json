@@ -38,7 +38,7 @@
   "form": "declared-value",
   "line": "  pref(\"geo.provider.network.url\", \"\");  // STEALTH-HOOK(fingerprint/geolocation/no-host-provider)",
   "removed": "  pref(\"geo.provider.network.url\", \"https://www.googleapis.com/geolocation/v1/geolocate?key=%GOOGLE_LOCATION_SERVICE_API_KEY%&solution_channel=%OS%\");",
-  "test": "node:juggler/tests/geolocation_network_url_is_empty_by_default.test.mjs#the value is changed on Mozilla's own line, with the hook, and the line is one"
+  "test": "node:juggler/tests/geolocation_network_url_is_empty_by_default.test.mjs#the effective default is empty on Windows, Linux and macOS"
  },
  {
   "file": "toolkit/components/geolocation/GeolocationService.cpp",

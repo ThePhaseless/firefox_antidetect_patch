@@ -1,3 +1,9 @@
 {
- "relation": "product"
+ "relation": "product",
+ "on": [
+  "pref:juggler.locale.override",
+  "pref:juggler.timezone.override",
+  "pref:stealthfox.language.containers",
+  "pref:stealthfox.timezone.containers"
+ ]
 }

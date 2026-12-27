@@ -11,22 +11,17 @@
 
 namespace mozilla::gl {
 
-// Whether a context multisamples, decided by the declaration, not by the
-// host's renderer. aDriverSupports is the feature as the driver reports it,
-// before Mozilla's driver workarounds in GLContext::InitImpl ran.
-bool StealthDeclaredMultisample(bool aDriverSupports);
-
-// GLContext::InitImpl, right after InitFeatures(): keeps the feature as the
-// driver reports it (aReported is GLContext::mStealthReportedMultisample), before
-// Mozilla's driver workarounds run.
-void StealthNoteReportedMultisample(const GLContext* aGl, bool& aReported);
+// Whether the context takes back the feature Mozilla's workaround for bug 978966
+// dropped, decided by the declaration. The Basic Render Driver is ANGLE's D3D11
+// software device, which reports multisampling in ES2 and ES3 alike.
+bool StealthDeclaredMultisample(GLRenderer aRenderer);
 
 // GLContext::InitImpl, right after the driver-workaround block: puts the
 // feature back when the declaration says the context multisamples
 // (aFeatures is GLContext::mAvailableFeatures). Only the feature bit, as it
 // always was: the extension bits the workaround cleared stay cleared.
 void StealthRestoreMultisample(
-    std::bitset<size_t(GLFeature::EnumMax)>& aFeatures, bool aReported);
+    std::bitset<size_t(GLFeature::EnumMax)>& aFeatures, GLRenderer aRenderer);
 
 }  // namespace mozilla::gl
 

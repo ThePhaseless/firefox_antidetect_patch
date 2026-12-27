@@ -16,7 +16,7 @@
  * declaration OVER the three Mozilla getters, which are never called.
  *
  * Now the value lives in ONE place, the core, and arrives as a pref. The domain
- * is finite and known - three keys - so engine rule 2 is satisfied.
+ * is finite and known: three keys.
  *
  * AND THE ABSENCE IS REFUSED, not replaced. Without a declaration this function
  * returns the EMPTY string, which is exactly what the engine already knows how

@@ -61,7 +61,8 @@ function root() {
   contentEnd.onReattached(() => { reattached++; });
 
   const registry = { bound: [], onActorCreated(actor) { this.bound.push(actor); parentEnd.bindToActor(actor); },
-    targetForBrowserId: () => ({}) };
+    targetForBrowserId: () => ({}),
+    named: [], onFrameNamed(id, name) { this.named.push([id, name]); } };
   const JugglerFrameParent = parentActorClass(registry);
   const parentActor = Object.assign(new JugglerFrameParent(), {
     actorName: 'browser::page[1]/1/5/1', _browserId: 1, _rootId: 5, manager: { isCurrentGlobal: true },
@@ -130,4 +131,29 @@ test('a message of the channel still reaches the channel of a bound actor', asyn
   r.contentEnd.connect('page').emit('event', 'hello');
   await until('the message arrives', () => r.seen.length === 1);
   assert.deepEqual(plain(r.seen), ['hello']);
+});
+
+// The name of an <iframe> goes beside the channel (PageAgent._watchFrameName): a process kept busy by a script has not
+// read the parent's answer, so its channel is not ready, and the child in another process commits meanwhile.
+test('what is said beside the channel reaches the registry while the channel is not ready, in order', async () => {
+  const r = root();
+  await connected(r);
+  r.contentEnd.detachFromPeer();   // not ready: what the channel says waits
+  r.contentEnd.connect('page').emit('event', 'waits');
+  r.contentEnd.sendBesideTheChannel('juggler:frame-name', { browsingContextId: 7, name: 'pay' });
+  r.contentEnd.sendBesideTheChannel('juggler:frame-name', { browsingContextId: 7, name: 'renamed' });
+  await quiet(r);
+  assert.deepEqual(plain(r.registry.named), [[7, 'pay'], [7, 'renamed']]);
+  assert.deepEqual(r.seen, []);
+});
+
+test('what is said beside the channel before its first actor is kept for it, and said once', async () => {
+  const { SimpleChannel } = load('SimpleChannel.js', channelScope(), ['SimpleChannel']);
+  const channel = new SimpleChannel('', 'process-9');
+  const sent = [];
+  const actor = () => ({ actorName: 'content::1/5/1', receiveMessage() {}, sendAsyncMessage: (name, data) => sent.push([name, data.name]) });
+  channel.sendBesideTheChannel('juggler:frame-name', { name: 'early' });
+  channel.bindToActor(actor());
+  channel.bindToActor(actor());
+  assert.deepEqual(sent.filter(([name]) => name === 'juggler:frame-name'), [['juggler:frame-name', 'early']]);
 });

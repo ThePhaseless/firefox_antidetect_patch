@@ -1,0 +1,90 @@
+diff --git a/gfx/2d/ScaledFontFontconfig.cpp b/gfx/2d/ScaledFontFontconfig.cpp
+index 207ce25f97401bcb87e256c3350aedc03f468938..0e2123ee4258aee130f714dcb3973079c8b382a5 100644
+--- a/gfx/2d/ScaledFontFontconfig.cpp
++++ b/gfx/2d/ScaledFontFontconfig.cpp
+@@ -16,6 +16,8 @@
+ #include FT_LCD_FILTER_H
+ #include FT_MULTIPLE_MASTERS_H
+ 
++#include "StealthMultistrikeBold.h"  // STEALTH-HOOK(fingerprint/fonts/synthetic-bold)
++
+ namespace mozilla::gfx {
+ 
+ ScaledFontFontconfig::ScaledFontFontconfig(
+@@ -134,6 +136,7 @@ ScaledFontFontconfig::InstanceData::InstanceData(FcPattern* aPattern)
+       embolden) {
+     mFlags |= EMBOLDEN;
+   }
++  mFlags = StealthMultistrikeBoldFlags(aPattern, mFlags, AUTOHINT);  // STEALTH-HOOK(fingerprint/fonts/synthetic-bold)
+ 
+   // For printer fonts, Cairo hint metrics and hinting will be disabled.
+   // For other fonts, allow hint metrics and hinting.
+@@ -406,6 +409,7 @@ bool ScaledFontFontconfig::GetWRFontInstanceOptions(
+   if (mInstanceData.mFlags & InstanceData::EMBOLDEN) {
+     options.flags |= wr::FontInstanceFlags::SYNTHETIC_BOLD;
+   }
++  StealthAddMultistrikeBold(mInstanceData.mFlags, wr::FontInstanceFlags::SYNTHETIC_BOLD, &options.flags);  // STEALTH-HOOK(fingerprint/fonts/synthetic-bold)
+   if (mInstanceData.mFlags & InstanceData::EMBEDDED_BITMAP) {
+     options.flags |= wr::FontInstanceFlags::EMBEDDED_BITMAPS;
+   }
+diff --git a/gfx/thebes/gfxFT2FontBase.cpp b/gfx/thebes/gfxFT2FontBase.cpp
+index 0d5efdf76a81a5b9eeaa1cb5da72314679aad48f..2cb8509719a2bd6ee478d51e057ae6528bd9e469 100644
+--- a/gfx/thebes/gfxFT2FontBase.cpp
++++ b/gfx/thebes/gfxFT2FontBase.cpp
+@@ -23,6 +23,7 @@
+ #include FT_MULTIPLE_MASTERS_H
+ 
+ #include "StealthDesignMetrics.h"  // STEALTH-HOOK(fingerprint/fonts/metrics)
++#include "StealthSyntheticBold.h"  // STEALTH-HOOK(fingerprint/fonts/synthetic-bold)
+ #ifndef FT_LOAD_COLOR
+ #  define FT_LOAD_COLOR (1L << 20)
+ #endif
+@@ -593,6 +594,7 @@ void gfxFT2FontBase::InitExtraMetrics(gfxFloat aEmHeight,
+ 
+   StealthDWriteVerticalMetrics(*this, mMetrics);  // STEALTH-HOOK(fingerprint/fonts/metrics)
+   SanitizeMetrics(false);
++  StealthSyntheticBoldMetrics(*this, mMetrics);  // STEALTH-HOOK(fingerprint/fonts/synthetic-bold)
+ 
+ #if 0
+     //    printf("font name: %s %f\n", NS_ConvertUTF16toUTF8(GetName()).get(), GetStyle()->size);
+diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFontList.cpp
+index b452ac2ee8f5023631efa8022324443e9e63fdc9..25315067e12d4b05123c9a1e0ea108beda8f8860 100644
+--- a/gfx/thebes/gfxFcPlatformFontList.cpp
++++ b/gfx/thebes/gfxFcPlatformFontList.cpp
+@@ -60,6 +60,8 @@
+ #include FT_MULTIPLE_MASTERS_H
+ 
+ #include "StealthFcFontList.h"  // STEALTH-HOOK(fingerprint/fonts/font-list)
++#include "StealthSyntheticBold.h"  // STEALTH-HOOK(fingerprint/fonts/synthetic-bold)
++
+ using namespace mozilla;
+ using namespace mozilla::gfx;
+ using namespace mozilla::intl;
+@@ -1054,6 +1056,7 @@ gfxFont* gfxFontconfigFontEntry::CreateFontInstance(
+   if (aFontStyle->NeedsSyntheticBold(this)) {
+     FcPatternAddBool(renderPattern, FC_EMBOLDEN, FcTrue);
+   }
++  StealthDeclareSyntheticBold(renderPattern, this, aFontStyle);  // STEALTH-HOOK(fingerprint/fonts/synthetic-bold)
+ 
+   // will synthetic oblique be applied using a transform?
+   if (IsUpright() && !aFontStyle->style.IsNormal() &&
+@@ -1506,6 +1509,7 @@ gfxFontconfigFont::gfxFontconfigFont(
+                      aLoadFlags, aEmbolden),
+       mPattern(aPattern) {
+   mAdjustedSize = aAdjustedSize;
++  mApplySyntheticBold = mozilla::gfx::StealthMultistrikeBoldApplied(aPattern, mApplySyntheticBold);  // STEALTH-HOOK(fingerprint/fonts/synthetic-bold)
+   InitMetrics();
+ }
+ 
+diff --git a/gfx/thebes/moz.build b/gfx/thebes/moz.build
+index 8eb910fb3454901cbb6aae6cc47930eb462d0961..77b3edeb04b43574199d5691cc2677e1830c6a90 100644
+--- a/gfx/thebes/moz.build
++++ b/gfx/thebes/moz.build
+@@ -248,6 +248,7 @@ include("StealthBundleFontList.mozbuild")  # STEALTH-HOOK(fingerprint/fonts/bund
+ include("StealthFcFontList.mozbuild")  # STEALTH-HOOK(fingerprint/fonts/font-list)
+ include("StealthDesignMetrics.mozbuild")  # STEALTH-HOOK(fingerprint/fonts/metrics)
+ include("StealthColorProfile.mozbuild")  # STEALTH-HOOK(fingerprint/canvas/color-profile)
++include("StealthSyntheticBold.mozbuild")  # STEALTH-HOOK(fingerprint/fonts/synthetic-bold)
+ 
+ FINAL_LIBRARY = "xul"
+ 

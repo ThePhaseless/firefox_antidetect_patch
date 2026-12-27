@@ -1,13 +1,20 @@
 {
  "modified": [
   "js/xpconnect/loader/ScriptPreloader.cpp",
-  "js/xpconnect/loader/ScriptPreloader.h"
+  "js/xpconnect/loader/ScriptPreloader.h",
+  "js/xpconnect/loader/moz.build"
  ],
  "added": {
-  "js/xpconnect/loader/StealthScriptCache-inl.h": "100644"
+  "js/xpconnect/loader/StealthScriptCache-inl.h": "100644",
+  "js/xpconnect/loader/StealthScriptCacheTests.mozbuild": "100644",
+  "js/xpconnect/loader/stealth-gtest/TestStealthScriptCache.cpp": "100644",
+  "js/xpconnect/loader/stealth-gtest/moz.build": "100644"
  },
  "sha256": {
-  "js/xpconnect/loader/StealthScriptCache-inl.h": "f8011c85cea94f84afbfdcd73488871ba0dca1f9b3160a20c6c228ff55c5cf0b"
+  "js/xpconnect/loader/StealthScriptCache-inl.h": "0b852911299c420ce5dc8d9e761fec9d5205b3b814f1dda11b8487fd6a4279f4",
+  "js/xpconnect/loader/StealthScriptCacheTests.mozbuild": "e1b4298cab03afc7f05739d31c09ec72544365fe560a6adfb76221d7ccb6d533",
+  "js/xpconnect/loader/stealth-gtest/TestStealthScriptCache.cpp": "4669226410d0b6dcd01f8575815d4f2a9f608b270b97f399dc96de68a9f16850",
+  "js/xpconnect/loader/stealth-gtest/moz.build": "ab466d1141b2dfc3307886d81de910b0384272d145b91e9f085d8d718af999e0"
  },
  "inventory": [
   {
@@ -15,13 +22,13 @@
    "category": "other",
    "feature": "script-cache-adopt-written",
    "prefs": [],
-   "added": 4,
+   "added": 5,
    "removed": 0,
-   "hunks": 3,
+   "hunks": 4,
    "inline_logic_lines": 0,
    "hookable": "hard",
-   "anchor": "ScriptPreloader::CollectReports; ScriptPreloader::WalkCacheHeader (new template); ScriptPreloader::InitCacheInternal; ScriptPreloader::AdoptWrittenCache (new); ScriptPreloader::WriteCache",
-   "notes": "Not a fingerprint change: a memory optimisation. After writing the cache file it maps that file and points the entries into the mapping, instead of keeping heap copies (the comment reports about 16.5 MB kept on fresh profiles). Hard for two reasons. First, InitCacheInternal's own body is rewritten into a template (WalkCacheHeader) shared by two callers, so any upstream change to that function will conflict. Second, the new logic reads and writes ScriptPreloader's private state (mScripts, mMonitor, CachedStencil internals) and must be a template or member in the Mozilla file. Also: a new memory-report path explicit/script-preloader/non-heap/memmapped-written-cache is added. Comments in this file are in Italian; a maintainer porting it should know that. The adoption is one-shot (MOZ_ASSERT on double init).",
+   "anchor": "ScriptPreloader::CollectReports (after the last MOZ_COLLECT_REPORT block); ScriptPreloader::WriteCache (after the MoveTo of the cache file); ScriptPreloader::CacheWriteComplete (first statement); the include of StealthScriptCache-inl.h at the end of the file",
+   "notes": "Not a fingerprint change: a memory optimisation of the startup script cache of a fresh profile. Four lines of ours, no logic of ours in this file: all of it is in StealthScriptCache-inl.h, included at the end of the file because it uses the file-static MAGIC and the gLog of the anonymous namespace. The save thread, in WriteCache, only maps the file it wrote (StealthMapWrittenCache); the main thread, as the first statement of CacheWriteComplete, repoints the entries of this cache and of the child cache into the mapping (StealthAdoptWrittenCache), because the main thread reads the entries without mMonitor. CollectReports calls StealthReportWrittenCache, which reports the mapping. The header reading of the adoption is a copy of the one in InitCacheInternal, which stays Mozilla's and unchanged; if InitCacheInternal changes, the copy must follow.",
    "verifier": {
     "changed": [],
     "why": "Checked against the diff and tree: category, feature, prefs, anchor, counts and evidence hold."
@@ -32,13 +39,30 @@
    "category": "other",
    "feature": "script-cache-adopt-written",
    "prefs": [],
-   "added": 3,
+   "added": 6,
    "removed": 0,
-   "hunks": 3,
+   "hunks": 4,
    "inline_logic_lines": 0,
    "hookable": "hard",
-   "anchor": "ScriptPreloader::CachedStencil (AdoptMappedRange, inline); class ScriptPreloader (WalkCacheHeader and AdoptWrittenCache declarations; mWrittenCacheData member)",
-   "notes": "Hard because the new data member changes ScriptPreloader's layout and the template declaration must sit in the class. Only the body of AdoptMappedRange (about 6 lines, inline) could move to a .cpp of ours. Most of the 52 added lines are Italian comments explaining the design; the comments are the rationale for the change and should travel with it.",
+   "anchor": "class ScriptPreloader: the friend after `friend class mozilla::loader::ScriptCacheChild`; the declarations of StealthAdoptWrittenCache (after CacheWriteComplete), StealthReportWrittenCache (after FinishContentStartup) and StealthMapWrittenCache (after GetCacheFile); the members mStealthWrittenCacheData (between mCacheData and mMonitor) and mStealthWrittenCacheAdoptedSize (after it)",
+   "notes": "One friend, three declarations of functions of ours and two data members, all one-line, no logic. The friend `StealthScriptCacheTest` gives the gtest of the folder the private state of ScriptPreloader. The member `mStealthWrittenCacheData` is by value and sits between mCacheData and mMonitor: that position fixes the destruction order, so the mapping outlives nothing that points into it; `mStealthWrittenCacheAdoptedSize` is the size the memory reporter reads, 0 until the adoption of that cache has succeeded. The members change the layout of the class, so they must be in the class and cannot move to a file of ours.",
+   "verifier": {
+    "changed": [],
+    "why": "Checked against the diff and tree: category, feature, prefs, anchor, counts and evidence hold."
+   }
+  },
+  {
+   "file": "js/xpconnect/loader/moz.build",
+   "category": "other",
+   "feature": "script-cache-adopt-written",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "include(\"/ipc/chromium/chromium-config.mozbuild\")",
+   "notes": "One `include` line of ours (G64) at the end of the file: it builds the gtest suite of the folder (StealthScriptCacheTests.mozbuild) only where the gtests are built.",
    "verifier": {
     "changed": [],
     "why": "Checked against the diff and tree: category, feature, prefs, anchor, counts and evidence hold."

@@ -81,9 +81,16 @@ test('the root is read at every key: the same context in a new root is followed'
 test('keys and text are sent to that root, through the mux, inside the activation', () => {
   const code = strip(source);
   const key = code.slice(code.indexOf("['Page.dispatchKeyEvent']"));
-  const keyTail = key.slice(key.indexOf('activateAndRun'), key.indexOf('activateAndRun') + 400);
-  assert.match(keyTail, /this\._contentChannel\.sendTo\(this\._focusedRootId\(\), 'page', 'dispatchKeyEvent'/);
+  // the activation alone, to the options that close its call
+  const from = key.indexOf('activateAndRun');
+  const to = key.indexOf('{goesOn: release}', from);
+  assert.ok(from > 0 && to > from, 'the activation of the key handler is found');
+  const keyTail = key.slice(from, to);
+  // The birth is decided between the root and the send, with nothing awaited between the two.
+  assert.match(keyTail, /const root = await this\._rootForInput\(cameForward\);\s*const born = this\._keyBirth\(this\._pageTarget, ticket, latency\);\s*return this\._contentChannel\.sendTo\(root, 'page', 'dispatchKeyEvent'/);
   const text = code.slice(code.indexOf("['Page.insertText']"));
-  assert.match(text.slice(0, 300), /this\._contentChannel\.sendTo\(this\._focusedRootId\(\), 'page', 'insertText', options\)/);
+  assert.match(text.slice(0, 500), /activateAndRun\(async \(activated, cameForward\) => \{\s*const root = await this\._rootForInput\(cameForward\);\s*const born = this\._keyBirth\(this\._pageTarget, ticket, latency\);\s*return this\._contentChannel\.sendTo\(root, 'page', 'insertText', \{text, born\}\);/);
+  // the root of a page that was already in front, or that has nothing to wait for, is the focused one
+  assert.match(code, /async _rootForInput\(cameForward\) \{\s*const root = cameForward \? await this\._settledFocusRoot\(\) : null;\s*return root \?\? this\._focusedRootId\(\);\s*\}/);
   assert.doesNotMatch(code, /_contentPage\.send\('(dispatchKeyEvent|insertText)'/);
 });

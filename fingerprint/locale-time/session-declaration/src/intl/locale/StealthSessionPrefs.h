@@ -6,6 +6,8 @@
 #ifndef mozilla_intl_StealthSessionPrefs_h__
 #define mozilla_intl_StealthSessionPrefs_h__
 
+#include <stdint.h>
+
 #include "mozilla/AlreadyAddRefed.h"
 #include "nsError.h"
 #include "nsStringFwd.h"
@@ -44,30 +46,73 @@ namespace mozilla::intl {
 void OrSessionLanguage(nsACString& aLanguage);
 void OrSessionTimezone(nsAString& aZone);
 
+// STEALTHFOX: the zone of a CONTAINER (a userContextId), between the context's
+// own and the session's. Juggler writes the zones the contexts declare as the
+// pref `stealthfox.timezone.containers`: `<userContextId>=<IANA zone>` entries
+// separated by `;` ("7=Asia/Tokyo;17=America/Phoenix"), in the order of the
+// ids. A reading that has no field of its own to ask (a worker born while no
+// page of its container is open, a popup's first realm) declares its
+// container's zone, never the session's: the session's is the floor under it.
+//
+// ContainerTimezone is the function of a string: true, with the zone, when the
+// map has an entry for exactly that id ("1" is not "12"; the first entry of an
+// id wins), false and aZone untouched otherwise. A malformed entry (no "=", an
+// id that is not a decimal number or does not fit, an empty zone) is skipped.
+bool ContainerTimezone(const nsACString& aMap, uint32_t aUserContextId,
+                       nsAString& aZone);
+// The ids whose entry differs between two maps (present in one only, or with
+// another zone), each once, in the order of first appearance.
+void ContainerTimezoneChanges(const nsACString& aBefore,
+                              const nsACString& aAfter,
+                              nsTArray<uint32_t>& aChanged);
+// As OrSessionTimezone, with the container's entry first: aZone is kept when
+// it holds a value, else the pref's entry for aUserContextId, else the
+// session's.
+void OrContainerTimezone(uint32_t aUserContextId, nsAString& aZone);
+
+// STEALTHFOX: the language of a CONTAINER, as the zone above. Juggler writes
+// the languages the contexts declare as the pref `stealthfox.language.containers`:
+// `<userContextId>=<Accept-Language list>` entries separated by `|`
+// ("7=ja-JP, ja|17=de-DE, de;q=0.9"), in the order of the ids, one entry per
+// live context with a language of its own. The pref is the one channel that
+// reaches every content process: the field of a BrowsingContext reaches only
+// the processes that hold the context, and a service worker is in another.
+//
+// ContainerLanguage: true, with the list, when the map has an entry for exactly
+// that id (the first entry of an id wins), false and aLanguage untouched
+// otherwise; a malformed entry (no "=", an id that is not a decimal number or
+// does not fit, an empty list) is skipped. ContainerLanguageChanges: the ids
+// whose entry differs between two maps (present in one only, or with another
+// list), each once, in the order of first appearance.
+// OrContainerLanguage: aLanguage is kept when it holds a value, else the pref's
+// entry for aUserContextId, else the session's.
+bool ContainerLanguage(const nsACString& aMap, uint32_t aUserContextId,
+                       nsACString& aLanguage);
+void ContainerLanguageChanges(const nsACString& aBefore,
+                              const nsACString& aAfter,
+                              nsTArray<uint32_t>& aChanged);
+void OrContainerLanguage(uint32_t aUserContextId, nsACString& aLanguage);
+
 // The session's language as one tag, or empty.
 void SessionLanguageTag(nsACString& aTag);
 
-// STEALTHFOX (firefox-50): the language the session declares is the language
-// of text that declares none, which picks the fonts of its language group
-// (nsFontCache, EncodingToLang, a canvas with no `lang`). It was the host's
-// regional settings, which nsLanguageAtomService::GetLocaleLanguage still
-// asks right after this when nothing is declared. Per process, not per
-// context: a second context with a language of its own keeps the session's
-// here, in its layout and its canvas alike.
-//
-// The session's language as a lowercase atom, or null when nothing is
-// declared. The caller holds nsLanguageAtomService::mLock for writing.
-already_AddRefed<nsAtom> SessionLocaleLanguage();
-
-// The regional-settings locales of the machine the session declares, in
-// LocaleService::GetRegionalPrefsLocales, before upstream asks the operating
-// system (OSPreferences::GetRegionalPrefsLocales): when a language is declared,
-// aRetVal is that language as the only entry and the answer is true, and the
-// operating system is not asked; when nothing is declared the answer is false,
-// aRetVal is left as it was and upstream's call, which stays as upstream wrote
-// it, runs. Same contract as that method on the declared path: success, with
-// the entry.
+// The head of OSPreferences::GetRegionalPrefsLocales: when a language is
+// declared, aRetVal is that language as the only entry and the answer is true,
+// so the operating system is not asked; else false with aRetVal as it was.
 bool StealthDeclaredRegionalPrefsLocales(nsTArray<nsCString>& aRetVal);
+
+// STEALTHFOX: whether a change from one Accept-Language list to another is a
+// change a page must hear about with `languagechange`. A retail Firefox says it
+// once per change of the languages it resolves (nsGlobalWindowInner::Observe,
+// WorkerPrivate::UpdateLanguagesInternal), never for a list that resolves to the
+// same languages: the lists are compared as Navigator::GetAcceptLanguages
+// resolves them, tag by tag, in order, ignoring spaces, q-values, "_" against
+// "-" and the case ("it-it, it" is "it-IT,it;q=0.9"). An old list that is empty
+// is the seed of a context that has just been born (BrowsingContext::Attach):
+// nobody listens yet and nothing changed, so no. A pure function of its two
+// strings; any thread.
+bool StealthLanguageChangeAnnounced(const nsACString& aOld,
+                                    const nsACString& aNew);
 
 // The primary tag of an Accept-Language list: "fr-FR, fr, en-US, en" gives
 // "fr-FR"; a single tag passes through. The one place the list becomes a tag,

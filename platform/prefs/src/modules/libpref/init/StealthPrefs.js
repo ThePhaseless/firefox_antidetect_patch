@@ -62,12 +62,6 @@ pref("ui.font.-moz-list.size", "12");
 pref("ui.font.-moz-field", "Segoe UI");
 pref("ui.font.-moz-field.size", "12");
 
-// The SOCKS proxy credentials, declared empty so that the prefs exist with a
-// string type; read by netwerk/base/StealthSocksCredentials.cpp and, for the
-// UDP associations, through nsIProxyInfo by netwerk/socket/nsSOCKSUDPIOLayer.cpp.
-pref("network.proxy.socks_username",        "");
-pref("network.proxy.socks_password",        "");
-
 // The network geolocation provider is the only one (toolkit/components/geolocation/
 // StealthGeolocation.cpp), and it asks the host's Wi-Fi API for the access points around
 // (wlanapi.dll in the parent) unless this is false. The position a page reads is the

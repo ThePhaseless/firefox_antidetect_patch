@@ -41,10 +41,10 @@ index ba044dac59c9f61c4c8dd833428f9dba9fb3d859..1ffbda5c81629c0b0d5961b4d8aceeca
    EnsureOSMonitoring(aName);
  }
 diff --git a/modules/libpref/init/all.js b/modules/libpref/init/all.js
-index 15ce93f214584925c2030095eb4beab744c50c84..352bfe577470e4137262e0c791b6f1e3d3761482 100644
+index 0b50aa3c5419d44000e2816b31584c458ef99b3f..11b97684a5fe2aaf05d7027b7f976f0fa9297699 100644
 --- a/modules/libpref/init/all.js
 +++ b/modules/libpref/init/all.js
-@@ -3070,7 +3070,7 @@ pref("network.tcp.keepalive.idle_time", 600); // seconds; 10 mins
+@@ -3072,7 +3072,7 @@ pref("network.tcp.keepalive.idle_time", 600); // seconds; 10 mins
  // All the Geolocation preferences are here.
  //
  #if !defined(ANDROID) && !defined(XP_WIN)

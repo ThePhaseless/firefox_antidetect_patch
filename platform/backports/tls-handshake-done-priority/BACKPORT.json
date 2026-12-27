@@ -1,0 +1,18 @@
+{
+ "upstream": "https://github.com/mozilla-firefox/firefox",
+ "commit": "e5b9ba5e761a571d5bfccf62d5c3d6b603119edf",
+ "bug": 2096698,
+ "title": "Dispatch TlsHandshaker::HandshakeDoneInternal to the STS with the connection's priority",
+ "date": "2026-11-26",
+ "files": {
+  "netwerk/protocol/http/TlsHandshaker.cpp": {
+   "diff": "upstream-e5b9ba5e761a.diff",
+   "sha256": "73bdb823dae164244826de480037efd255d267742da301b6bed5efeb05816c19"
+  }
+ },
+ "drop_when": "the Mozilla tag of the series has commit e5b9ba5e761a (bug 2096698, in FIREFOX_163_0_RELEASE): the port (engine.py port, check --against <tag>) says so; then take this folder out",
+ "purpose": "broken-defect",
+ "cost": "broken",
+ "fixed_in": "FIREFOX_163_0_RELEASE",
+ "reason": "Behind an HTTPS proxy the navigation stops and the socket thread spins forever."
+}

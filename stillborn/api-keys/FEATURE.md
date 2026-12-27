@@ -21,4 +21,10 @@ The three pref names are whole literals in `StealthApiKeys.sys.mjs`, once each, 
 ## Test
 
 - `tests/unit/test_stealth_apikeys.js`: no declaration gives empty strings and a console error (and `trimSensitiveURLs` leaves the message intact and silent); declared keys are formatted, redacted from logs, and re-read at every call.
-- `tests/unit/test_stealth_apikeys_observer.js`: `SafeBrowsing.init()` without a key leaves the `google` provider without `updateURL`; an unrelated re-read of the prefs leaves it off; declaring the key after `init()` turns it on (red without the observer); removing it turns it off. Both run only in a `firefox -xpcshell` leg of a round (none yet: G20).
+- `tests/unit/test_stealth_apikeys_observer.js`: `SafeBrowsing.init()` without a key leaves the `google` provider without `updateURL`; an unrelated re-read of the prefs leaves it off; declaring the key after `init()` turns it on (red without the observer); removing it turns it off. Both are in scripts/ci/xpcshell_tests.json, which the xpcshell workflow runs.
+
+## Shape
+
+chosen: hooks=7 files=3 removed=0 conflicts=0; keys given to the build with Mozilla's keyfile options: hooks=0 files=0 removed=0 conflicts=0; why with the keys as build input a changed or revoked key needs a new engine build, while here invisible_core declares them as prefs and a core release is enough.
+
+The other shape passes `--with-google-safebrowsing-api-keyfile`, `--with-google-location-service-api-keyfile` and `--with-mozilla-api-keyfile` in the `.mozconfig` (`build/moz.configure/keyfiles.configure`) and touches no Mozilla file: `URLFormatter.sys.mjs` reads the constants of `AppConstants` and `SafeBrowsing.init()` finds its key at once. A page reads the same in both. The keys would be part of every binary and fixed at build time.

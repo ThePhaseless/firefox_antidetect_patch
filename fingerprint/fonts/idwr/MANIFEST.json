@@ -1,12 +1,14 @@
 {
  "modified": [
-  "gfx/moz.build"
+  "gfx/moz.build",
+  "modules/libpref/Preferences.cpp",
+  "modules/libpref/init/StaticPrefList.yaml"
  ],
  "added": {
   "gfx/thebes/StealthLibraries.h": "100644"
  },
  "sha256": {
-  "gfx/thebes/StealthLibraries.h": "807d9e89423c6e43fac42b83fc8dfb9c13cb5d622edec27387ba7cbe1f5ae529"
+  "gfx/thebes/StealthLibraries.h": "b7a426b9febf7adae1554d7dc4dea2760de5b2c081429964caf3618519fff52f"
  },
  "inventory": [
   {
@@ -21,6 +23,32 @@
    "hookable": "already-hook",
    "anchor": "before TEST_DIRS",
    "notes": "Builds gfx/idwr (our DirectWrite rasterizer) into libxul, on a line of its own outside Mozilla's DIRS list."
+  },
+  {
+   "file": "modules/libpref/Preferences.cpp",
+   "category": "other",
+   "feature": "idwr-text-engine",
+   "prefs": [],
+   "added": 3,
+   "removed": 0,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "after `gChangedDomPrefs = nullptr;` in GetInstanceForService (content process) and after `sPImpl->mCurrentFile = std::move(prefsFile);` in InitializeUserPrefs (parent process)",
+   "notes": "Calls mozilla::StealthBindMath once a process has its prefs, before any page: with zoom.stealth.libraries.enabled off, libxul's math goes back to the host libm."
+  },
+  {
+   "file": "modules/libpref/init/StaticPrefList.yaml",
+   "category": "spoof",
+   "feature": "idwr-text-engine",
+   "prefs": [],
+   "added": 1,
+   "removed": 1,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "javascript.options.use_fdlibm_for_sin_cos_tan, the branch outside Windows",
+   "notes": "Retail Windows has it false: Math.sin, cos and tan are the libm's, which outside Windows is gfx/idwr's, with ucrtbase's results."
   }
  ]
 }

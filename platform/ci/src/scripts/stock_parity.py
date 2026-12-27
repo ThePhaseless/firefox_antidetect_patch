@@ -87,7 +87,6 @@ from pathlib import Path
 
 TREE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(TREE_ROOT / "python" / "mozbuild"))
-from mozpack.mozjar import JarReader  # noqa: E402
 
 ARCHIVE = "https://archive.mozilla.org/pub/firefox/releases"
 EXCEPTIONS = Path(__file__).resolve().parent / "stock_parity_exceptions.json"
@@ -125,6 +124,7 @@ def open_jar(data: bytes, where: str) -> "JarReader":
     """
     if len(data) < 22 or data[-(0xFFFF + 22):].rfind(b"PK\x05\x06") < 0:
         raise ParityError(f"{where} is not a zip: no end of central directory record")
+    from mozpack.mozjar import JarReader  # the tree's own; the rest of this module needs none
     return JarReader(data=data)
 
 

@@ -1,3 +1,10 @@
 {
- "relation": "product"
+ "relation": "product",
+ "on": [
+  "pref:zoom.stealth.webgl.extensions",
+  "pref:zoom.stealth.webgl.float_params",
+  "pref:zoom.stealth.webgl.int2_params",
+  "pref:zoom.stealth.webgl.shader_precisions",
+  "pref:zoom.stealth.webgl2.extensions"
+ ]
 }

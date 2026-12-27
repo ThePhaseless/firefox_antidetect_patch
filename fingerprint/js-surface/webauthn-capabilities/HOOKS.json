@@ -1,0 +1,50 @@
+[
+ {
+  "file": "dom/webauthn/PublicKeyCredential.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthWebAuthnCapabilities.h\"  // STEALTH-HOOK(fingerprint/js-surface/webauthn-capabilities)",
+  "test": "wrapper:tests/test_webauthn_capabilities_are_the_windows_ones_e2e.py::test_the_capabilities_are_the_ones_of_retail_windows"
+ },
+ {
+  "file": "dom/webauthn/PublicKeyCredential.cpp",
+  "function": "already_AddRefed<Promise> PublicKeyCredential::GetClientCapabilities(",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  entry->mValue = StealthWindowsBuildCapability(false);  // STEALTH-HOOK(fingerprint/js-surface/webauthn-capabilities)",
+  "removed": "  entry->mValue = false;",
+  "test": "wrapper:tests/test_webauthn_capabilities_are_the_windows_ones_e2e.py::test_the_capabilities_are_the_ones_of_retail_windows",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51450021810"
+ },
+ {
+  "file": "dom/webauthn/PublicKeyCredential.cpp",
+  "function": "already_AddRefed<Promise> PublicKeyCredential::GetClientCapabilities(",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  entry->mValue = StealthWindowsBuildCapability(false);  // STEALTH-HOOK(fingerprint/js-surface/webauthn-capabilities)",
+  "removed": "  entry->mValue = false;",
+  "test": "wrapper:tests/test_webauthn_capabilities_are_the_windows_ones_e2e.py::test_the_capabilities_are_the_ones_of_retail_windows",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51450021810"
+ },
+ {
+  "file": "dom/webauthn/PublicKeyCredential.cpp",
+  "function": "already_AddRefed<Promise> PublicKeyCredential::GetClientCapabilities(",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  entry->mValue = StealthWindowsBuildCapability(false);  // STEALTH-HOOK(fingerprint/js-surface/webauthn-capabilities)",
+  "removed": "  entry->mValue = false;",
+  "test": "wrapper:tests/test_webauthn_capabilities_are_the_windows_ones_e2e.py::test_the_capabilities_are_the_ones_of_retail_windows",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51450021810"
+ },
+ {
+  "file": "dom/webauthn/PublicKeyCredential.cpp",
+  "function": "already_AddRefed<Promise> PublicKeyCredential::GetClientCapabilities(",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  entry->mValue = StealthWindowsBuildCapability(false);  // STEALTH-HOOK(fingerprint/js-surface/webauthn-capabilities)",
+  "removed": "  entry->mValue = false;",
+  "test": "wrapper:tests/test_webauthn_capabilities_are_the_windows_ones_e2e.py::test_the_capabilities_are_the_ones_of_retail_windows",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51450021810"
+ }
+]

@@ -44,46 +44,37 @@ class StealthNavigationLoad final {
   const bool mNotify;
 };
 
-// 'Before' of a planned navigation: a link click or a form submission is a
-// PLANNED navigation, an OnLinkClickEvent that runs after the input that caused
-// it returns; from 157 a form submission is one too
+// The two notifications of one PLANNED navigation: a link click or a form
+// submission is an OnLinkClickEvent that runs after the input that caused it
+// returns; from 157 a form submission is one too
 // (dom.forms.submit_async_navigation, true as in the retail). Juggler reports
 // the plan as Page.linkClicked "before" and its end as "after"
 // (juggler/content/PageAgent.js), so a client can tell an action that is about
 // to navigate from one that is not: without it the POST of a submitted form was
-// announced after page.click() had returned. Sent by
-// nsDocShell::OnLinkClickWithLoadState once the event is dispatched: the plan
-// exists only once it is dispatched, so the "before" is never sent for a click
-// that planned nothing. Topic 'juggler-link-click'.
-void StealthLinkClickBefore(nsIContent* aContent);
-
-// State and rules of the 'after' for one OnLinkClickEvent. Every "before" gets
-// exactly one "after" (topic 'juggler-link-click-sync'), sent when the
-// navigation starts (Run, once OnLinkClickSync has started it) or when the plan
-// is cancelled (another submission replaces it), whichever comes first, so a
+// announced after page.click() had returned.
+//
+// It is a member of OnLinkClickEvent, declared after the content it names.
+// Building it sends the "before" (topic 'juggler-link-click'):
+// nsDocShell::OnLinkClickWithLoadState builds the event and dispatches it in the
+// same synchronous step. Every "before" gets exactly one "after" (topic
+// 'juggler-link-click-sync'), sent when the navigation starts (Run, once
+// OnLinkClickSync has started it) or, for a plan that starts none (another
+// submission replaced it, the event is dropped), when the event dies, so a
 // client waiting on the pair is never left waiting.
-class StealthLinkClickAfter final {
+class StealthPlannedNavigation final {
  public:
-  // Run() brackets OnLinkClickSync with these.
-  void StealthSetRunning(bool aRunning) { mRunning = aRunning; }
+  explicit StealthPlannedNavigation(nsIContent* aContent);
+  ~StealthPlannedNavigation() { Done(); }
 
-  // Cancel(): Mozilla's comment there says it can be called from
-  // OnLinkClickSync(); it is, for a form: InternalLoad stops this docshell's
-  // network, which cancels its planned form navigation - the one running
-  // here - before the navigation is announced. While Run is inside
-  // OnLinkClickSync it says "after" itself once the navigation has started,
-  // so Cancel stays silent then.
-  void StealthCancelled(nsIContent* aContent) {
-    if (!mRunning) {
-      Done(aContent);
-    }
-  }
+  StealthPlannedNavigation(const StealthPlannedNavigation&) = delete;
+  StealthPlannedNavigation& operator=(const StealthPlannedNavigation&) = delete;
 
-  // Sends the "after", once, whichever of Run and Cancel comes first.
-  void Done(nsIContent* aContent);
+  // Sends the "after", once, whichever of Run and the destructor comes first.
+  void Done();
 
  private:
-  bool mRunning = false;
+  // Not owned: the event's own reference to it outlives this member.
+  nsIContent* const mContent;
   bool mNotified = false;
 };
 

@@ -1,0 +1,26 @@
+{
+ "modified": [
+  "dom/fs/shared/FileSystemHelpers.cpp"
+ ],
+ "added": {
+  "dom/fs/shared/StealthFileSystemNames.h": "100644"
+ },
+ "sha256": {
+  "dom/fs/shared/StealthFileSystemNames.h": "af51ab37a5cd6666768be41de636978594108ec47443816c4604a3aaeac065fe"
+ },
+ "inventory": [
+  {
+   "file": "dom/fs/shared/FileSystemHelpers.cpp",
+   "category": "spoof",
+   "feature": "opfs-reserved-names",
+   "prefs": [],
+   "added": 3,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "IsValidName",
+   "notes": "A name with a backslash is refused on every build, as the retail Windows Firefox refuses it under XP_WIN."
+  }
+ ]
+}

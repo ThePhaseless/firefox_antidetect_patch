@@ -43,9 +43,15 @@ renamed body that is allowed).
     13 HOST ENV READ    a read of the process environment (`std::env::var`, `std::env::var_os`, `.with_env(`, `from_env(`, `getenv(`,
                         `PR_GetEnv(`) in gfx/wgpu_bindings/src/*.rs or under dom/webgpu of the head, in a file of Mozilla's (a file of
                         ours, Stealth* or stealth_*, is where the engine decides what the read answers); a line that calls a
-                        Stealth-named function or carries a STEALTH-HOOK marker is not a read
+                        Stealth-named function or carries a STEALTH-HOOK marker is not a read; neither is a read of a `WGPU_*` variable
+                        (`.with_env(`, `env::var_os("WGPU_..."`): the core takes that family out of the engine's environment at launch
     14 MIRRORS          a region of Mozilla's code that a file of ours copies on purpose (tools/mirror-ledger.json) changed at the tag (its sha), moved
                         (the lines our STEALTH-MIRROR comment cites), lost its function or an anchor, or our marker is gone from the head
+    15 NICER CONFIG     a unit of ours (outside dom/media/webrtc/transport/third_party/) that includes a header of nICEr without
+                        nr_stealth_nicer_config.h on an earlier line; and that header's #define USE_* lines are not the USE_* the `nicer`
+                        target of nicer.gyp compiles the library with
+    16 GTEST MAIN WAIT  a blocking wait (`.wait(`, `.Wait(`, `PR_Sleep(`, `sleep_for(`, `Sleep(`...) in a gtest source of ours, in a function or lambda
+                        that neither starts with `MOZ_RELEASE_ASSERT(!NS_IsMainThread())` nor holds the call in an `if (... !NS_IsMainThread() ...)` block
 
 The checks are textual (no preprocessor, no templates, no overload resolution): where the text does not
 decide, the check says WARN and does not guess.
@@ -59,6 +65,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -78,6 +85,7 @@ C_EXT = {"cpp", "cc", "cxx", "c", "h", "hpp", "mm", "m"}
 C_SOURCE_EXT = {"cpp", "cc", "cxx", "c", "mm"}
 JS_EXT = {"js", "mjs", "jsm", "jsx"}
 RS_EXT = {"rs"}
+IDL_EXT = {"idl", "webidl"}
 HEADER_EXT = {"h", "hpp"}
 KEYWORDS = {"return", "else", "new", "delete", "case", "throw", "co_return", "co_yield", "co_await", "goto",
             "sizeof", "and", "or", "not", "typeof", "do", "if", "while", "for", "switch", "using", "typedef"}
@@ -93,6 +101,9 @@ RULE_BINDING = "hook-02-shape-and-contract"                 # check 9: an includ
 RULE_CONST_THIS = "hook-02-shape-and-contract"              # check 10: the call a hook makes must compile from where the hook stands
 RULE_STACK = "hook-02-shape-and-contract"                   # check 11: a class of Mozilla's is used the way its header allows
 RULE_HOST = "product-01-no-value-from-the-host"             # checks 12 and 13: a value a page reads is not read from the host (the GL, the environment)
+RULE_NICER = "hook-02-shape-and-contract"                   # check 15: our unit sees the structures of nICEr as the library is compiled (its USE_* definitions)
+RULE_GTEST_WAIT = "test-01-no-seconds-in-tests"                 # check 16: a gtest of ours waits with the event loop, a blocking primitive only under a proof of the thread
+RULE_GTEST_INIT = "test-01-no-seconds-in-tests"                 # check 17: a member initializer of a gtest class of ours reads only members declared before it
 RULE_TOOL = "repo-04-every-failure-says-where-what-fix-rule"    # the tool itself: a bad call, a git error
 
 
@@ -488,9 +499,42 @@ def blank(text: str, rx=CLEAN_C) -> str:
 CLEAN_RS = re.compile(r'//[^\n]*|/\*.*?\*/|r(#*)".*?"\1|"(?:\\.|[^"\\])*"', re.S)
 
 
+# A `/` opens a regular expression unless the token before it ends an operand (then it divides).
+JS_REGEX = re.compile(r"/(?![*/])(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*\]|[^/\\\[\n])+/[A-Za-z]*")
+JS_TOKEN = re.compile(r"[\w$]+|\s+|.", re.S)
+JS_REGEX_KEYWORDS = frozenset(("return typeof instanceof in of new delete void throw case do else yield await").split())
+
+
+def blank_js(text: str) -> str:
+    """The text with JS comments, strings, templates and regular expression literals turned to spaces,
+    every offset and every newline where it was."""
+    out, i, operand = [], 0, False          # operand: the last token ends a value, so a `/` divides
+    while i < len(text):
+        c = text[i]
+        m = CLEAN_JS.match(text, i) if c in "/\"'`" else None
+        if m:                               # a comment keeps `operand`; a string or template ends a value
+            operand = operand if c == "/" else True
+        elif c == "/" and not operand:
+            m = JS_REGEX.match(text, i)
+            operand = bool(m)
+        if m:
+            out.append(_blank_match(m))
+            i = m.end()
+            continue
+        tok = JS_TOKEN.match(text, i).group(0)
+        if not tok.isspace():
+            word = tok[0].isalnum() or tok[0] in "_$"
+            operand = tok not in JS_REGEX_KEYWORDS if word else tok in ")]}" or (tok in "+-" and text[i - 1:i] == tok)    # `)`, `++`
+        out.append(tok)
+        i += len(tok)
+    return "".join(out)
+
+
 def blank_for(path: str, text: str) -> str:
     e = ext_of(path)
-    return blank(text, CLEAN_JS if e in JS_EXT else (CLEAN_RS if e in RS_EXT else CLEAN_C))
+    if e in JS_EXT:
+        return blank_js(text)
+    return blank(text, CLEAN_RS if e in RS_EXT else CLEAN_C)
 
 
 def line_starts(text: str) -> list:
@@ -733,7 +777,7 @@ class CppScan:
         if not b:
             return []
         s = self.clean[self.stmt_start(b[0]):b[0]]
-        m = re.search(r"((?:~?\w+\s*(?:<[^<>]*>)?\s*::\s*)+)~?\w+\s*\(", s)
+        m = re.search(r"((?:~?\w+\s*(?:<[^<>]*>\s*)?::\s*)+)~?\w+\s*\(", s)
         return [x for x in re.findall(r"\w+", m.group(1))] if m else []
 
 
@@ -837,7 +881,7 @@ JS_DECL = [
 
 
 def js_decls(path: str, text: str, names) -> list:
-    clean = blank(text, CLEAN_JS)
+    clean = blank_js(text)
     alt = "|".join(re.escape(n) for n in names)
     out = []
     for pat in JS_DECL:
@@ -879,9 +923,19 @@ class BuildIndex:
             if t and re.search(r"(?<![\w.\-])" + re.escape(rel) + pat_tail, t):
                 return (d + "/" if d else "") + "moz.build"
             if not d:
-                return None
+                return self._named_from_the_root(path)
             rel = base_of(d) + "/" + rel
             d = dir_of(d)
+
+    def _named_from_the_root(self, path: str):
+        """A build file of the series anywhere in the tree (a sibling directory, not a parent) that names the file by
+        its path from the root of the source, quoted: "/third_party/..."."""
+        quoted = re.compile(r"[\"']/" + re.escape(path) + r"[\"']")
+        for p in sorted(set(self.proj.own) | set(self.proj.mozilla)):
+            if base_of(p) == "moz.build" or p.endswith(".mozbuild"):
+                if quoted.search(self.proj.read(p) or ""):
+                    return p
+        return None
 
     def included_by_source(self, path: str) -> bool:
         """A file that another file of ours, or a Mozilla file the head changes, #includes (the C++ include, or the
@@ -1201,7 +1255,7 @@ def _check_js_links(proj: Project, hosts: list, extra: set) -> list:
         text = proj.read(p)
         if text is None:
             continue
-        clean = blank(text, CLEAN_JS)
+        clean = blank_js(text)
         ls = line_starts(text)
         for ln, raw in proj.added_lines(p):
             if not re.search(r"[Ss]tealth", raw):
@@ -1593,10 +1647,21 @@ def check_restored(proj: Project) -> list:
     for n in proj.tag.contains_names(maybe):
         del uses[n]
     own = set(proj.own)
+    idls = [blank_for(q, t) for q in list(proj.own) + list(proj.mozilla)
+            if q not in restored and ext_of(q) in IDL_EXT and (t := proj.read(q))]
+    # A script of ours that is not a test can also bring a name to life: a test only fakes what the product is meant to have.
+    scripts = [t for q, t in texts.items() if q in own and ext_of(q) in JS_EXT and not {"test", "tests"} & set(q.split("/")[:-1])]
     for n, files in sorted(uses.items()):
         pat = re.compile(r"\b(?:class|struct|enum|union|namespace|using|typedef)\s+(?:\w+\s+)*%(n)s\b|#\s*define\s+%(n)s\b|"
                          r"(?:^|[\s*&>~:])%(n)s\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?[;{]|"
                          r"[\w>*&]\s+%(n)s\s*(?:=[^=]|;|\[|\{)|\b(?:function|const|let|var|fn)\s+%(n)s\b" % {"n": re.escape(n)}, re.M)
+        idl = re.compile(r"\b(?:interface|dictionary|enum|callback|namespace)\s+(?:(?:interface|mixin)\s+)?%(n)s\b(?=\s*[:{=])|"
+                         r"\battribute\s+[^;()]*?\b%(n)s\s*;" % {"n": re.escape(n)})
+        # A field of our own messages: an object key given a number, which only a literal that builds an object can do (a destructuring
+        # cannot bind to a number, and `{name: x.name}` only passes on what somebody else wrote). It gives a name to scripts, never to C++.
+        made = re.compile(r"[{,]\s*%(n)s\s*:\s*-?\d" % {"n": re.escape(n)})
+        if any(idl.search(t) for t in idls) or all(ext_of(q) in JS_EXT for q in files) and any(made.search(t) for t in scripts):
+            continue
         if any(pat.search(texts[q]) for q in files):
             continue                      # a file of the head defines it (a file of ours, or a line of ours in a Mozilla file: a
                                           # member or a local a hook declares; the tag has no such name): the old hunk's declaration
@@ -1609,6 +1674,22 @@ def check_restored(proj: Project) -> list:
 
 
 # ============================================================================================ 6. our files
+
+#: The files of media/ffvpx that are byte for byte FFmpeg's: one "sha256, path, path in FFmpeg" per line (rule G19).
+FFMPEG_UNCHANGED_LIST = "media/ffvpx/stealth_ffmpeg_sources.sha256"
+
+
+def unchanged_ffmpeg_files(tree: Tree) -> set:
+    """The paths FFMPEG_UNCHANGED_LIST names whose bytes have, now, the sha256 it writes: the list alone is not trusted."""
+    out = set()
+    for line in (tree.read(FFMPEG_UNCHANGED_LIST) or "").splitlines():
+        cells = line.split()
+        if len(cells) != 3 or line.startswith("#"):
+            continue
+        data = tree.read_bytes(cells[1])
+        if data is not None and hashlib.sha256(data).hexdigest() == cells[0]:
+            out.add(cells[1])
+    return out
 
 def check_our_files(proj: Project, tree_path: str | None = None) -> list:
     out = []
@@ -1644,8 +1725,10 @@ def check_our_files(proj: Project, tree_path: str | None = None) -> list:
     for p in own:
         if ext_of(p) in C_EXT | JS_EXT | RS_EXT and base_of(p) not in ("lib.rs", "mod.rs", "main.rs", "build.rs"):
             by.setdefault(base_of(p), []).append(p)
+    ffmpeg = unchanged_ffmpeg_files(proj.head)
     for b, ps in sorted(by.items()):
-        if len(ps) > 1 and any(proj.in_scope(p) for p in ps):
+        if len(ps) > 1 and any(proj.in_scope(p) for p in ps) and not all(p in ffmpeg for p in ps):
+            ps = sorted(ps, key=lambda p: p not in ffmpeg)     # the file the message keeps is FFmpeg's, when there is one
             out.append(Finding.failed(6, fail(ps[0], "rule G19: %d files of ours are named %s (%s)" % (len(ps), b, ", ".join(ps[1:])), "keep %s and rename each of the others (%s): `git mv` the file, under the same src/ directory, to a basename that no other file of ours has "
                  "(its directory's name in front of it), then change the moz.build, jar.mn, `mod` or #include line that names it" % (ps[0], ", ".join(ps[1:])), RULE_OWN)))
     # rule G68 (hook_contract.GETHBFACE_ALLOWED_FILE): a file of ours calls GetHBFace( only in the file that defines StealthHBFace
@@ -2161,6 +2244,10 @@ ENV_READ_FILES = (("gfx/wgpu_bindings/src/", False), ("dom/webgpu/", True))     
 ENV_READ = re.compile(r"\b(?:std::)?env::var(?:_os)?\s*\(|\.with_env\s*\(|\bfrom_env\s*\(|\bgetenv\s*\(|\bPR_GetEnv\s*\(")
 ENV_STEALTH_CALL = re.compile(r"\b(?:Stealth|stealth_)\w*\s*\(")
 ENV_OUR_FILE = re.compile(r"^(?:Stealth|stealth_)")
+# The core removes every WGPU_* variable from the engine's environment (invisible_core environment.HOST_FAMILIES, its test
+# test_the_wgpu_variables_of_the_host_do_not_reach_the_engine): wgpu's `with_env()` reads only that family, and so does a read
+# that names one of its variables, so neither can bring a value of the host in. Matched on the source line: the name is a string.
+ENV_REMOVED_AT_LAUNCH = re.compile(r'\.with_env\s*\(|\b(?:std::)?env::var(?:_os)?\s*\(\s*"WGPU_')
 
 
 def env_read_scope(path: str) -> bool:
@@ -2172,7 +2259,7 @@ def env_read_scope(path: str) -> bool:
 
 def env_read_sites(path: str, text: str) -> list:
     """[(line, source line)]: each read of the environment in `text` not on a line that calls a Stealth-named function or carries a
-    STEALTH-HOOK marker. Comments and strings are not read."""
+    STEALTH-HOOK marker. Comments and strings are not read; a read of a variable the core removes at launch is not listed."""
     clean = blank_for(path, text)
     starts = line_starts(text)
     lines = text.split("\n")
@@ -2184,6 +2271,8 @@ def env_read_sites(path: str, text: str) -> list:
             continue
         seen.add(ln)
         if hc.MARKER_RE.search(lines[ln - 1]) or ENV_STEALTH_CALL.search(clean_lines[ln - 1]):
+            continue
+        if ENV_REMOVED_AT_LAUNCH.match(lines[ln - 1], m.start() - starts[ln - 1]):
             continue
         out.append((ln, lines[ln - 1].strip()))
     return out
@@ -2210,15 +2299,616 @@ def check_mirrors(proj: Project) -> list:
     return [Finding.failed(14, f) for f in mirrors.check(proj.tag, proj.head, rows, proj.tag.name)]
 
 
+# ============================================================================================ 19. copies on the code
+def check_copy_blocks(proj: Project) -> list:
+    """mirror-01: a block of our files that is Mozilla's and no ledger row pins (tools/copy_blocks.py)."""
+    if proj.series is None or not (proj.series / "SERIES").is_file():
+        return []
+    import copy_blocks
+    import hooks_list
+    import mirrors
+    idioms = copy_blocks.load_idioms(proj.series)
+    proj.stats[19] = "%d declared idioms" % len(idioms)
+    return [Finding.failed(19, f) for f in copy_blocks.problems(proj.series, hooks_list.series_names(proj.series), proj.tag,
+                                                                mirrors.load_ledger(proj.series), idioms)]
+
+
+# ============================================================================================ 15. nICEr's definitions in our units
+NICER_THIRD_PARTY = "dom/media/webrtc/transport/third_party/"        # the gyp targets compile these files with their own definitions: outside the check
+NICER_SRC = NICER_THIRD_PARTY + "nICEr/src/"
+NICER_GYP = NICER_THIRD_PARTY + "nICEr/nicer.gyp"
+NICER_CONFIG = "nr_stealth_nicer_config.h"
+INCLUDE_LINE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*["<]([^">]+)[">]')
+DEFINE_USE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(USE_\w+)", re.M)
+USE_NAME = re.compile(r"USE_\w+")
+COMMENTS_ONLY = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"', re.S)
+
+
+def without_comments(text: str) -> str:
+    """The text with the comments turned to spaces (strings and preprocessor lines kept), every offset and newline where it was."""
+    return COMMENTS_ONLY.sub(lambda m: m.group(0) if m.group(0)[0] == '"' else _blank_match(m), text)
+
+
+def is_nicer_include(x: str, headers: list) -> bool:
+    """Does `#include "x"` name a header of nICEr: the basename is one of theirs, and x has no directory or ends the whole path of one."""
+    return any(base_of(h) == base_of(x) and ("/" not in x or h.endswith("/" + x)) for h in headers)
+
+
+def nicer_include_lines(text: str, headers: list):
+    """(line of the first include of a header of nICEr, the file name as written there, line of the first include of the configuration header); 0 when none."""
+    first, name, config = 0, "", 0
+    for i, line in enumerate(without_comments(text).split("\n"), 1):
+        m = INCLUDE_LINE.match(line)
+        if not m:
+            continue
+        x = m.group(1)
+        if base_of(x) == NICER_CONFIG:
+            config = config or i
+        elif not first and is_nicer_include(x, headers):
+            first, name = i, x
+    return first, name, config
+
+
+def gyp_uses(text: str):
+    """The set of USE_* names in every `defines` list (at any depth) of the target `nicer` of the gyp text, or None when it cannot be read or has no such target."""
+    import ast
+    try:
+        data = ast.literal_eval(text)
+    except (ValueError, SyntaxError, MemoryError, RecursionError):
+        return None
+    targets = [t for t in data.get("targets", []) if isinstance(t, dict) and t.get("target_name") == "nicer"] if isinstance(data, dict) else []
+    if not targets:
+        return None
+    found: set = set()
+
+    def walk(v):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if k == "defines" and isinstance(x, list):
+                    for d in x:
+                        if isinstance(d, str) and USE_NAME.fullmatch(d.split("=", 1)[0].strip()):
+                            found.add(d.split("=", 1)[0].strip())
+                walk(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x)
+    walk(targets[0])
+    return found
+
+
+def check_nicer_config(proj: Project) -> list:
+    """Check 15: (a) a unit of ours that includes a header of nICEr includes nr_stealth_nicer_config.h on an earlier line; (b) that header defines
+    the USE_* of the target `nicer` of nicer.gyp, no more and no less."""
+    out, users, configs = [], 0, []
+    headers = [q for q in proj.head.all_paths() if q.startswith(NICER_SRC) and ext_of(q) == "h"]
+    for p in _own_c_files(proj):
+        if p.startswith(NICER_THIRD_PARTY):
+            continue
+        if base_of(p) == NICER_CONFIG:
+            configs.append(p)
+            continue
+        first, x, config = nicer_include_lines(proj.read(p) or "", headers)
+        if not first:
+            continue
+        users += 1
+        if config and config < first:
+            continue
+        out.append(Finding.failed(15, fail("%s:%d" % (p, first),
+                                           "includes `%s`, a header of nICEr, %s: the unit reads the structures of nICEr without the USE_* definitions nicer.gyp compiles the library "
+                                           "with, and a field after a union that grows with them (`results` after `params` in nr_stun_client_ctx) is read at another offset"
+                                           % (x, "and `%s` only after it" % NICER_CONFIG if config else "without `%s` before it" % NICER_CONFIG),
+                                           "add `#include \"%s\"` above the first include of a header of nICEr (the first line of the block of nICEr's headers)" % NICER_CONFIG,
+                                           RULE_NICER)))
+    gyp = proj.head.read(NICER_GYP)
+    wanted = gyp_uses(gyp) if gyp is not None else None
+    proj.stats[15] = "%d files of ours include a header of nICEr; the target nicer defines %s" % (users, ", ".join(sorted(wanted)) if wanted else "?")
+    for p in configs:
+        if wanted is None:
+            out.append(Finding.failed(15, fail(NICER_GYP, "is missing, cannot be read as a gyp file or has no target `nicer`, so the USE_* of %s cannot be compared with it" % p,
+                                               "restore %s (a file of Mozilla's, as the tag has it) with its target `nicer`" % NICER_GYP, RULE_NICER)))
+            continue
+        have = set(DEFINE_USE.findall(without_comments(proj.read(p) or "")))
+        if have == wanted:
+            continue
+        add, drop = sorted(wanted - have), sorted(have - wanted)
+        out.append(Finding.failed(15, fail(p, "#define lines are {%s}, the target `nicer` of nicer.gyp compiles with {%s}%s%s: our units must see the library as it is built"
+                                           % (", ".join(sorted(have)), ", ".join(sorted(wanted)),
+                                              "; missing: %s" % ", ".join(add) if add else "", "; not in the target: %s" % ", ".join(drop) if drop else ""),
+                                           "make the #define lines of the header the USE_* of the target nicer in nicer.gyp:%s%s"
+                                           % (" add %s" % ", ".join(add) if add else "", " remove %s" % ", ".join(drop) if drop else ""),
+                                           RULE_NICER)))
+    return out
+
+
+# ============================================================================================ 16. blocking waits in our gtests
+GTEST_DIRS = {"gtest", "test", "tests"}
+# A blocking primitive: a member call (`.wait(`, `->Wait(`) or a free function. The name is the group `name`; a free function that is declared or defined is not a call.
+WAIT_MEMBER = re.compile(r"(?:\.|->)\s*(?P<name>wait|wait_for|wait_until|Wait)\s*\(")
+WAIT_FREE = re.compile(r"(?<![\w.>])(?P<name>PR_WaitCondVar|PR_Wait|PR_Sleep|sleep_for|sleep_until|usleep|Sleep)\s*\(")
+OFF_MAIN_PROOF = re.compile(r"MOZ_RELEASE_ASSERT\s*\(\s*!\s*NS_IsMainThread\s*\(\s*\)\s*(?:,[^;]*)?\)")
+OFF_MAIN_COND = re.compile(r"!\s*NS_IsMainThread\s*\(\s*\)")
+CONTROL_WORDS = {"if", "for", "while", "switch", "catch"}
+FN_QUALIFIERS = {"const", "noexcept", "override", "final", "mutable", "volatile", "constexpr", "&", "&&"}
+
+
+def is_gtest_source(path: str) -> bool:
+    """A source under a directory called gtest, test or tests, or a directory whose name ends in -gtest."""
+    return any(d in GTEST_DIRS or d.endswith("-gtest") for d in dir_of(path).split("/"))
+
+
+def _open_paren_of(c: str, close: int):
+    """c[close] is ')': the index of its '(' (None when unbalanced)."""
+    d = 0
+    for j in range(close, -1, -1):
+        if c[j] == ")":
+            d += 1
+        elif c[j] == "(":
+            d -= 1
+            if d == 0:
+                return j
+    return None
+
+
+def _brace_kind(c: str, i: int, in_body: bool):
+    """c[i] is '{': (kind, condition) where kind is `body` (a function or lambda body), `block` (an if, for, while, switch, else, a plain scope, an
+    initialiser) or `container` (a class, namespace, enum or extern block); condition is the text of the parentheses of an `if`, else ''."""
+    tail = c[:i].rstrip()
+    while True:
+        m = re.search(r"(\w+|&&|&)$", tail)
+        if m and m.group(1) in FN_QUALIFIERS:
+            tail = tail[:m.start()].rstrip()
+            continue
+        m = re.search(r"\)\s*->\s*[\w:<>,*&\s]+$", tail)
+        if m:
+            tail = tail[:m.start() + 1]
+        if tail.endswith(")"):
+            o = _open_paren_of(tail, len(tail) - 1)
+            if o is not None:
+                w = re.search(r"(\w+)\s*$", tail[:o])
+                if w and w.group(1) in ("noexcept", "alignas"):
+                    tail = tail[:w.start()].rstrip()
+                    continue
+        break
+    if tail.endswith(")"):
+        o = _open_paren_of(tail, len(tail) - 1)
+        if o is not None:
+            w = re.search(r"(\w+)\s*$", tail[:o])
+            if w and w.group(1) == "constexpr":
+                w = re.search(r"(\w+)\s*$", tail[:w.start()])
+            word = w.group(1) if w else ""
+            if word in CONTROL_WORDS:
+                return "block", tail[o + 1:-1] if word == "if" else ""
+        return "body", ""
+    if tail.endswith("]"):
+        return "body", ""
+    word = re.search(r"(\w+)\s*$", tail)
+    if word and word.group(1) in ("else", "do", "try"):
+        return "block", ""
+    head = c[max(c.rfind(";", 0, i), c.rfind("{", 0, i), c.rfind("}", 0, i)) + 1:i]
+    if re.search(r"\b(?:class|struct|union|namespace|enum|extern)\b", head):
+        return "container", ""
+    if not head.strip() and not in_body:
+        return "body", ""
+    return "block", ""
+
+
+def _braces(c: str) -> list:
+    """The braces of the blanked text: [open, close, kind, condition, parent index] in order of opening."""
+    out, stack = [], []
+    for m in re.finditer(r"[{}]", c):
+        if m.group() == "{":
+            in_body = any(out[k][2] == "body" for k in stack)
+            kind, cond = _brace_kind(c, m.start(), in_body)
+            out.append([m.start(), len(c), kind, cond, stack[-1] if stack else -1])
+            stack.append(len(out) - 1)
+        elif stack:
+            out[stack.pop()][1] = m.start()
+    return out
+
+
+def _innermost(braces: list, off: int) -> int:
+    k = -1
+    for n, b in enumerate(braces):
+        if b[0] < off < b[1]:
+            k = n
+        elif b[0] > off:
+            break
+    return k
+
+
+def _is_declaration(c: str, off: int) -> bool:
+    """The free function named at c[off] is declared or defined there (a type before it), not called."""
+    j = off
+    while True:
+        m = re.search(r"(?:\w+\s*::\s*)+$|::\s*$", c[:j])
+        if not m:
+            break
+        j = m.start()
+    w = re.search(r"([\w*&>]+)\s*$", c[:j])
+    return bool(w) and not (w.group(1) in KEYWORDS)
+
+
+def gtest_waits(path: str, text: str) -> list:
+    """[(line, form, proved)] for each blocking wait of a gtest source: proved when the innermost function or lambda body that holds the call starts
+    with `MOZ_RELEASE_ASSERT(!NS_IsMainThread())` at its own level before the call, or the call sits in an `if` block (inside that body) whose condition
+    holds `!NS_IsMainThread()` and has no `||` outside parentheses."""
+    c = blank_for(path, text)
+    starts = line_starts(text)
+    calls = [(m.start("name"), m.group("name") + "(", m) for m in WAIT_MEMBER.finditer(c)]
+    calls += [(m.start("name"), m.group("name") + "(", m) for m in WAIT_FREE.finditer(c) if not _is_declaration(c, m.start("name"))]
+    if not calls:
+        return []
+    braces = _braces(c)
+    out = []
+    for off, form, _m in sorted(calls, key=lambda x: x[0]):
+        proved, k = False, _innermost(braces, off)
+        while k >= 0 and braces[k][2] == "block":
+            if braces[k][3] and OFF_MAIN_COND.search(braces[k][3]) and not _has_top_level_or(braces[k][3]):
+                proved = True
+            k = braces[k][4]
+        if k >= 0 and braces[k][2] == "body" and not proved:
+            for m in OFF_MAIN_PROOF.finditer(c, braces[k][0] + 1, off):
+                if _innermost(braces, m.start()) == k:
+                    proved = True
+                    break
+        if k < 0 or braces[k][2] != "body":
+            proved = False
+        out.append((bisect.bisect_right(starts, off), form, proved))
+    return out
+
+
+def _has_top_level_or(cond: str) -> bool:
+    d = 0
+    for n, ch in enumerate(cond):
+        if ch in "([{":
+            d += 1
+        elif ch in ")]}":
+            d -= 1
+        elif ch == "|" and d == 0 and cond.startswith("||", n):
+            return True
+    return False
+
+
+def check_gtest_main_thread_waits(proj: Project) -> list:
+    """Check 16: in a gtest source of ours, a blocking wait is proved to run off the main thread: its function or lambda starts with
+    MOZ_RELEASE_ASSERT(!NS_IsMainThread()), or the call sits in an `if` block whose condition has `!NS_IsMainThread()`. A wait that is not proved can
+    hang the job on the main thread, where the product runs the runnables the wait would need."""
+    out, files, waits, proved = [], 0, 0, 0
+    for p in _own_c_files(proj):
+        if not is_gtest_source(p):
+            continue
+        files += 1
+        for line, form, ok in gtest_waits(p, proj.read(p) or ""):
+            waits += 1
+            if ok:
+                proved += 1
+                continue
+            out.append(Finding.failed(16, fail("%s:%d" % (p, line),
+                                               "`%s` blocks, and the function or lambda that holds it does not prove it runs off the main thread: on the main thread it blocks the "
+                                               "event loop the product needs to run its runnables, so the test hangs instead of failing" % form,
+                                               "wait with SpinEventLoopUntil on a condition that always arrives (the event, or the end that excludes it) and ASSERT with what was seen; "
+                                               "off the main thread put `MOZ_RELEASE_ASSERT(!NS_IsMainThread());` first in that function or lambda",
+                                               RULE_GTEST_WAIT)))
+    proj.stats[16] = "%d blocking waits in %d gtest sources of ours, %d proved off the main thread" % (waits, files, proved)
+    return out
+
+
+# ============================================================================================ 17. member initializers that read a later member
+CLASS_HEAD = re.compile(r"\b(?:class|struct|union)\b")
+CTOR_TAIL_SKIP = re.compile(r"\s*(?:noexcept\b(?:\s*\()?)?")
+
+
+def _class_name(head: str):
+    """The name of the class or struct whose head is `head` (the text between the previous `;`, `{` or `}` and its `{`), None when it is not one."""
+    if re.search(r"\benum\b", head):
+        return None
+    ks = list(CLASS_HEAD.finditer(head))
+    if not ks:
+        return None
+    rest = head[ks[-1].end():]
+    m = re.search(r"(?<!:):(?!:)", rest)
+    if m:
+        rest = rest[:m.start()]
+    rest = re.sub(r"<[^<>]*(?:<[^<>]*>[^<>]*)*>", "", rest)
+    rest = re.sub(r"\[\[[^\]]*\]\]|\bfinal\b|\balignas\s*\([^)]*\)", "", rest)
+    w = re.findall(r"\w+", rest)
+    return w[-1] if w else None
+
+
+def _top_commas(t: str) -> list:
+    """The offsets of the commas of `t` outside parentheses, brackets, braces and angle brackets."""
+    out, d, a = [], 0, 0
+    for n, ch in enumerate(t):
+        if ch in "([{":
+            d += 1
+        elif ch in ")]}":
+            d -= 1
+        elif ch == "<":
+            a += 1
+        elif ch == ">" and (n == 0 or t[n - 1] != "-"):
+            a = max(0, a - 1)
+        elif ch == "," and d == 0 and a == 0:
+            out.append(n)
+    return out
+
+
+def _class_statements(c: str, braces: list, k: int) -> list:
+    """[(start, end)] of the statements at the level of the class body braces[k]: a statement ends at `;` or at the close of a function body or a nested class."""
+    o, e = braces[k][0], braces[k][1]
+    kids = {b[0]: (b[1], b[2]) for b in braces if b[4] == k}
+    out, i, start = [], o + 1, o + 1
+    while i < e:
+        if i in kids:
+            close, kind = kids[i]
+            i = close + 1
+            if kind in ("body", "container"):
+                out.append((start, i))
+                start = i
+            continue
+        if c[i] == ";":
+            out.append((start, i))
+            start = i + 1
+        i += 1
+    return out
+
+
+def _data_members(c: str, braces: list, k: int) -> list:
+    """[(name, offset)] of the non-static data members of the class body braces[k], in the order of their declaration. A declaration the text does not
+    show as a data member (a function, a type, a using, a macro call) is not listed."""
+    out = []
+    for s, t in _class_statements(c, braces, k):
+        m = re.match(r"\s*(?:(?:public|private|protected)\s*:\s*)*", c[s:t])
+        s += m.end()
+        txt = c[s:t]
+        if not txt.strip() or re.match(r"(?:using|typedef|friend|template|enum|namespace|class|struct|union|static_assert|extern)\b", txt):
+            continue
+        stop, a = None, 0
+        for n, ch in enumerate(txt):
+            if ch == "<":
+                a += 1
+            elif ch == ">" and (n == 0 or txt[n - 1] != "-"):
+                a = max(0, a - 1)
+            elif a == 0 and (ch in "(={[" or (ch == ":" and txt[n - 1:n] != ":" and txt[n + 1:n + 2] != ":")):
+                stop = n
+                break
+        if stop is not None and txt[stop] == "(":
+            continue
+        if stop is None:
+            stop = len(txt)
+        head = txt[:stop]
+        if re.search(r"\b(?:static|thread_local|operator)\b", head):
+            continue
+        m = re.search(r"(\w+)\s*$", head)
+        if not m or not head[:m.start()].strip() or m.group(1)[0].isdigit() or m.group(1) in KEYWORDS:
+            continue
+        out.append((m.group(1), s + m.start(1)))
+        rest = txt[stop:]
+        for cm in _top_commas(rest):
+            m2 = re.match(r"[\s*&]*(\w+)", rest[cm + 1:])
+            if m2:
+                out.append((m2.group(1), s + stop + cm + 1 + m2.start(1)))
+    return out
+
+
+def _param_names(params: str) -> set:
+    """The names of the parameters of a constructor (the last word of each parameter before its default value)."""
+    names = set()
+    cuts = [-1] + _top_commas(params) + [len(params)]
+    for a, b in zip(cuts, cuts[1:]):
+        p = params[a + 1:b]
+        p = re.split(r"(?<![=!<>])=(?!=)", p, 1)[0]
+        p = re.sub(r"\[[^\]]*\]\s*$", "", p)
+        w = re.search(r"(\w+)\s*$", p)
+        if w and re.search(r"[\w>*&]\s*[*&]*\s*\w+\s*$", p) and p[:w.start()].strip():
+            names.add(w.group(1))
+    return names
+
+
+def _ctor_init_items(c: str, open_paren: int):
+    """(params, [(name, args_start, args_end)]) for the constructor whose parameter list opens at c[open_paren]: the member initializers of its list, or None
+    when it has no initializer list (a declaration, `= default`, a delegating form the text does not show)."""
+    close = _close_of(c, open_paren)
+    if close is None:
+        return None
+    params = c[open_paren + 1:close]
+    j = close + 1
+    m = CTOR_TAIL_SKIP.match(c, j)
+    j = m.end()
+    if m.group().rstrip().endswith("("):
+        cl = _close_of(c, j - 1)
+        if cl is None:
+            return None
+        j = cl + 1
+    while j < len(c) and c[j].isspace():
+        j += 1
+    if not (j < len(c) and c[j] == ":" and c[j + 1:j + 2] != ":"):
+        return None
+    j += 1
+    items = []
+    while True:
+        m = re.compile(r"\s*(?:::)?\s*(\w+(?:\s*::\s*\w+)*)").match(c, j)
+        if not m:
+            break
+        j, name = m.end(), re.split(r"\s*::\s*", m.group(1))[-1]
+        k = j
+        while k < len(c) and c[k].isspace():
+            k += 1
+        if k < len(c) and c[k] == "<":
+            t = skip_template(c, k)
+            if t is None:
+                break
+            j = t
+        while j < len(c) and c[j].isspace():
+            j += 1
+        if j >= len(c) or c[j] not in "({":
+            break
+        end = _close_of(c, j)
+        if end is None:
+            break
+        items.append((name, j + 1, end))
+        j = end + 1
+        while j < len(c) and (c[j].isspace() or c[j] == "."):
+            j += 1
+        if j < len(c) and c[j] == ",":
+            j += 1
+            continue
+        break
+    return params, items
+
+
+def _member_reads(c: str, braces: list, a: int, b: int) -> list:
+    """[(name, offset)] of the identifiers c[a:b] reads as a name of the class: not after `.` or `->` (unless `this->`), not after or before `::`, not a number,
+    not inside the body of a lambda (it does not run at the initialisation)."""
+    out = []
+    for m in re.finditer(r"(?<![\w$])[A-Za-z_]\w*", c[a:b]):
+        off = a + m.start()
+        before = c[a:off].rstrip()
+        if before.endswith(".") and not before.endswith("..."):
+            continue
+        if before.endswith("->") and not re.search(r"(?<![\w.>])this\s*->$", before):
+            continue
+        if before.endswith("::") or c[a + m.end():b].lstrip().startswith("::"):
+            continue
+        k = _innermost(braces, off)
+        if k >= 0 and braces[k][0] >= a and braces[k][2] == "body":
+            continue
+        out.append((m.group(), off))
+    return out
+
+
+def gtest_member_init_order(path: str, text: str) -> tuple:
+    """([(line, class, member, later_member, line of the later one)], number of constructors with an initializer list) for a gtest source: a member
+    initializer whose arguments name a member that the class declares after the initialised one (a name that is a parameter of the constructor is the
+    parameter). A constructor defined outside its class (`Class::Class(...) : ...`) is read when the class is in the same source."""
+    c = blank_for(path, text)
+    starts = line_starts(text)
+    braces = _braces(c)
+    classes = {}
+    for k, b in enumerate(braces):
+        if b[2] != "container":
+            continue
+        head = c[max(c.rfind(";", 0, b[0]), c.rfind("{", 0, b[0]), c.rfind("}", 0, b[0])) + 1:b[0]]
+        name = _class_name(head)
+        if name:
+            classes.setdefault(name, []).append((k, _data_members(c, braces, k)))
+    ctors = []
+    for name, kinds in classes.items():
+        for k, members in kinds:
+            for m in re.finditer(r"(?<![\w:~.>])%s\s*\(" % re.escape(name), c[braces[k][0] + 1:braces[k][1]]):
+                off = braces[k][0] + 1 + m.start()
+                if _innermost(braces, off) == k:
+                    ctors.append((name, members, c.index("(", off)))
+    for m in re.finditer(r"(?<![\w:])(\w+)\s*::\s*\1\s*\(", c):
+        kinds = classes.get(m.group(1), [])
+        if len(kinds) == 1:
+            ctors.append((m.group(1), kinds[0][1], c.index("(", m.start())))
+    out, with_list = [], 0
+    for name, members, op in sorted(ctors, key=lambda x: x[2]):
+        got = _ctor_init_items(c, op)
+        if not got or not got[1]:
+            continue
+        with_list += 1
+        params, items = got
+        shadow = _param_names(params)
+        order = {n: i for i, (n, _o) in reversed(list(enumerate(members)))}
+        for init, a, b in items:
+            at = order.get(init, -1 if (init == name or not init[0].islower()) else None)
+            if at is None:
+                continue
+            for read, off in _member_reads(c, braces, a, b):
+                if read in shadow or read not in order or order[read] <= at:
+                    continue
+                out.append((bisect.bisect_right(starts, off), name, init, read, bisect.bisect_right(starts, members[order[read]][1])))
+    return sorted(set(out)), with_list
+
+
+def check_gtest_member_init_order(proj: Project) -> list:
+    """Check 17: in a gtest source of ours, a member initializer of a constructor does not read a member that the class declares after the initialised one:
+    members are constructed in the order of their declaration, so the read member is not constructed yet (undefined behaviour; a SIGSEGV of the gtests on Linux)."""
+    out, files, ctors = [], 0, 0
+    for p in _own_c_files(proj):
+        if not is_gtest_source(p):
+            continue
+        files += 1
+        found, n = gtest_member_init_order(p, proj.read(p) or "")
+        ctors += n
+        for line, cls, init, read, decl in found:
+            out.append(Finding.failed(17, fail("%s:%d" % (p, line),
+                                               "in `%s`, the initializer of the member `%s` reads `%s`, which the class declares later (line %d): members are constructed in the order of their "
+                                               "declaration, so `%s` is not constructed when `%s` is initialised, which is undefined behaviour" % (cls, init, read, decl, read, init),
+                                               "declare `%s` before `%s` in the class, or assign `%s` in the body of the constructor (a member initializer reads only members declared before it, "
+                                               "or the parameters)" % (read, init, init),
+                                               RULE_GTEST_INIT)))
+    proj.stats[17] = "%d constructors with an initializer list in %d gtest sources of ours, %d read a member declared later" % (ctors, files, len(out))
+    return out
+
+
+# ============================================================================================ 18. real transactions given to the manager
+GIVES_TO_THE_MANAGER = re.compile(r"\bConnMgr\s*\(\s*\)\s*->\s*ProcessNewTransaction\s*\(\s*(\w+)|"
+                                  r"\bStealthConnectTargetPending\s*\(\s*gHttpHandler\s*->\s*ConnMgr\s*\(\s*\)\s*,\s*(\w+)")
+LOCAL_REQUEST_HEAD = re.compile(r"\bnsHttpRequestHead\s+\w+\s*[;,({=\[]")
+CLOSER_DECLARED = re.compile(r"\bClosedBeforeTheTestEnds\s+(\w+)")
+
+
+def gtest_given_transactions(path: str, text: str) -> tuple:
+    """(given, findings) for a gtest source: `given` counts the transactions a body gives to the real connection manager; a finding (line, name, what)
+    is one whose body declares a local nsHttpRequestHead, which the transaction holds by a weak pointer, or ends without the transaction closed:
+    neither `closes.Add(name)` on a ClosedBeforeTheTestEnds of the body nor `name->Close(`. A body is the outermost function that holds the call."""
+    c = blank_for(path, text)
+    braces = _braces(c)
+    starts = line_starts(text)
+    given, out = 0, []
+    for m in GIVES_TO_THE_MANAGER.finditer(c):
+        name = m.group(1) or m.group(2)
+        given += 1
+        k, top = _innermost(braces, m.start()), -1
+        while k >= 0:
+            if braces[k][2] == "body":
+                top = k
+            k = braces[k][4]
+        body = c[braces[top][0]:braces[top][1]] if top >= 0 else c
+        line = bisect.bisect_right(starts, m.start())
+        if LOCAL_REQUEST_HEAD.search(body):
+            out.append((line, name, "head"))
+        elif not (re.search(r"\b%s\s*->\s*Close\s*\(" % name, body)
+                  or any(re.search(r"\b%s\s*\.\s*Add\s*\(\s*%s\s*\)" % (closer, name), body) for closer in CLOSER_DECLARED.findall(body))):
+            out.append((line, name, "open"))
+    return given, out
+
+
+def check_gtest_given_transactions(proj: Project) -> list:
+    """Check 18: a gtest of ours that gives a real transaction to the connection manager keeps no local nsHttpRequestHead and ends with the
+    transaction closed: the manager and its connection hold the transaction after the body returns, and it reads its head when it reads the response."""
+    out, files, given = [], 0, 0
+    for p in _own_c_files(proj):
+        if not is_gtest_source(p):
+            continue
+        files += 1
+        n, found = gtest_given_transactions(p, proj.read(p) or "")
+        given += n
+        for line, name, what in found:
+            why = ("`%s` is given to the connection manager by a body that declares a local nsHttpRequestHead: the transaction holds its head by a weak "
+                   "pointer and can read it after the body has returned" % name) if what == "head" else (
+                   "`%s` is given to the connection manager and the body does not end with it closed: the socket thread can still work on it when the "
+                   "next test runs" % name)
+            out.append(Finding.failed(18, fail("%s:%d" % (p, line), why,
+                                               "make the head live as long as the process (a factory that owns it, not a local) and add the transaction "
+                                               "to a `ClosedBeforeTheTestEnds` of the body, or close it in the body", RULE_GTEST_WAIT)))
+    proj.stats[18] = "%d transactions given to the connection manager in %d gtest sources of ours, %d left open or with a local head" % (given, files, len(out))
+    return out
+
+
 # ============================================================================================ run
 CHECK_NAMES = {1: "hook link", 2: "rename consistency", 3: "Mozilla tokens untouched", 4: "mechanical equivalence",
                5: "restored files", 6: "our files built and unique", 7: "gtest suites", 8: "removed lines not more than the base",
                9: "binding headers exist", 10: "this from a const member", 11: "refcounted class on the stack",
                12: "no host GL read of a declared value", 13: "no host environment read in the WebGPU sources",
-               14: "mirrored regions of Mozilla's code unchanged"}
+               14: "mirrored regions of Mozilla's code unchanged", 15: "nICEr's definitions in our units",
+               16: "no blocking wait on the main thread in our gtests", 17: "no member initializer reads a later member in our gtests",
+               18: "no real transaction left open or with a local head in our gtests", 19: "no undeclared block of Mozilla's code"}
 
 
-def run(proj: Project, checks=(1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14), tree_path: str | None = None) -> dict:
+def run(proj: Project, checks=(1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19), tree_path: str | None = None) -> dict:
     res = {"findings": [], "times": {}, "equivalence": [], "mozilla_lines": None}
     for n in checks:
         t0 = time.time()
@@ -2257,6 +2947,16 @@ def run(proj: Project, checks=(1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14), tree
             f = check_host_env_reads(proj)
         elif n == 14:
             f = check_mirrors(proj)
+        elif n == 15:
+            f = check_nicer_config(proj)
+        elif n == 16:
+            f = check_gtest_main_thread_waits(proj)
+        elif n == 17:
+            f = check_gtest_member_init_order(proj)
+        elif n == 18:
+            f = check_gtest_given_transactions(proj)
+        elif n == 19:
+            f = check_copy_blocks(proj)
         else:
             f = check_gtest_suites(proj)
         res["findings"] += f
@@ -2316,7 +3016,7 @@ def main(argv=None) -> int:
     ap.add_argument("--series", type=Path, default=ROOT, help="the series repository whose HOOKS.json and MANIFEST.json to read")
     ap.add_argument("--folder", action="append", default=[], help="only the files of this series folder (repeatable)")
     ap.add_argument("--tree", help="a full checkout: also run its build/stealth_check_build_files.py (check 6)")
-    ap.add_argument("--checks", default="1,2,3,4,5,6,7,9,10,11,12,13,14", help="which checks, e.g. 1,3 (8 is only run when asked for)")
+    ap.add_argument("--checks", default="1,2,3,4,5,6,7,9,10,11,12,13,14,15,16,17,18,19", help="which checks, e.g. 1,3 (8 is only run when asked for)")
     ap.add_argument("--json", type=Path, help="write the findings, the Mozilla lines and the per-file classes here")
     a = ap.parse_args(argv)
     if not a.source:

@@ -14,12 +14,17 @@
 # Headless, no screenshot → GPU-free. Zero proxy / zero secrets.
 #
 # NO LEG READS A MIRROR (ci-03): the Python packages come from the wheelhouse of the job `py-deps-assets` (py-deps.yml, from the wrapper's gate lock
-# ci/py-lock/gate.txt at main: every file hash-checked) and are installed offline; the Ubuntu packages of Firefox's runtime come from the job `linux-deps-assets`
+# ci/py-lock/gate.txt at the commit of main this run pinned: every file hash-checked) and are installed offline; the Ubuntu packages of Firefox's runtime come from the job `linux-deps-assets`
 # (linux-deps.yml: the roots of `playwright install-deps firefox`, read from the locked Playwright's table), installed by name with --no-download.
 # ─────────────────────────────────────────────────────────────────────────────
 name: verify-assets
 
 on:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       release_tag:
@@ -34,29 +39,57 @@ permissions:
   contents: write
 
 jobs:
-  # The wrapper checked out below is main's, so the lock is main's too.
+  # THE MAINS THIS RUN READS, pinned once, by the first job (scripts/ci/main_pins.py): every job below, and every workflow it calls, reads these commits and never the name `main`
+  # when it starts (main moves during a run: run 49747734753 read two registries of the core).
+  mains:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { contents: read }
+    outputs:
+      series_main: ${{ steps.pins.outputs.series_main }}
+      core_main: ${{ steps.pins.outputs.core_main }}
+      wrapper_main: ${{ steps.pins.outputs.wrapper_main }}
+    steps:
+      - name: The script, from the series (this repository, this commit)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          path: .series
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            platform/ci/src/scripts/ci/main_pins.py
+            platform/ci/src/scripts/ci/git_network.py
+          sparse-checkout-cone-mode: false
+      - name: The mains this run reads, pinned once
+        id: pins
+        shell: bash
+        run: python3 .series/platform/ci/src/scripts/ci/main_pins.py --series "$GITHUB_REPOSITORY" | tee -a "$GITHUB_OUTPUT"
+
+  # The wrapper checked out below is main's (the commit `mains` pinned), so the lock is that commit's too.
   py-deps-assets:
     name: py-deps-assets
+    needs: mains
     permissions: { contents: read }
     uses: ./.github/workflows/py-deps.yml
     with:
       name: assets
       python: "3.11"
       lock_repository: oss-invisible/playwright
-      lock_ref: main
+      lock_ref: ${{ needs.mains.outputs.wrapper_main }}
       lock: ci/py-lock/gate.txt
       runners: '["ubuntu-24.04", "windows-latest"]'
   linux-deps-assets:
     name: linux-deps-assets
+    needs: mains
     permissions: { contents: read }
     uses: ./.github/workflows/linux-deps.yml
     with:
       name: assets
-      playwright_wrapper_ref: main
+      playwright_wrapper_ref: ${{ needs.mains.outputs.wrapper_main }}
 
   drive:
     name: drive-${{ matrix.leg }}
-    needs: [py-deps-assets, linux-deps-assets]
+    needs: [mains, py-deps-assets, linux-deps-assets]
     runs-on: ${{ matrix.runner }}
     # TEMP and TMP on D:\a\_temp (the runner's temp folder): the Firefox profiles land in TEMP and on C: they saturate the disk (queue up to 144,
     # latencies up to 4 s, parent main thread still 40-60 s). On the job, not in a step: `runner.temp` is not readable in a job's `env`.
@@ -89,13 +122,13 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           repository: oss-invisible/playwright
-          ref: main
+          ref: ${{ needs.mains.outputs.wrapper_main }}
           fetch-depth: 1
       - name: Download the release asset (draft releases included)
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -e
           mkdir -p art

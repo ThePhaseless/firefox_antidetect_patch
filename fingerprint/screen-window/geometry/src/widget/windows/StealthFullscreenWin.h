@@ -13,7 +13,7 @@
 // monitor's size. Both decide from the host; in fullscreen the window is the
 // declared screen instead. Each does nothing with the engine off or outside
 // fullscreen, and reads the size mode from the widget itself. Included by
-// nsWindow.cpp.
+// nsWindow.cpp through StealthDeclaredFrameWin.h.
 //
 // nsWindow::OnWindowPosChanging calls the hold between Mozilla's fullscreen
 // block and the DWM block.

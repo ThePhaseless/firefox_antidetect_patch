@@ -1,0 +1,35 @@
+[
+ {
+  "file": "gfx/tests/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"TestStealthColorProfile.cpp\"]  # STEALTH-HOOK(fingerprint/canvas/color-profile)",
+  "test": "gtest:StealthColorProfile.TheBytesAreFixed"
+ },
+ {
+  "file": "gfx/thebes/gfxPlatform.cpp",
+  "function": "static const uint32_t kDefaultGlyphCacheSize = -1;",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthColorProfile.h\"  // STEALTH-HOOK(fingerprint/canvas/color-profile)",
+  "test": "gtest:StealthColorProfile.TheEngineIgnoresTheDisplayProfilePref"
+ },
+ {
+  "file": "gfx/thebes/gfxPlatform.cpp",
+  "function": "nsTArray<uint8_t> gfxPlatform::GetPrefCMSOutputProfileData() {",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (auto declared = mozilla::gfx::StealthDeclaredColorProfileData()) return declared.extract();  // STEALTH-HOOK(fingerprint/canvas/color-profile)",
+  "test": "gtest:StealthColorProfile.TheEngineIgnoresTheDisplayProfilePref",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51178205972"
+ },
+ {
+  "file": "gfx/thebes/moz.build",
+  "function": "USE_LIBS += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "include(\"StealthColorProfile.mozbuild\")  # STEALTH-HOOK(fingerprint/canvas/color-profile)",
+  "test": "gtest:StealthColorProfile.TheBytesAreFixed"
+ }
+]

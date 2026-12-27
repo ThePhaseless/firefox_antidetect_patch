@@ -77,29 +77,13 @@ inline bool StealthIsJugglerFrameSource(JSAtom* source) {
 //
 // The first frame of the stack: js::UnwrapSavedFrame, as Mozilla's call, then,
 // while the frame is Juggler's, the first subsumed frame of its parent.
-//
-// V8 format marks the last frame by the absence of a next one. When Juggler's
-// frames end the stack, Mozilla's loop met the first of them as the next frame
-// of the last one shown, so that frame was not the last and kept its newline.
-// StealthFirstVisibleFrame notes, for the frame it is asked about, that it
-// dropped such a tail, and StealthIsLastFrame answers the loop's `!nextFrame`
-// with that in mind: the same output as the loop that skipped the frames itself.
-inline bool& StealthJugglerTailDropped() {
-  static thread_local bool sDropped = false;
-  return sDropped;
-}
-
 inline js::SavedFrame* StealthUnwrapVisibleFrame(
     JSContext* aCx, JSPrincipals* aPrincipals, JS::Handle<JSObject*> aStack,
-    JS::SavedFrameSelfHosted aSelfHosted, bool& aSkippedAsync,
-    bool* aDroppedJuggler = nullptr) {
+    JS::SavedFrameSelfHosted aSelfHosted, bool& aSkippedAsync) {
   JS::Rooted<js::SavedFrame*> frame(
       aCx,
       js::UnwrapSavedFrame(aCx, aPrincipals, aStack, aSelfHosted, aSkippedAsync));
   while (frame && StealthIsJugglerFrameSource(frame->getSource())) {
-    if (aDroppedJuggler) {
-      *aDroppedJuggler = true;
-    }
     JS::Rooted<JSObject*> parent(aCx, frame->getParent());
     // GetFirstSubsumedFrame of no frame says "no async frame skipped": so does this.
     aSkippedAsync = false;
@@ -121,17 +105,8 @@ inline js::SavedFrame* StealthFirstVisibleFrame(
   // GetFirstSubsumedFrame of no frame says "no async frame skipped", and
   // UnwrapSavedFrame of no frame leaves the flag alone: so the flag is set here.
   aSkippedAsync = false;
-  bool droppedJuggler = false;
-  js::SavedFrame* const next = StealthUnwrapVisibleFrame(
-      aCx, aPrincipals, from, aSelfHosted, aSkippedAsync, &droppedJuggler);
-  StealthJugglerTailDropped() = droppedJuggler && !next;
-  return next;
-}
-
-// BuildStackString's `!nextFrame` for the V8 format, right after the call above for the same frame: no next frame, and no
-// tail of Juggler's frames dropped after this one.
-inline bool StealthIsLastFrame(bool aNoNextFrame) {
-  return aNoNextFrame && !StealthJugglerTailDropped();
+  return StealthUnwrapVisibleFrame(aCx, aPrincipals, from, aSelfHosted,
+                                   aSkippedAsync);
 }
 
 // Sets the stack principal of |aRealm| (vm/StealthStackPrincipal.h), once, right
@@ -153,6 +128,8 @@ JS_PUBLIC_API void StealthSetRealmStackPrincipals(JS::Realm* aRealm,
   if (aPrincipals) {
     JS_HoldPrincipals(aPrincipals);
   }
+  aRealm->mStealthStack.mContext =
+      aRealm->runtimeFromMainThread()->mainContextFromOwnThread();
   aRealm->mStealthStack.mPrincipals = aPrincipals;
 }
 

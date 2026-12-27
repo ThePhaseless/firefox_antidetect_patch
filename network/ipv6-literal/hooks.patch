@@ -1,15 +1,15 @@
 diff --git a/netwerk/base/moz.build b/netwerk/base/moz.build
-index dde0f0da60377e61b8987663f87304ebd63b4958..806f98c386c85dc439725b36af300bc7e417066e 100644
+index 30bdf1cb421971840effd67c5844c5e865a2b86c..59dc7f945ca2ef7ed005cba56250823fc052b5e6 100644
 --- a/netwerk/base/moz.build
 +++ b/netwerk/base/moz.build
 @@ -257,6 +257,7 @@ UNIFIED_SOURCES += [
      "TLSServerSocket.cpp",
      "TRRLoadInfo.cpp",
  ]
-+UNIFIED_SOURCES += ["StealthIPv6Literal.cpp"]  # STEALTH-HOOK(network/ipv6-literal)
++UNIFIED_SOURCES += ["StealthExitFamily.cpp", "StealthIPv6Literal.cpp"]  # STEALTH-HOOK(network/ipv6-literal)
+ EXPORTS += ["StealthFileDriveURL.h"]  # STEALTH-HOOK(network/file-drive-url)
  
  if CONFIG["FUZZING"]:
-     SOURCES += [
 diff --git a/netwerk/base/nsSocketTransport2.cpp b/netwerk/base/nsSocketTransport2.cpp
 index 440e4b8dfd0ad23d2b91b8f84cc8074dd0e1ed5c..12d47b679facb89f189c7fd51d60e83ea12b6c3d 100644
 --- a/netwerk/base/nsSocketTransport2.cpp
@@ -44,24 +44,31 @@ index ed81b052e28a78315dfc21115e2f794e11c5b146..47461bf28529609f80c0788fa317a97a
    friend class nsSocketOutputStream;
    friend class TLSServerSocket;
  
-diff --git a/netwerk/socket/nsSOCKSIOLayer.cpp b/netwerk/socket/nsSOCKSIOLayer.cpp
-index de33c4c1c0344437db3e6041bbb5c461a7cc0be9..74d705860f2021ada0044a9d1c90425ec3607162 100644
---- a/netwerk/socket/nsSOCKSIOLayer.cpp
-+++ b/netwerk/socket/nsSOCKSIOLayer.cpp
-@@ -22,6 +22,7 @@
- #include "nspr.h"
- #include "private/pprio.h"
+diff --git a/netwerk/protocol/http/HttpConnectionUDP.cpp b/netwerk/protocol/http/HttpConnectionUDP.cpp
+index db77675dde60519f368e358f524da8fa0344d666..a2629a93c489c91868a87a9380ae19e8598270f5 100644
+--- a/netwerk/protocol/http/HttpConnectionUDP.cpp
++++ b/netwerk/protocol/http/HttpConnectionUDP.cpp
+@@ -34,6 +34,7 @@
+ #include "nsStringStream.h"
+ #include "nsThreadUtils.h"
  
 +#include "StealthIPv6Literal.h"  // STEALTH-HOOK(network/ipv6-literal)
- using mozilla::LogLevel;
- using namespace mozilla::net;
+ namespace mozilla {
+ namespace net {
  
-@@ -500,7 +501,7 @@ PRStatus nsSOCKSSocketInfo::ConnectToProxy(PRFileDesc* fd) {
-     FixupAddressFamily(fd, &proxy);
-     PRNetAddr prProxy;
-     NetAddrToPRNetAddr(&proxy, &prProxy);
--    status = fd->lower->methods->connect(fd->lower, &prProxy, mTimeout);
-+    status = StealthHopConnect(this, fd->lower->methods->connect)(fd->lower, &prProxy, mTimeout);  // STEALTH-HOOK(network/ipv6-literal)
-     if (status != PR_SUCCESS) {
-       PRErrorCode c = PR_GetError();
+@@ -303,6 +304,7 @@ nsresult HttpConnectionUDP::InitCommon(nsIUDPSocket* aSocket,
+                                        const NetAddr& aPeerAddr,
+                                        nsIInterfaceRequestor* callbacks,
+                                        uint32_t caps, bool isInTunnel) {
++  if (StealthUdpPeerRefused(this, aPeerAddr, isInTunnel)) return StealthUdpRefusal(mConnInfo, NS_ERROR_CONNECTION_REFUSED, mErrorBeforeConnect, mSocket);  // STEALTH-HOOK(network/ipv6-literal)
+   mSocket = aSocket;
  
+   if (mConnInfo && mConnInfo->GetIsTrrServiceChannel()) {
+@@ -404,6 +406,7 @@ nsresult HttpConnectionUDP::InitCommon(nsIUDPSocket* aSocket,
+ // called on the socket thread
+ nsresult HttpConnectionUDP::Activate(nsAHttpTransaction* trans, uint32_t caps,
+                                      int32_t pri) {
++  if (StealthUdpRefusedActivate(mConnInfo, !!mHttp3Session, mErrorBeforeConnect, trans)) return NS_OK;  // STEALTH-HOOK(network/ipv6-literal)
+   MOZ_ASSERT(OnSocketThread(), "not on socket thread");
+   LOG1(("HttpConnectionUDP::Activate [this=%p trans=%p caps=%x]\n", this, trans,
+         caps));

@@ -18,7 +18,8 @@ source tree, in the series beside it (.series/tools/export_paths.py). Without it
   OWN    every other path (tools/**, docs/**, the root-only workflows series.yml and noreply-identity.yml, ...).
 
   (A) a commit that touches ONLY pure paths has a subject that starts with `export: `;
-  (B) a commit whose subject starts with `export:` touches only pure or mixed paths.
+  (B) a commit whose subject starts with `export:`, in any case (`Export:` too), touches only pure or mixed paths. The commits of OLD_EXCEPTIONS, by their
+      full sha, are the only ones (B) leaves out.
 
 A hand commit may touch a mixed file, alone or with anything else; so may an export. A commit that touches pure paths with a mixed or own one and is not named `export:` is
 neither (A) nor (B): it is not judged. A merge commit and a commit with no file are not judged.
@@ -41,6 +42,9 @@ import sys
 from pathlib import Path
 
 PREFIX = "export:"
+# Two commits of 2026-12-25, titled `Export:`, that carry series-own files beside what the export wrote. They were pushed before (B) read a capital title,
+# and a pushed commit is not rewritten. A full sha excuses that one commit and no other.
+OLD_EXCEPTIONS = ("cf17e67df490c3f5c7d503267d0b1086b6e6c7a3", "c909e311bde9813eaf2b6c15a7aca1d93702b815")
 RULE = "Rule: export commits are named export:"
 SEP = "\x01"
 
@@ -119,7 +123,7 @@ def judge(commits: list) -> list:
             shown = ", ".join(pure[:3]) + (" and %d more" % (len(pure) - 3) if len(pure) > 3 else "")
             problems.append('FAIL %s "%s": it touches only paths the export writes and nobody edits (%s) and its subject does not start with "export: ". '
                             'Fix: reword the subject to start with "export: " (git commit --amend or a reword rebase). %s' % (short, subject, shown, RULE))
-        elif own and subject.startswith(PREFIX):
+        elif own and subject.lower().startswith(PREFIX) and sha not in OLD_EXCEPTIONS:
             shown = ", ".join(own[:3]) + (" and %d more" % (len(own) - 3) if len(own) > 3 else "")
             problems.append('FAIL %s "%s": its subject starts with "export:" and it touches series-own paths (%s). '
                             'Fix: move the series-own files into a commit of their own, or drop the "export:" prefix. %s' % (short, subject, shown, RULE))

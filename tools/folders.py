@@ -4,10 +4,13 @@
 
 Every SERIES folder without a BACKPORT.json has exactly one FOLDER.json, written by hand, in one of these shapes:
 
-    {"relation": "product"}                                   ours for good: Mozilla would not make the change
+    {"relation": "product", "on": "always"}                   ours for good: Mozilla would not make the change
+                                                              ("on": what switches it on, tools/switched_on.py)
     {"relation": "defect", "upstream": "not-filed"}           a defect of Mozilla's that nobody has reported
     {"relation": "defect", "upstream": "https://bugzilla.mozilla.org/show_bug.cgi?id=<N>"}
     ... and, for a defect only, "fixed_in": "FIREFOX_<N>_<M>[_<P>]_RELEASE", the release that ships Mozilla's fix.
+
+"closed_callers" (tools/closed.py): in the folder that holds a CLOSED.json, the symbols of ours that only the closed files call.
 
 No other key and no other value: the file never points outside the repository (no local path, no other URL). "backport" is not
 a value: it is derived from BACKPORT.json, and a backport folder has no FOLDER.json. A `fixed_in` at or before UPSTREAM.json's
@@ -18,8 +21,13 @@ port-08 (`main_problems`, `check` against origin/main): only what is NEW against
 relation changed to defect) carries "cost": "memory", "cpu" or "broken": only a real cost that Mozilla has not fixed yet is a defect folder, and
 any other defect of Mozilla's waits for the port. A BACKPORT.json that is new carries "purpose": "feature" and a "reason": a backport is
 allowed only when it brings code for a feature of ours. "legacy-defect" (a backport of a defect of Mozilla's that main already had) is
-accepted only on a BACKPORT.json that is on main; it is never accepted on a new one. A purpose that is neither is red, and a purpose
-without a "reason" is red. A folder already on main is not asked for a cost, or for a purpose it does not have.
+accepted only on a BACKPORT.json that is on main; it is never accepted on a new one. "broken-defect" (the backport of a defect that
+Mozilla has already fixed, for a product that does not work without it) is accepted, on a new BACKPORT.json or one already on main, only for
+a bug of BROKEN_DEFECTS (bug -> the release that contains Mozilla's fix, today {2096698: "FIREFOX_163_0_RELEASE"}): the file carries "bug"
+(an integer of the list), "cost": "broken", a non-empty "reason" and "fixed_in" equal to the release of the list, and it is red when
+UPSTREAM.json's mozilla_tag (unreadable: red too) is at that release or after it, because the port brings the fix and the folder leaves.
+Any other bug is red. A purpose that is none of the three is red, and a purpose without a "reason" is red. A folder already on main is not
+asked for a cost, or for a purpose it does not have.
 
 Every problem is the text of a `fail()` (repo-04): `FAIL <where>: <what>. Fix: <fix>. Rule: docs/decisions/series-02-...md`, whole, never cut.
 """
@@ -42,11 +50,14 @@ RULE_ID = "series-02-every-folder-states-its-relation-to-mozilla"
 PORT08_ID = "port-08-a-mozilla-defect-waits-for-the-port"
 RULE = "docs/decisions/%s.md" % RULE_ID      # the path, for the callers that print it themselves (engine.py port)
 RELATIONS = ("product", "defect")
-KEYS = {"relation", "upstream", "fixed_in", "cost"}
+KEYS = {"relation", "upstream", "fixed_in", "cost", "on", "closed_callers"}      # "on": tools/switched_on.py
+SYMBOL = re.compile(r"\w*Stealth\w*")
 COSTS = ("memory", "cpu", "broken")      # port-08: the real cost of a defect that Mozilla has not fixed yet
 PURPOSE = "feature"                       # port-08: what a new backport is for
 LEGACY = "legacy-defect"                  # port-08: a backport of a Mozilla defect that main already carried; never a new one
-PURPOSES = (PURPOSE, LEGACY)
+BROKEN = "broken-defect"                  # port-08: a backport of a defect Mozilla has fixed, for a bug of BROKEN_DEFECTS only
+PURPOSES = (PURPOSE, LEGACY, BROKEN)
+BROKEN_DEFECTS = {2096698: "FIREFOX_163_0_RELEASE"}      # port-08: the granted exceptions, bug -> the release that contains Mozilla's fix
 MAIN = "origin/main"
 NOT_FILED = "not-filed"
 BUGZILLA = re.compile(r"https://bugzilla\.mozilla\.org/show_bug\.cgi\?id=[1-9][0-9]*")
@@ -103,14 +114,24 @@ def load(root, folder: str):
     return data, None
 
 
+def caller_shape_problems(where: str, names) -> list:
+    """closed_callers (tools/closed.py): the symbols of ours that only the closed files call."""
+    if isinstance(names, list) and names and all(isinstance(n, str) and SYMBOL.fullmatch(n) for n in names) and len(set(names)) == len(names):
+        return []
+    return [failed(where, "closed_callers is not a list of different names of symbols of ours",
+                   "write the *Stealth* names the closed files call, each once, or delete the key")]
+
+
 def shape_problems(folder: str, data: dict, tag: str | None) -> list:
     """What is wrong with the content of one FOLDER.json (a dict); `tag` is UPSTREAM.json's mozilla_tag."""
     where = "%s/%s" % (folder, FILE)
     found = []
     extra = sorted(set(data) - KEYS)
     if extra:
-        found.append(failed(where, "the key(s) %s are not allowed (only relation, upstream, fixed_in, cost)" % ", ".join(map(repr, extra)),
+        found.append(failed(where, "the key(s) %s are not allowed (only relation, on, upstream, fixed_in, cost, closed_callers)" % ", ".join(map(repr, extra)),
                          "delete them: " + SHAPES))
+    if "closed_callers" in data:
+        found += caller_shape_problems(where, data["closed_callers"])
     relation = data.get("relation")
     if relation == "backport":
         found.append(failed(where, 'relation "backport" is written by hand',
@@ -234,8 +255,9 @@ def main_relation(root, path: str, ref: str = MAIN):
 
 
 def backport_purpose_problems(root, path: str, is_new: bool, ref: str = MAIN) -> list:
-    """port-08 for one BACKPORT.json. Any one that has a purpose: it is `feature` or `legacy-defect`, with a non-empty reason. One that is new
-    against `ref`: its purpose is `feature` ("legacy-defect" is accepted only on a file main already has). One main has without a purpose is not asked."""
+    """port-08 for one BACKPORT.json. Any one that has a purpose: it is `feature`, `legacy-defect` or `broken-defect`, with a non-empty reason
+    (`broken-defect`: broken_defect_problems, new or not). One that is new against `ref`: its purpose is `feature` or `broken-defect` ("legacy-defect"
+    is accepted only on a file main already has). One main has without a purpose is not asked."""
     try:
         data = json.loads((Path(root) / path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -249,8 +271,11 @@ def backport_purpose_problems(root, path: str, is_new: bool, ref: str = MAIN) ->
         return [failed08(path, "it is new against %s and does not say what feature of ours the backport is for: a backport is allowed only when it brings "
                          "code for a feature of ours, and a defect of Mozilla's waits for the port" % ref, named)]
     if purpose not in PURPOSES:
-        return [failed08(path, "purpose %r is neither %s nor %s" % (purpose, PURPOSE, LEGACY),
-                         'write "purpose": "feature" (code a feature of ours needs); "legacy-defect" is only for a backport main already carried')]
+        return [failed08(path, "purpose %r is neither %s nor %s nor %s" % (purpose, PURPOSE, LEGACY, BROKEN),
+                         'write "purpose": "feature" (code a feature of ours needs); "legacy-defect" is only for a backport main already carried; '
+                         '"broken-defect" is only for a bug of BROKEN_DEFECTS')]
+    if purpose == BROKEN:
+        return broken_defect_problems(root, path, data)
     if is_new and purpose == LEGACY:
         return [failed08(path, "it is new against %s and its purpose is %s: that purpose is accepted only on a BACKPORT.json already on main, because a defect "
                          "of Mozilla's waits for the port and gets no new backport" % (ref, LEGACY), named)]
@@ -258,6 +283,39 @@ def backport_purpose_problems(root, path: str, is_new: bool, ref: str = MAIN) ->
         return [failed08(path, "its purpose %s has no reason: a backport says what feature of ours needs it (or, for %s, the Mozilla defect it fixes)"
                          % (purpose, LEGACY), 'add a non-empty "reason" in one sentence')]
     return []
+
+
+def broken_defect_problems(root, path: str, data: dict) -> list:
+    """port-08 for a BACKPORT.json whose purpose is broken-defect, new or on main: its bug is in BROKEN_DEFECTS, it says cost broken, a reason and
+    the fixed_in of the list, and the series' mozilla_tag is before that release."""
+    bug = data.get("bug")
+    granted = ", ".join(str(b) for b in BROKEN_DEFECTS)
+    if isinstance(bug, bool) or not isinstance(bug, int) or bug not in BROKEN_DEFECTS:
+        return [failed08(path, "bug %r is not in the list of granted exceptions (%s): a backport of a defect that Mozilla has fixed is refused "
+                         "for any other bug, however broken the product is" % (bug, granted),
+                         'take the backport folder out of the series and let the port to the release with Mozilla\'s fix bring it; only the '
+                         'owner of the rule adds a bug to BROKEN_DEFECTS in tools/folders.py')]
+    fixed = BROKEN_DEFECTS[bug]
+    found = []
+    if data.get("cost") != "broken":
+        found.append(failed08(path, 'cost %r is not "broken": only a product that does not work without the fix is granted' % (data.get("cost"),),
+                              'write "cost": "broken"'))
+    reason = data.get("reason")
+    if not (isinstance(reason, str) and reason.strip()):
+        found.append(failed08(path, "its purpose %s has no reason: it says what stops working for the user" % BROKEN,
+                              'add a non-empty "reason" in one sentence'))
+    if data.get("fixed_in") != fixed:
+        found.append(failed08(path, "fixed_in %r is not %s, the release that contains Mozilla's fix of bug %d" % (data.get("fixed_in"), fixed, bug),
+                              'write "fixed_in": "%s"' % fixed))
+    tag = mozilla_tag(root)
+    current, leaves = release_version(tag), release_version(fixed)
+    if current is None:
+        found.append(failed08(path, "UPSTREAM.json's mozilla_tag %r is not a release tag, so it cannot be told whether %s still needs bug %d" % (tag, fixed, bug),
+                              "set mozilla_tag to the stable release the series is on (FIREFOX_<N>_<M>_RELEASE)"))
+    elif current >= leaves:
+        found.append(failed08(path, "the series' tag %s is at or after %s, which contains Mozilla's fix of bug %d: the port brings it" % (tag, fixed, bug),
+                              "take the backport folder out of the series (restore its files to the tag's, delete it from SERIES), then export"))
+    return found
 
 
 def main_problems(root=ROOT, ref: str = MAIN) -> list:

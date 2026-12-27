@@ -42,6 +42,7 @@ namespace net {
 
 class nsProxyInfo;
 class PcUdpProxy;
+struct PcUdpSocks5Info;
 
 /*
  * Push the SOCKS5 UDP layer onto `aFd` and return at once. The proxy is the one
@@ -81,10 +82,17 @@ void nsSOCKSUDPIOLayerSocketBorn(PRFileDesc* aFd);
  * Necko opens a SOCKS5 connection, nsSOCKSIOLayer.cpp), with what that proxy is. The pool of that proxy is brought to
  * two associations (being made on the socket thread, or made); a socket the layer is put on takes one, and the pool
  * makes another. A proxy that did not make the last one asked of it is not asked again by this call, only by a socket
- * that needs one. Any thread; returns at once.
+ * that needs one. Any thread; returns at once. The proxy form is told the version of the SOCKS layer Necko is making:
+ * a version other than 5 has no UDP and nothing is done.
  */
 void nsSOCKSUDPIOLayerWarm(const nsACString& aHost, int32_t aPort, const nsACString& aUser, const nsACString& aPass);
-void nsSOCKSUDPIOLayerWarm(nsIProxyInfo* aProxy);
+void nsSOCKSUDPIOLayerWarm(nsIProxyInfo* aProxy, int32_t aSocksVersion);
+
+/*
+ * The identity of the pool of associations of a SOCKS5 proxy, as one string: the key SocksUdpPool keys its entries with (host, port,
+ * user and password of the answer of the lookup of a PeerConnection), so two proxies have the same string exactly when they share a
+ * pool. It holds the credentials: kept in memory, never logged. Any thread.
+ */
 
 /* How many associations the pool of a proxy keeps ready (the tests follow the code, not a copy of the number). */
 uint32_t nsSOCKSUDPIOLayerPoolReady();
@@ -160,9 +168,10 @@ bool nsSOCKSUDPIOLayerHasFailed(PRFileDesc* aFd);
 bool nsSOCKSUDPIOLayerIsReady(PRFileDesc* aFd);
 
 // Test only: how many associations of this process began their handshake with the proxy (not counting one cancelled before it began),
-// and how many were made (the proxy answered their ASSOCIATE).
+// how many were made (the proxy answered their ASSOCIATE), and how many failed (moved to Failed from another state, once each).
 uint32_t nsSOCKSUDPIOLayerAssociationsBegunForTests();
 uint32_t nsSOCKSUDPIOLayerAssociationsMadeForTests();
+uint32_t nsSOCKSUDPIOLayerAssociationsFailedForTests();
 
 }  // namespace net
 }  // namespace mozilla

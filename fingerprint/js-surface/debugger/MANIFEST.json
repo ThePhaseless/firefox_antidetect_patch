@@ -2,18 +2,19 @@
  "modified": [
   "devtools/server/actors/thread.js",
   "devtools/shared/heapsnapshot/tests/gtest/moz.build",
-  "js/src/debugger/Debugger.cpp",
-  "js/src/debugger/Debugger.h"
+  "js/src/debugger/Debugger.cpp"
  ],
  "added": {
   "devtools/shared/heapsnapshot/tests/gtest/TestStealthDebugger.cpp": "100644",
   "js/src/debugger/StealthDebugger.h": "100644",
-  "juggler/tests/a_forced_detach_returns_before_the_thread_attaches.test.mjs": "100644"
+  "juggler/tests/a_forced_detach_returns_before_the_thread_attaches.test.mjs": "100644",
+  "juggler/tests/the_removal_of_a_debuggee_asks_the_realm_list_before_it_erases.test.mjs": "100644"
  },
  "sha256": {
-  "devtools/shared/heapsnapshot/tests/gtest/TestStealthDebugger.cpp": "c39fa060a5211bf951cc02c549fb4081e8674016352f4d78f1616d975a6aea39",
-  "js/src/debugger/StealthDebugger.h": "e760c10c15e18061323ea8232c87348b01c4d1b474577a9d37dfad7a0584af75",
-  "juggler/tests/a_forced_detach_returns_before_the_thread_attaches.test.mjs": "b326b65efe335a68bf49ee8f283b0571802c8dfaea27546a40be8fb363a78e44"
+  "devtools/shared/heapsnapshot/tests/gtest/TestStealthDebugger.cpp": "2da9370989cebe52d729d7ffc334db524b6cce6a8fd5155ddd12d2b9e9aea718",
+  "js/src/debugger/StealthDebugger.h": "fa8071bf0a4cff3b4dd65606d539439257d7d0698bdb9250406b5e0a67ebd245",
+  "juggler/tests/a_forced_detach_returns_before_the_thread_attaches.test.mjs": "b326b65efe335a68bf49ee8f283b0571802c8dfaea27546a40be8fb363a78e44",
+  "juggler/tests/the_removal_of_a_debuggee_asks_the_realm_list_before_it_erases.test.mjs": "b8148cb8b5966c46e5399ef1d597f26c6bd5421da2fac737ad6ec6797e0f8194"
  },
  "inventory": [
   {
@@ -59,9 +60,9 @@
    "category": "spoof",
    "feature": "debugger-invisible-attach",
    "prefs": [],
-   "added": 7,
+   "added": 4,
    "removed": 0,
-   "hunks": 4,
+   "hunks": 3,
    "inline_logic_lines": 0,
    "hookable": "hard",
    "anchor": "Debugger::addDebuggeeGlobal; Debugger::removeDebuggeeGlobal",
@@ -72,23 +73,6 @@
      "notes"
     ],
     "why": "Scattered guards in the middle of a no-GC function cannot move behind one hook, so hookable is hard; added hunk map and verified the stealthMode and sweep claims."
-   }
-  },
-  {
-   "file": "js/src/debugger/Debugger.h",
-   "category": "spoof",
-   "feature": "debugger-invisible-attach",
-   "prefs": [],
-   "added": 1,
-   "removed": 0,
-   "hunks": 1,
-   "inline_logic_lines": 0,
-   "hookable": "already-hook",
-   "anchor": "class Debugger (members, next to allocationsLog)",
-   "notes": "Plain member read by removeDebuggeeGlobal during GC sweep, so it must stay a plain bool with no JS calls behind it. Default is false, which keeps the normal path unchanged.",
-   "verifier": {
-    "changed": [],
-    "why": "Checked against the diff and tree: category, feature, prefs, anchor, counts and evidence hold."
    }
   }
  ]

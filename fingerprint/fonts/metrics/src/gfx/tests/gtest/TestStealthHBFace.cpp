@@ -55,7 +55,7 @@ TEST(StealthBundleHooks, HBFaceNamedWrapperConvertsToALiveFace)
   gfxPlatform::GetPlatform();
   nsCString tried;
   RefPtr<FontData> data = StealthLoadBundledConsolas(tried);
-  ASSERT_TRUE(data) << "the bundled consola7_00.ttf could not be read; looked"
+  ASSERT_TRUE(data) << "the bundled consola.ttf could not be read; looked"
                     << " at:" << tried.get();
   RefPtr<gfxFontEntry> entry = StealthMakeConsolasEntry(data);
   ASSERT_TRUE(entry);
@@ -90,9 +90,9 @@ struct CountingFace {
 
 }  // namespace
 
-// The scope exit of a StealthDesignFont that adopted a font drops the font's
+// The scope exit of a StealthDesignFont that published a font drops the font's
 // reference on its face. Negative control: before the scope ends the face is
-// alive; a StealthDesignFont that adopted nothing destroys nothing.
+// alive; a StealthDesignFont that published nothing destroys nothing.
 TEST(StealthDesignFont, ScopeExitDropsTheFontAndItsFaceReference)
 {
   CountingFace counting;
@@ -101,8 +101,15 @@ TEST(StealthDesignFont, ScopeExitDropsTheFontAndItsFaceReference)
     EXPECT_EQ(nullptr, design.Get());
     hb_font_t* font = counting.MakeFontKeepingTheFaceAlive();
     ASSERT_NE(nullptr, font);
-    design.Adopt(font);
+    EXPECT_EQ(font, design.Publish(font));
     EXPECT_EQ(font, design.Get());
+    // Immutable before any other thread can see it: no lock guards its readers.
+    EXPECT_TRUE(hb_font_is_immutable(font));
+    EXPECT_EQ(0, counting.mDestroyed);
+    // The loser of the race: its font is destroyed at once, the first stays.
+    CountingFace late;
+    EXPECT_EQ(font, design.Publish(late.MakeFontKeepingTheFaceAlive()));
+    EXPECT_EQ(1, late.mDestroyed);
     EXPECT_EQ(0, counting.mDestroyed);
   }
   EXPECT_EQ(1, counting.mDestroyed);
@@ -121,7 +128,7 @@ TEST(StealthDesignFont, DeletingTheShaperDestroysItsDesignFont)
   gfxPlatform::GetPlatform();
   nsCString tried;
   RefPtr<FontData> data = StealthLoadBundledConsolas(tried);
-  ASSERT_TRUE(data) << "the bundled consola7_00.ttf could not be read; looked"
+  ASSERT_TRUE(data) << "the bundled consola.ttf could not be read; looked"
                     << " at:" << tried.get();
   RefPtr<gfxFontEntry> entry = StealthMakeConsolasEntry(data);
   ASSERT_TRUE(entry);

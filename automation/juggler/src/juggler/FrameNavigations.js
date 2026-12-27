@@ -98,6 +98,7 @@ export class FrameNavigations {
     this._cuts = new Map();         // frameId -> Map(navigationId -> errorText): cuts held until their barrier comes back
     this._carried = new Map();      // frameId -> Map(navigationId -> {errorText, reporter} or null): document requests the parent still carries, with the cut the content told meanwhile
     this._moved = new Map();        // frameId -> Map(navigationId -> Set(origin key)): where the parent moved a navigation from, a browsing context in a process
+    this._fallbacks = new Map();    // frameId -> Map(navigationId -> navigationId): the http load HTTPS-First starts in place of one it upgraded
     this._initialDone = new Set();  // frameIds that have had a navigation end
     this._restoredDocuments = 0;
     this._documents = new Map();    // frameId -> {navigationId, url, name}: the last document told committed
@@ -106,6 +107,11 @@ export class FrameNavigations {
   pendingNavigationId(frameId) {
     const pending = this._pending.get(frameId);
     return pending ? pending.navigationId : undefined;
+  }
+
+  // The navigations of the frame whose end is still to be told.
+  toBeEnded(frameId) {
+    return new Set([this.pendingNavigationId(frameId), ...(this._replaced.get(frameId)?.keys() || [])].filter(Boolean));
   }
 
   lastCommittedNavigationId(frameId) {
@@ -197,7 +203,7 @@ export class FrameNavigations {
   // had one. The document is that navigation's even if the parent has since started another one for the frame (a page
   // that navigates from its first script: the parent sees the new request before it hears of the document), so it is
   // committed under its own id and the navigation in flight stays.
-  onDocumentInserted(frameId, url, name, navigationId) {
+  onDocumentInserted(frameId, url, name, navigationId, innerWindowId) {
     const pending = this._pending.get(frameId);
     traceNavigations('navigations', 'onDocumentInserted', {frameId, url, name, navigationId, pendingNavigationId: pending ? pending.navigationId : null});
     if (navigationId && (!pending || pending.navigationId !== navigationId)) {
@@ -212,7 +218,7 @@ export class FrameNavigations {
           traceNavigations('navigations', 'commit after abort: contract broken', {frameId, navigationId, url});
         this._committed.set(frameId, navigationId);
         this._initialDone.add(frameId);
-        this._tellCommit(frameId, navigationId, url, name, true);
+        this._tellCommit(frameId, navigationId, url, name, true, innerWindowId);
       } else {
         traceNavigations('navigations', 'document dropped: its navigation is not pending, replaced or returned', {frameId, url, navigationId});
       }
@@ -227,7 +233,7 @@ export class FrameNavigations {
         this._replaced.get(frameId).delete(theirs);
         this._committed.set(frameId, theirs);
         this._initialDone.add(frameId);
-        this._tellCommit(frameId, theirs, url, name, true);
+        this._tellCommit(frameId, theirs, url, name, true, innerWindowId);
         return;
       }
     }
@@ -246,7 +252,7 @@ export class FrameNavigations {
     this._committed.set(frameId, pending.navigationId);
     this._remember(frameId, pending.navigationId);
     this._initialDone.add(frameId);
-    this._tellCommit(frameId, pending.navigationId, url, name, true);
+    this._tellCommit(frameId, pending.navigationId, url, name, true, innerWindowId);
   }
 
   // The newest navigation of the frame replaced before it was heard from that went by `url`, or undefined.
@@ -265,13 +271,14 @@ export class FrameNavigations {
   // `newDocument`: a document that a navigation made (or the cache gave back) replaces the one of the frame, and the frames
   // below the frame are the old document's. Not one the frame is said to have already (`onFrameKnown`: a page the client
   // attaches to as it is, the first about:blank of a tree that is born): the document is the same, its frames stay.
-  _tellCommit(frameId, navigationId, url, name, newDocument) {
+  _tellCommit(frameId, navigationId, url, name, newDocument, innerWindowId) {
     if (navigationId) {
       this._uncarry(frameId, navigationId);
       this._unmove(frameId, navigationId);
     }
     this._documents.set(frameId, {navigationId, url, name});
-    this._emit('navigationcommitted', {frameId, navigationId, url, name, newDocument}, frameId);
+    const document = innerWindowId === undefined ? {} : {innerWindowId};
+    this._emit('navigationcommitted', {frameId, navigationId, url, name, newDocument, ...document}, frameId);
   }
 
   // The commit of a document was told to the client with another name than the one the registry had: the name of the
@@ -302,7 +309,7 @@ export class FrameNavigations {
   // restored from the cache (the client dropped them), the first document of a frame that no navigation made. A
   // document already committed is committed again, with the id the process knows; a navigation
   // in flight is started.
-  onFrameKnown(frameId, {url, name, navigationId, pendingNavigationId}) {
+  onFrameKnown(frameId, {url, name, navigationId, pendingNavigationId, innerWindowId}) {
     traceNavigations('navigations', 'onFrameKnown', {frameId, url, name, navigationId, pendingNavigationId});
     if (url) {
       // The id the process gives, and none otherwise: a document that no navigation of ours made (the about:blank of
@@ -311,7 +318,7 @@ export class FrameNavigations {
       if (known)
         this._committed.set(frameId, known);
       this._initialDone.add(frameId);
-      this._tellCommit(frameId, known, url, name, false);
+      this._tellCommit(frameId, known, url, name, false, innerWindowId);
     }
     if (pendingNavigationId && !this._pending.has(frameId))
       this._start(frameId, pendingNavigationId, undefined);
@@ -319,14 +326,14 @@ export class FrameNavigations {
 
   // The main frame's document came back from the back-forward cache. A restore has no load identifier to borrow:
   // the id only has to be new, and it is new for the whole page because it is counted here.
-  onDocumentRestored(frameId, url, name) {
+  onDocumentRestored(frameId, url, name, innerWindowId) {
     const navigationId = 'nav-bfcache-' + (++this._restoredDocuments);
     const pending = this._pending.get(frameId);
     if (pending)
       this._remember(frameId, pending.navigationId);
     this._pending.set(frameId, {navigationId, url, urls: new Set()});
     this._emit('navigationstarted', {frameId, navigationId}, frameId);
-    this.onDocumentInserted(frameId, url, name);
+    this.onDocumentInserted(frameId, url, name, undefined, innerWindowId);
   }
 
 
@@ -354,13 +361,17 @@ export class FrameNavigations {
       traceNavigations('navigations', 'cut not held: the navigation is not pending or replaced', {frameId, navigationId});
       return false;   // committed or ended already: nothing to hold
     }
+    this._holdCut(frameId, navigationId, errorText);
+    return true;
+  }
+
+  _holdCut(frameId, navigationId, errorText) {
     let cuts = this._cuts.get(frameId);
     if (!cuts) {
       cuts = new Map();
       this._cuts.set(frameId, cuts);
     }
     cuts.set(navigationId, errorText);
-    return true;
   }
 
   // The last document request of a navigation ended in the parent otherwise than cut: it finished, or failed with another
@@ -380,12 +391,7 @@ export class FrameNavigations {
       traceNavigations('navigations', 'content end dropped: told by the docShell the navigation left', {frameId, navigationId, errorText: told.errorText, reporter: told.reporter, when: 'request ended'});
       return false;
     }
-    let cuts = this._cuts.get(frameId);
-    if (!cuts) {
-      cuts = new Map();
-      this._cuts.set(frameId, cuts);
-    }
-    cuts.set(navigationId, told.errorText);
+    this._holdCut(frameId, navigationId, told.errorText);
     return true;
   }
 
@@ -461,6 +467,34 @@ export class FrameNavigations {
       moved.delete(moved.keys().next().value);
   }
 
+  // The parent ends `navigationId` to load the same address in http as `fallbackNavigationId` (HTTPS-First): the abort of
+  // the first, whoever tells it, names the second.
+  onHttpsFirstFallback(frameId, navigationId, fallbackNavigationId) {
+    traceNavigations('navigations', 'onHttpsFirstFallback', {frameId, navigationId, fallbackNavigationId});
+    if (!navigationId || !fallbackNavigationId)
+      return;
+    let fallbacks = this._fallbacks.get(frameId);
+    if (!fallbacks) {
+      fallbacks = new Map();
+      this._fallbacks.set(frameId, fallbacks);
+    }
+    fallbacks.set(navigationId, fallbackNavigationId);
+    while (fallbacks.size > ENDED_REMEMBERED)
+      fallbacks.delete(fallbacks.keys().next().value);
+  }
+
+  _tellAborted(frameId, navigationId, errorText) {
+    const payload = {frameId, navigationId, errorText};
+    const fallbacks = this._fallbacks.get(frameId);
+    if (fallbacks && fallbacks.has(navigationId)) {
+      payload.httpsFirstFallbackNavigationId = fallbacks.get(navigationId);
+      fallbacks.delete(navigationId);
+      if (!fallbacks.size)
+        this._fallbacks.delete(frameId);
+    }
+    this._emit('navigationaborted', payload, frameId);
+  }
+
   // The end of the navigation is told by the docShell the parent moved it from.
   _toldByTheDocShellItLeft(frameId, navigationId, reporter) {
     const key = originKey(reporter);
@@ -488,7 +522,7 @@ export class FrameNavigations {
       if (replaced && replaced.delete(navigationId)) {
         this._uncarry(frameId, navigationId);
         this._unmove(frameId, navigationId);
-        this._emit('navigationaborted', {frameId, navigationId, errorText}, frameId);
+        this._tellAborted(frameId, navigationId, errorText);
       } else {
         traceNavigations('navigations', 'abort dropped: the navigation is not pending or replaced', {frameId, navigationId, errorText, pendingNavigationId: pending ? pending.navigationId : null});
       }
@@ -502,7 +536,7 @@ export class FrameNavigations {
     this._uncarry(frameId, pending.navigationId);
     this._unmove(frameId, pending.navigationId);
     this._remember(frameId, pending.navigationId);
-    this._emit('navigationaborted', {frameId, navigationId: pending.navigationId, errorText}, frameId);
+    this._tellAborted(frameId, pending.navigationId, errorText);
     if (!this._initialDone.has(frameId)) {
       this._initialDone.add(frameId);
       // A frame that was refused its first load still ends the way a loaded frame does, or whoever waits for its
@@ -538,6 +572,7 @@ export class FrameNavigations {
     this._cuts.delete(frameId);
     this._carried.delete(frameId);
     this._moved.delete(frameId);
+    this._fallbacks.delete(frameId);
     this._documents.delete(frameId);
     this._initialDone.delete(frameId);
   }

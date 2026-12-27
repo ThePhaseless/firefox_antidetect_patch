@@ -1,24 +1,33 @@
 [
  {
-  "file": "toolkit/xre/nsAppRunner.cpp",
-  "function": "constinit std::unique_ptr<WaylandProxy> gWaylandProxy;",
+  "file": "gfx/thebes/SoftwareVsyncSource.cpp",
+  "function": "",
   "kind": "add",
   "form": "registration",
-  "line": "#include \"mozilla/widget/StealthDeclaredScreen.h\"  // STEALTH-HOOK(fingerprint/screen-window/screen)",
-  "test": "gtest:StealthDeclaredScreen.ThePrimaryScreenIsTheDeclaredScreen"
+  "line": "#include \"StealthVsyncGrid.h\"  // STEALTH-HOOK(fingerprint/screen-window/screen)",
+  "test": "gtest:StealthSoftwareVsync.TheVsyncsAreOnTheGridOfTheProcess",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51704849600"
  },
  {
-  "file": "toolkit/xre/nsAppRunner.cpp",
-  "function": "nsresult XREMain::XRE_mainRun() {",
+  "file": "gfx/thebes/SoftwareVsyncSource.cpp",
+  "function": "void SoftwareVsyncSource::ScheduleNextVsync(TimeStamp aVsyncTimestamp) {",
   "kind": "add",
-  "form": "anchor",
-  "line": "    mozilla::widget::StealthRefreshScreensFromDeclaration();  // STEALTH-HOOK(fingerprint/screen-window/screen)",
-  "test": "gtest:StealthDeclaredScreen.ThePrimaryScreenIsTheDeclaredScreen",
-  "anchor": "mozilla::widget::StealthFireHostGLProbeIfStock() in XREMain::XRE_mainRun, after the user prefs are read (StealthMarkUserPrefsRead)",
-  "why": "the screen list must be rebuilt once the declared prefs exist: the widget's screen helper built it in nsAppShell::Init before user.js was read, and GTK refreshes only on monitor events, so no guard or wrap of Mozilla's code runs at that moment"
+  "form": "rewire",
+  "line": "  nextVsync = StealthVsyncOnGrid(nextVsync, aVsyncTimestamp);  // STEALTH-HOOK(fingerprint/screen-window/screen)",
+  "test": "gtest:StealthSoftwareVsync.TheVsyncsAreOnTheGridOfTheProcess",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51704849600"
  },
  {
-  "file": "widget/gtk/ScreenHelperGTK.cpp",
+  "file": "gfx/thebes/SoftwareVsyncSource.cpp",
+  "function": "void SoftwareVsyncSource::ScheduleNextVsync(TimeStamp aVsyncTimestamp) {",
+  "kind": "add",
+  "form": "rewire",
+  "line": "  delay = StealthWholeMillisecondDelay(delay);  // STEALTH-HOOK(fingerprint/screen-window/screen)",
+  "test": "gtest:StealthSoftwareVsync.NoVsyncComesSoonerThanThePeriod",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51547633250"
+ },
+ {
+  "file": "widget/ScreenManager.cpp",
   "function": "",
   "kind": "add",
   "form": "registration",
@@ -26,22 +35,13 @@
   "test": "gtest:StealthDeclaredScreen.ThePrimaryScreenIsTheDeclaredScreen"
  },
  {
-  "file": "widget/gtk/ScreenHelperGTK.cpp",
-  "function": "void ScreenGetterGtk::AddScreen(RefPtr<Screen> aScreen) {",
-  "kind": "rewrite",
-  "form": "wrap-expression",
-  "line": "  ScreenManager::Refresh(StealthDeclaredScreens(std::move(mScreenList)));  // STEALTH-HOOK(fingerprint/screen-window/screen)",
-  "removed": "  ScreenManager::Refresh(std::move(mScreenList));",
-  "test": "gtest:StealthDeclaredScreen.ThePrimaryScreenIsTheDeclaredScreen"
- },
- {
-  "file": "widget/gtk/ScreenHelperGTK.cpp",
-  "function": "ScreenHelperGTK::ScreenHelperGTK() {",
-  "kind": "rewrite",
-  "form": "wrap-expression",
-  "line": "  ScreenManager::Refresh(StealthDeclaredScreens(std::move(screenList)));  // STEALTH-HOOK(fingerprint/screen-window/screen)",
-  "removed": "  ScreenManager::Refresh(std::move(screenList));",
-  "test": "gtest:StealthDeclaredScreen.ThePrimaryScreenIsTheDeclaredScreen"
+  "file": "widget/ScreenManager.cpp",
+  "function": "void ScreenManager::Refresh(nsTArray<RefPtr<Screen>>&& aScreens) {",
+  "kind": "add",
+  "form": "rewire",
+  "line": "  aScreens = StealthDeclaredScreens(std::move(aScreens));  // STEALTH-HOOK(fingerprint/screen-window/screen)",
+  "test": "gtest:StealthDeclaredScreen.ThePrimaryScreenIsTheDeclaredScreen",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51547633250"
  },
  {
   "file": "widget/moz.build",
@@ -61,27 +61,10 @@
  },
  {
   "file": "widget/tests/gtest/moz.build",
-  "function": "UNIFIED_SOURCES = [",
+  "function": "FINAL_LIBRARY = \"xul-gtest\"",
   "kind": "add",
   "form": "registration",
-  "line": "UNIFIED_SOURCES += [\"TestStealthDeclaredScreen.cpp\"]  # STEALTH-HOOK(fingerprint/screen-window/screen)",
-  "test": "gtest:StealthDeclaredScreen.ThePrimaryScreenIsTheDeclaredScreen"
- },
- {
-  "file": "widget/windows/ScreenHelperWin.cpp",
-  "function": "",
-  "kind": "add",
-  "form": "registration",
-  "line": "#include \"mozilla/widget/StealthDeclaredScreen.h\"  // STEALTH-HOOK(fingerprint/screen-window/screen)",
-  "test": "gtest:StealthDeclaredScreen.ThePrimaryScreenIsTheDeclaredScreen"
- },
- {
-  "file": "widget/windows/ScreenHelperWin.cpp",
-  "function": "void ScreenHelperWin::RefreshScreens() {",
-  "kind": "rewrite",
-  "form": "wrap-expression",
-  "line": "  ScreenManager::Refresh(StealthDeclaredScreens(std::move(cmParam.screens)));  // STEALTH-HOOK(fingerprint/screen-window/screen)",
-  "removed": "  ScreenManager::Refresh(std::move(cmParam.screens));",
-  "test": "gtest:StealthDeclaredScreen.ThePrimaryScreenIsTheDeclaredScreen"
+  "line": "include(\"StealthScreenGtests.mozbuild\")  # STEALTH-HOOK(fingerprint/screen-window/screen)",
+  "test": "gtest:StealthWholeMillisecondDelay.AFractionIsRoundedUp"
  }
 ]

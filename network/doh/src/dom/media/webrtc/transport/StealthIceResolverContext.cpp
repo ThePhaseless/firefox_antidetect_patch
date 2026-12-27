@@ -105,6 +105,8 @@ bool StealthTcpSocketBorn(nsISocketTransport* aTransport,
   return StealthTcpBindAddress(aDeclaredAddress, aNicerPort, aOut);
 }
 
+// STEALTH-MIRROR(ice-proxy-config) PeerConnectionImpl::GetProxyConfig, PeerConnectionImpl.cpp at FIREFOX_159_0_RELEASE: the same proxy
+// configuration for a caller that has a principal or a window and no PeerConnectionImpl.
 std::unique_ptr<NrSocketProxyConfig> StealthProxyConfigOfPrincipal(
     nsIPrincipal* aPrincipal, uint64_t aTabId, bool aForceProxy) {
   MOZ_ASSERT(NS_IsMainThread());

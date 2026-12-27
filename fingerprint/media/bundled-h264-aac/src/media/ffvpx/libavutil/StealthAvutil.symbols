@@ -1,0 +1,16 @@
+#include avutil.symbols
+#ifdef STEALTH_FFVPX_H264_AAC
+av_ambient_viewing_environment_alloc
+av_bessel_i0
+av_channel_layout_custom_init
+av_channel_layout_retype
+av_log_once
+av_md5_alloc
+av_md5_final
+av_md5_init
+av_md5_update
+av_refstruct_ref_c
+av_stereo3d_create_side_data
+av_timecode_get_smpte
+av_timecode_make_smpte_tc_string2
+#endif

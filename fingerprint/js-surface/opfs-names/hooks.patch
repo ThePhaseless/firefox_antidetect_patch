@@ -1,0 +1,17 @@
+diff --git a/dom/fs/shared/FileSystemHelpers.cpp b/dom/fs/shared/FileSystemHelpers.cpp
+index 1a782d54a7af10dfd1ac770539f1d3ceb97e6795..f78bf4e46d1ca11664dfc620b5f531615cc755ed 100644
+--- a/dom/fs/shared/FileSystemHelpers.cpp
++++ b/dom/fs/shared/FileSystemHelpers.cpp
+@@ -6,9 +6,12 @@
+ 
+ #include "nsString.h"
+ 
++#include "StealthFileSystemNames.h"  // STEALTH-HOOK(fingerprint/js-surface/opfs-names)
++
+ namespace mozilla::dom::fs {
+ 
+ bool IsValidName(const mozilla::dom::fs::Name& aName) {
++  if (StealthIsReservedName(aName)) return false;  // STEALTH-HOOK(fingerprint/js-surface/opfs-names)
+   return !(aName.IsVoid() || aName.Length() == 0 ||
+ #ifdef XP_WIN
+            aName.FindChar('\\') != kNotFound ||

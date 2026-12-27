@@ -338,6 +338,9 @@ def cases() -> list:
         rows, problems, _ = fake(tmp, {"x": [hook("selenium:whatever")]}).run()
         add("judge: a test reference of a kind it does not know is red", red_on(rows, problems, "unknown test reference"))
     with tempfile.TemporaryDirectory() as tmp:
+        rows, problems, _ = fake(tmp, {"x": [hook("static:build/stealth_check_version_reads.py")]}).run()
+        add("judge: a static check has no result file and is not red (checks.yml runs it)", not problems and rows[0][3] == "PASS")
+    with tempfile.TemporaryDirectory() as tmp:
         f = fake(tmp)
         (f.junit / "junit-node" / "juggler/tests/a.test.mjs.xml").write_text("<not xml", encoding="utf-8")
         rows, problems, _ = f.run()

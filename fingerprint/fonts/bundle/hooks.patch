@@ -50,7 +50,7 @@ index 14fea8ac8725e33901e18ac1b714df2a3ca56f8a..635a4192e3b1d84298ee24c0d9aaae56
    static already_AddRefed<UnscaledFont> CreateFromFontDescriptor(
        const uint8_t* aData, uint32_t aDataLength, uint32_t aIndex);
 diff --git a/gfx/tests/gtest/moz.build b/gfx/tests/gtest/moz.build
-index d43be641d204e593c47e6decbdc3b4d2b9ec4a61..fb0475a94208630b54f7385255b1719fd4b45cf8 100644
+index 78bc5bc135c4a36aeef4cc6fca49a099ee7d614d..2fdf42f8a054e0a6340a959b07ddd35d8367be0e 100644
 --- a/gfx/tests/gtest/moz.build
 +++ b/gfx/tests/gtest/moz.build
 @@ -43,6 +43,7 @@ if CONFIG["OS_TARGET"] != "Android":
@@ -62,7 +62,7 @@ index d43be641d204e593c47e6decbdc3b4d2b9ec4a61..fb0475a94208630b54f7385255b1719f
      # Not in UNIFIED_SOURCES: MacIOSurface.h includes Carbon headers (MacTypes.h)
      # which would make Rect/Point/Size ambiguous in all subsequent unified files.
 diff --git a/gfx/thebes/gfxDWriteFontList.h b/gfx/thebes/gfxDWriteFontList.h
-index 93bd8c8d01c3b5c339d6b4ff8e4ae670ceb313dc..c0f294db13dd6acc29478169961c3fee751ed097 100644
+index 93bd8c8d01c3b5c339d6b4ff8e4ae670ceb313dc..a13c77ea75abfb74a98c1163de805a4bc652c2ca 100644
 --- a/gfx/thebes/gfxDWriteFontList.h
 +++ b/gfx/thebes/gfxDWriteFontList.h
 @@ -18,6 +18,8 @@
@@ -74,17 +74,16 @@ index 93bd8c8d01c3b5c339d6b4ff8e4ae670ceb313dc..c0f294db13dd6acc29478169961c3fee
  /**
   * \brief Class representing directwrite font family.
   *
-@@ -240,8 +242,10 @@ class gfxDWriteFontEntry final : public gfxFontEntry {
-   RefPtr<IDWriteFontFace5> mFontFace5 MOZ_GUARDED_BY(mLock);
- 
-   DWRITE_FONT_FACE_TYPE mFaceType;
+@@ -252,7 +254,9 @@ class gfxDWriteFontEntry final : public gfxFontEntry {
+   bool mIsSystemFont;
+   bool mForceGDIClassic;
+   bool mHasVariations;
 +  uint16_t mBundleFaceIndex = 0;  // STEALTH-HOOK(fingerprint/fonts/bundle)
- 
-   mozilla::Atomic<FontTableCache*> mFontTableCache;
+   bool mHasVariationsInitialized;
 +  std::wstring mBundleFilePath;  // STEALTH-HOOK(fingerprint/fonts/bundle)
  
- #if MOZ_FONTATIONS
-   // File fragment backing our Skrifa font, if unable to mmap the file.
+   // Set to true only if the font belongs to a "simple" family where the
+   // faces can be reliably identified via a GDI LOGFONT structure.
 @@ -471,6 +475,8 @@ class gfxDWriteFontList final : public gfxPlatformFontList {
        IDWriteFactory* aFactory);
  #endif
@@ -94,18 +93,6 @@ index 93bd8c8d01c3b5c339d6b4ff8e4ae670ceb313dc..c0f294db13dd6acc29478169961c3fee
    /**
     * Fonts listed in the registry as substitutes but for which no actual
     * font family is found.
-diff --git a/gfx/thebes/gfxFontEntry.h b/gfx/thebes/gfxFontEntry.h
-index b4bb5867fdf5dd6b25282b73e2d7d54d7e34b8f2..e35c491c1783f75c1f30e5a0781d69836e44d8c3 100644
---- a/gfx/thebes/gfxFontEntry.h
-+++ b/gfx/thebes/gfxFontEntry.h
-@@ -843,6 +843,7 @@ class gfxFontEntry {
-   // of the gfxFontEntry based on shared Face and Family records.
-   void InitializeFrom(mozilla::fontlist::Face* aFace,
-                       const mozilla::fontlist::Family* aFamily);
-+  bool ShouldPublishCharacterMap() const;  // STEALTH-HOOK(fingerprint/fonts/bundle)
- 
- #ifdef MOZ_FONTATIONS
-   // Set the Skrifa font ref and hold on to the memory mapping, unless the
 diff --git a/gfx/thebes/gfxFontUtils.cpp b/gfx/thebes/gfxFontUtils.cpp
 index e4e2d989e730b529bd226a419b7e6113934c055e..76b9b1d9b5190fcc4e25661c91e60699f09c6c59 100644
 --- a/gfx/thebes/gfxFontUtils.cpp
@@ -128,32 +115,6 @@ index e4e2d989e730b529bd226a419b7e6113934c055e..76b9b1d9b5190fcc4e25661c91e60699
    const TableDirEntry* dir = reinterpret_cast<const TableDirEntry*>(header + 1);
    return static_cast<TableDirEntry*>(
        bsearch(&aTableTag, dir, uint16_t(header->numTables),
-diff --git a/gfx/thebes/gfxFontUtils.h b/gfx/thebes/gfxFontUtils.h
-index ea64ad7a4cb46338a14d8df4312a603840174b5f..c636e2dd676e11ab5f6cd6e819aaea0d4f0ced75 100644
---- a/gfx/thebes/gfxFontUtils.h
-+++ b/gfx/thebes/gfxFontUtils.h
-@@ -566,11 +566,13 @@ class gfxFontUtils {
-   // helper to get family name from name table
-   static nsresult GetFamilyNameFromTable(hb_blob_t* aNameTable,
-                                          nsACString& aFamilyName);
-+  static const mozilla::SFNTHeader* FindSfntOffset(const void* aFontData, uint32_t aFaceIndex);  // STEALTH-HOOK(fingerprint/fonts/bundle)
- 
-   // Find the table directory entry for a given table tag, in a (validated)
-   // buffer of 'sfnt' data. Returns null if the tag is not present.
-   static mozilla::TableDirEntry* FindTableDirEntry(const void* aFontData,
-                                                    uint32_t aTableTag);
-+  static mozilla::TableDirEntry* FindTableDirEntry(const void* aFontData, uint32_t aTableTag, uint32_t aFaceIndex);  // STEALTH-HOOK(fingerprint/fonts/bundle)
- 
-   // Return a blob that wraps a table found within a buffer of font data.
-   // The blob does NOT own its data; caller guarantees that the buffer
-@@ -580,6 +582,7 @@ class gfxFontUtils {
-   // caller is responsible to do any sanitization/validation necessary.
-   static hb_blob_t* GetTableFromFontData(const void* aFontData,
-                                          uint32_t aTableTag);
-+  static hb_blob_t* GetTableFromFontData(const void* aFontData, uint32_t aTableTag, uint32_t aFaceIndex);  // STEALTH-HOOK(fingerprint/fonts/bundle)
- 
-   // create a new name table and build a new font with that name table
-   // appended on the end, returns true on success
 diff --git a/gfx/thebes/gfxPlatformGtk.cpp b/gfx/thebes/gfxPlatformGtk.cpp
 index de866d03d3a2be630a2bdab1e83963bf3740779c..4322200607bdfa6886cad92acc3a0baa96a4a1e3 100644
 --- a/gfx/thebes/gfxPlatformGtk.cpp
@@ -198,7 +159,7 @@ index 121abbea9808dd46cbbcd67f5783f645a0db4fbb..f2fd6fb7fbdffd2fde09e5cdb03517c6
      pfl->StartCmapLoadingFromFamily(aFamily - list->Families());
      return nullptr;
 diff --git a/gfx/thebes/moz.build b/gfx/thebes/moz.build
-index 0637b85b23dc5ec650ebccc1afa237f334f9f0a0..9c490cdb39e956e500c4e418f0cd9acf506f152c 100644
+index 0832e0a0331e006dd9fc05ac5977f1946164bcc8..600423bfa44672bee5e7b9587cc98b62b19e8f86 100644
 --- a/gfx/thebes/moz.build
 +++ b/gfx/thebes/moz.build
 @@ -244,6 +244,7 @@ USE_LIBS += [
@@ -206,6 +167,6 @@ index 0637b85b23dc5ec650ebccc1afa237f334f9f0a0..9c490cdb39e956e500c4e418f0cd9acf
  include("/ipc/chromium/chromium-config.mozbuild")
  include("StealthDeclarationGate.mozbuild")  # STEALTH-HOOK(platform/declaration-gate)
 +include("StealthBundleFontList.mozbuild")  # STEALTH-HOOK(fingerprint/fonts/bundle)
+ include("StealthColorProfile.mozbuild")  # STEALTH-HOOK(fingerprint/canvas/color-profile)
  
  FINAL_LIBRARY = "xul"
- 

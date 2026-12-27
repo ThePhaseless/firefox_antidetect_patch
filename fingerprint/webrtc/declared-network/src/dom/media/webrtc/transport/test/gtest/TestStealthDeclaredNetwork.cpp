@@ -6,14 +6,17 @@
 //
 // The network a page sees through WebRTC is declared, never read from the host:
 //   R1  the interface list (nr_stun_get_addrs) is the declaration of STEALTHFOX_WEBRTC_NETWORK,
-//       "v4=<private IPv4>;v6=<0|1>;p6=<the exit's /64 prefix, empty without IPv6>";
+//       "v4=<private IPv4>;v6=<0|1>" (exactly two fields): the IPv4 address and, with v6=1, a placeholder for the IPv6
+//       address, which the exit gives (StealthExitReflex.cpp, TestStealthExitReflex.cpp);
 //   R2  the default address of a family is the declared address of that family, with no route probe;
 //   R3  a host UDP socket takes the next port of its connection (consecutive from a random base in 49152-65535), and
 //       a datagram between two sockets of this browser at the declared address travels on the loopback while each
 //       end sees the other's declared address;
 //   .local: the parent's mDNS responder joins and speaks on the loopback;
-//   IPv6 is ONE fact for the whole browser: a declaration without an IPv6 interface (v6=0, or v6=1 without a prefix)
-//   means no IPv6 name lookup anywhere (network.dns.disableIPv6), derived from the SAME parse as the ICE interface list.
+//   IPv6 is ONE fact for the whole browser: a declaration without an IPv6 interface (v6=0) has no IPv6 on the launch's
+//   exit, derived from the SAME parse as the ICE interface list (nr_stealth_declared_has_ipv6); "v4=none" has no IPv4
+//   interface, and says nothing of the IPv4 of the launch's exit, which has its own variable
+//   (STEALTHFOX_EXIT_HAS_NO_IPV4, TestStealthExitFamily.cpp).
 // Red on the old code: none of this exists, and nr_stun_get_addrs returns the host's adapters.
 
 #include "gtest/gtest.h"
@@ -23,6 +26,7 @@
 
 // nICEr is C++: its headers are not wrapped in extern "C".
 // clang-format off
+#include "nr_stealth_nicer_config.h"
 #include <csi_platform.h>
 #include "nr_api.h"
 #include "transport_addr.h"
@@ -32,17 +36,13 @@
 // clang-format on
 #include "nr_stealth_network.h"
 
-#include "mozilla/Preferences.h"
-#include "mozilla/StaticPrefs_network.h"
 #include "prnetdb.h"
 
 namespace {
 
-const uint8_t kIid[8] = {0x1c, 0x5a, 0x37, 0x90, 0xe2, 0x4b, 0x08, 0xd1};
-
 int Parse(const char* aDecl, nr_local_addr* aAddrs, int* aCount) {
   memset(aAddrs, 0, 4 * sizeof(nr_local_addr));
-  return nr_stealth_parse_network(aDecl, kIid, aAddrs, 4, aCount);
+  return nr_stealth_parse_network(aDecl, aAddrs, 4, aCount);
 }
 
 std::string Ip(const nr_transport_addr& aAddr) {
@@ -63,7 +63,7 @@ TEST(StealthDeclaredNetwork, OneIPv4AdapterWithoutIPv6)
 {
   nr_local_addr addrs[4];
   int count = -1;
-  ASSERT_EQ(0, Parse("v4=192.168.1.23;v6=0;p6=", addrs, &count));
+  ASSERT_EQ(0, Parse("v4=192.168.1.23;v6=0", addrs, &count));
   ASSERT_EQ(1, count);
   EXPECT_EQ(NR_IPV4, addrs[0].addr.ip_version);
   EXPECT_EQ("192.168.1.23", Ip(addrs[0].addr));
@@ -71,61 +71,91 @@ TEST(StealthDeclaredNetwork, OneIPv4AdapterWithoutIPv6)
   EXPECT_STRNE("", addrs[0].addr.ifname);
 }
 
-TEST(StealthDeclaredNetwork, IPv6IsTheExitPrefixAndATemporaryIdentifierOnTheSameAdapter)
+TEST(StealthDeclaredNetwork, IPv6IsAPlaceholderOnTheSameAdapterWhichTheExitFills)
 {
   nr_local_addr addrs[4];
   int count = -1;
-  ASSERT_EQ(0, Parse("v4=10.0.0.7;v6=1;p6=2a01:e0a:1f2:3450::/64", addrs, &count));
+  ASSERT_EQ(0, Parse("v4=10.0.0.7;v6=1", addrs, &count));
   ASSERT_EQ(2, count);
   EXPECT_EQ(NR_IPV4, addrs[0].addr.ip_version);
   EXPECT_EQ(NR_IPV6, addrs[1].addr.ip_version);
-  EXPECT_EQ("2a01:e0a:1f2:3450:1c5a:3790:e24b:8d1", Ip(addrs[1].addr));
+  // The address is not declared and not drawn: nothing of the old prefix and random identifier is left.
+  EXPECT_EQ(1, nr_stealth_addr_is_wildcard_ip(&addrs[1].addr));
+  EXPECT_EQ("::", Ip(addrs[1].addr));
   EXPECT_STREQ(addrs[0].addr.ifname, addrs[1].addr.ifname);
+  EXPECT_EQ(addrs[0].interface.type, addrs[1].interface.type);
+  EXPECT_EQ(addrs[0].interface.estimated_speed, addrs[1].interface.estimated_speed);
+  EXPECT_EQ(IPPROTO_UDP, addrs[1].addr.protocol);
   EXPECT_TRUE(addrs[1].flags & NR_ADDR_FLAG_TEMPORARY);
-  // It survives nICEr's own filters, as a real temporary address does.
-  int filtered = count;
-  ASSERT_EQ(0, nr_stun_filter_addrs(addrs, 1, 1, &filtered));
-  EXPECT_EQ(2, filtered);
+  EXPECT_FALSE(addrs[0].flags & NR_ADDR_FLAG_TEMPORARY);
+  // Negative control: without IPv6 there is no second entry, and no wildcard anywhere.
+  ASSERT_EQ(0, Parse("v4=10.0.0.7;v6=0", addrs, &count));
+  EXPECT_EQ(1, count);
+  EXPECT_EQ(0, nr_stealth_addr_is_wildcard_ip(&addrs[0].addr));
 }
 
-TEST(StealthDeclaredNetwork, IPv6WithoutAPrefixIsNoIPv6)
+// "v4=none" declares an exit with no IPv4: the list is the IPv6 placeholder alone. Red on the old code, which takes "none" for the
+// IPv4 address and refuses the declaration. The negative control is a declaration with an address, which gives both entries as ever.
+TEST(StealthDeclaredNetwork, AnExitWithoutIPv4IsDeclaredByNoneAndHasOnlyTheIPv6Placeholder)
 {
   nr_local_addr addrs[4];
   int count = -1;
-  ASSERT_EQ(0, Parse("v4=192.168.0.14;v6=1;p6=", addrs, &count));
-  EXPECT_EQ(1, count);
-  ASSERT_EQ(0, Parse("v4=192.168.0.14;v6=0;p6=2a01:e0a:1f2:3450::/64", addrs, &count));
-  EXPECT_EQ(1, count);
+  ASSERT_EQ(0, Parse("v4=none;v6=1", addrs, &count));
+  ASSERT_EQ(1, count);
+  EXPECT_EQ(NR_IPV6, addrs[0].addr.ip_version);
+  EXPECT_EQ(1, nr_stealth_addr_is_wildcard_ip(&addrs[0].addr));
+  EXPECT_TRUE(addrs[0].flags & NR_ADDR_FLAG_TEMPORARY);
+  EXPECT_STRNE("", addrs[0].addr.ifname);
+  EXPECT_EQ(IPPROTO_UDP, addrs[0].addr.protocol);
+  // Negative control: with an IPv4 address the list is the two entries, the IPv4 one first.
+  ASSERT_EQ(0, Parse("v4=10.1.2.3;v6=1", addrs, &count));
+  ASSERT_EQ(2, count);
+  EXPECT_EQ(NR_IPV4, addrs[0].addr.ip_version);
+  EXPECT_EQ(NR_IPV6, addrs[1].addr.ip_version);
+  // No family is no network: refused as a broken declaration is, with no entry.
+  EXPECT_NE(0, Parse("v4=none;v6=0", addrs, &count));
+  EXPECT_EQ(0, count);
+  // "none" is the one word: any other text that is no private address is still refused.
+  EXPECT_NE(0, Parse("v4=None;v6=1", addrs, &count));
+  EXPECT_NE(0, Parse("v4=;v6=1", addrs, &count));
+  EXPECT_NE(0, Parse("v4=none;v6=1;x=1", addrs, &count));
 }
 
-TEST(StealthDeclaredNetwork, OnlyAPrivateIPv4OfALanIsAnAdapter)
+TEST(StealthDeclaredNetwork, AP6FieldOrAThirdFieldIsMalformed)
 {
   nr_local_addr addrs[4];
-  const char* good[] = {"v4=10.20.30.40;v6=0;p6=", "v4=172.16.5.9;v6=0;p6=", "v4=172.31.255.7;v6=0;p6=",
-                        "v4=192.168.178.21;v6=0;p6="};
-  for (const char* decl : good) {
-    int count = -1;
-    EXPECT_EQ(0, Parse(decl, addrs, &count)) << decl;
-    EXPECT_EQ(1, count) << decl;
-  }
-  const char* bad[] = {"v4=8.8.8.8;v6=0;p6=",       "v4=100.64.1.2;v6=0;p6=",  "v4=127.0.0.1;v6=0;p6=",
-                       "v4=169.254.3.4;v6=0;p6=",    "v4=224.0.0.251;v6=0;p6=", "v4=0.1.2.3;v6=0;p6=",
-                       "v4=172.32.0.5;v6=0;p6=",     "v4=192.168.1.0;v6=0;p6=", "v4=192.168.1.255;v6=0;p6=",
-                       "v4=::1;v6=0;p6="};
+  const char* bad[] = {"v4=192.168.0.14;v6=1;p6=",
+                       "v4=192.168.0.14;v6=0;p6=",
+                       "v4=192.168.0.14;v6=0;p6=2a01:e0a:1f2:3450::/64",
+                       "v4=192.168.0.14;v6=1;p6=2a01:e0a:1f2:3450::/64",
+                       "v4=192.168.0.14;v6=1;p6=2a01:e0a:1f2:3450::",
+                       "v4=192.168.0.14;v6=1;x=1",
+                       "v4=192.168.0.14;p6=2a01:e0a:1f2:3450::/64",
+                       "v4=192.168.0.14;v6=1;"};
   for (const char* decl : bad) {
     int count = -1;
     EXPECT_NE(0, Parse(decl, addrs, &count)) << decl;
     EXPECT_EQ(0, count) << decl;
   }
+  // Negative control: the same machine, with exactly two fields, is declared.
+  int count = -1;
+  EXPECT_EQ(0, Parse("v4=192.168.0.14;v6=1", addrs, &count));
+  EXPECT_EQ(2, count);
 }
 
-TEST(StealthDeclaredNetwork, APrefixMustBeGlobalUnicast)
+TEST(StealthDeclaredNetwork, OnlyAPrivateIPv4OfALanIsAnAdapter)
 {
   nr_local_addr addrs[4];
-  const char* bad[] = {"v4=192.168.1.2;v6=1;p6=fe80::/64",       "v4=192.168.1.2;v6=1;p6=2001:db8:1::/64",
-                       "v4=192.168.1.2;v6=1;p6=2001:0:53aa::/64", "v4=192.168.1.2;v6=1;p6=2002:c000:204::/64",
-                       "v4=192.168.1.2;v6=1;p6=fd12:3456::/64",   "v4=192.168.1.2;v6=1;p6=2a01:e0a::/48",
-                       "v4=192.168.1.2;v6=1;p6=10.0.0.1"};
+  const char* good[] = {"v4=10.20.30.40;v6=0", "v4=172.16.5.9;v6=0", "v4=172.31.255.7;v6=0", "v4=192.168.178.21;v6=0"};
+  for (const char* decl : good) {
+    int count = -1;
+    EXPECT_EQ(0, Parse(decl, addrs, &count)) << decl;
+    EXPECT_EQ(1, count) << decl;
+  }
+  const char* bad[] = {"v4=8.8.8.8;v6=0",       "v4=100.64.1.2;v6=0",  "v4=127.0.0.1;v6=0",
+                       "v4=169.254.3.4;v6=0",   "v4=224.0.0.251;v6=0", "v4=0.1.2.3;v6=0",
+                       "v4=172.32.0.5;v6=0",    "v4=192.168.1.0;v6=0", "v4=192.168.1.255;v6=0",
+                       "v4=::1;v6=0"};
   for (const char* decl : bad) {
     int count = -1;
     EXPECT_NE(0, Parse(decl, addrs, &count)) << decl;
@@ -138,12 +168,13 @@ TEST(StealthDeclaredNetwork, AMalformedDeclarationGivesNoAddress)
   nr_local_addr addrs[4];
   const char* bad[] = {nullptr,
                        "",
-                       "v4=192.168.1.2;v6=0",
                        "v4=192.168.1.2",
-                       "v6=0;p6=",
-                       "v4=192.168.1.2;v6=2;p6=",
-                       "v4=192.168.1.2;v6=0;p6=;x=1",
-                       "v4=192.168.1.2;v4=192.168.1.3;v6=0"};
+                       "v6=0",
+                       "v4=192.168.1.2;v6=2",
+                       "v4=192.168.1.2;v6=",
+                       "v4=192.168.1.2;v6=0;x=1",
+                       "v4=192.168.1.2;v4=192.168.1.3",
+                       "v4=192.168.1.2;v6=0;v6=1"};
   for (const char* decl : bad) {
     int count = -1;
     EXPECT_NE(0, Parse(decl, addrs, &count)) << (decl ? decl : "(null)");
@@ -157,13 +188,23 @@ TEST(StealthDeclaredNetwork, TheInterfaceListIsTheDeclarationOfTheEnvironment)
   nr_local_addr addrs[16];
   int count = -1;
 #ifdef XP_WIN
-  _putenv_s("STEALTHFOX_WEBRTC_NETWORK", "v4=192.168.44.9;v6=0;p6=");
+  _putenv_s("STEALTHFOX_WEBRTC_NETWORK", "v4=192.168.44.9;v6=0");
 #else
-  setenv("STEALTHFOX_WEBRTC_NETWORK", "v4=192.168.44.9;v6=0;p6=", 1);
+  setenv("STEALTHFOX_WEBRTC_NETWORK", "v4=192.168.44.9;v6=0", 1);
 #endif
   ASSERT_EQ(0, nr_stun_get_addrs(addrs, 16, &count));
   ASSERT_EQ(1, count);
   EXPECT_EQ("192.168.44.9", Ip(addrs[0].addr));
+  // With IPv6 the list is the IPv4 address and the placeholder of the exit's address.
+#ifdef XP_WIN
+  _putenv_s("STEALTHFOX_WEBRTC_NETWORK", "v4=192.168.44.9;v6=1");
+#else
+  setenv("STEALTHFOX_WEBRTC_NETWORK", "v4=192.168.44.9;v6=1", 1);
+#endif
+  ASSERT_EQ(0, nr_stun_get_addrs(addrs, 16, &count));
+  ASSERT_EQ(2, count);
+  EXPECT_EQ(NR_IPV6, addrs[1].addr.ip_version);
+  EXPECT_EQ(1, nr_stealth_addr_is_wildcard_ip(&addrs[1].addr));
 #ifdef XP_WIN
   _putenv_s("STEALTHFOX_WEBRTC_NETWORK", "");
 #else
@@ -177,7 +218,7 @@ TEST(StealthDeclaredNetwork, TheDefaultAddressOfAFamilyIsItsDeclaredAddress)
 {
   nr_local_addr addrs[4];
   int count = 0;
-  ASSERT_EQ(0, Parse("v4=192.168.1.23;v6=1;p6=2a01:e0a:1f2:3450::/64", addrs, &count));
+  ASSERT_EQ(0, Parse("v4=192.168.1.23;v6=1", addrs, &count));
   nr_local_addr out;
   memset(&out, 0, sizeof(out));
   ASSERT_EQ(0, nr_stealth_default_local_address(NR_IPV4, addrs, count, &out));
@@ -191,7 +232,7 @@ TEST(StealthDeclaredNetwork, AFamilyTheMachineDoesNotHaveHasNoDefaultAddress)
 {
   nr_local_addr addrs[4];
   int count = 0;
-  ASSERT_EQ(0, Parse("v4=192.168.1.23;v6=0;p6=", addrs, &count));
+  ASSERT_EQ(0, Parse("v4=192.168.1.23;v6=0", addrs, &count));
   nr_local_addr out;
   EXPECT_EQ(R_NOT_FOUND, nr_stealth_default_local_address(NR_IPV6, addrs, count, &out));
   EXPECT_EQ(R_NOT_FOUND, nr_stealth_default_local_address(NR_IPV4, addrs, 0, &out));
@@ -203,8 +244,8 @@ TEST(StealthDeclaredNetwork, APageReachedOverIPv6AsksForTheFamilyTheDeclaredMach
   // its default address is the IPv4 one. Without this the gathering found no address at all.
   nr_local_addr v4only[4], dual[4];
   int c4 = 0, c46 = 0;
-  ASSERT_EQ(0, Parse("v4=192.168.0.87;v6=0;p6=", v4only, &c4));
-  ASSERT_EQ(0, Parse("v4=192.168.0.87;v6=1;p6=2a01:e0a:1f2:3450::/64", dual, &c46));
+  ASSERT_EQ(0, Parse("v4=192.168.0.87;v6=0", v4only, &c4));
+  ASSERT_EQ(0, Parse("v4=192.168.0.87;v6=1", dual, &c46));
   EXPECT_EQ(NR_IPV4, nr_stealth_default_family(NR_IPV6, v4only, c4));
   EXPECT_EQ(NR_IPV4, nr_stealth_default_family(NR_IPV4, v4only, c4));
   EXPECT_EQ(NR_IPV6, nr_stealth_default_family(NR_IPV6, dual, c46));
@@ -333,54 +374,34 @@ TEST(StealthDeclaredNetwork, NothingElseIsRewritten)
   EXPECT_EQ(0, nr_stealth_own_peer_from_kernel(&wildcard, own, &back));
 }
 
-// IPv6 is one fact. One table of declarations feeds the parser (the ICE interface list) and the accessor that decides
-// network.dns.disableIPv6, so the two cannot be changed apart.
+// IPv6 is one fact. One table of declarations feeds the parser (the ICE interface list) and the accessor the launch's fact is read
+// from (netwerk/base/StealthExitFamily), so the two cannot be changed apart.
 namespace {
 
 struct DeclRow {
   const char* decl;
   bool parses;  // the parser accepts it
   int count;    // interfaces the parser returns (2 = IPv4 and IPv6)
+  bool hasV6;   // one of them is an IPv6 interface
 };
 
 const DeclRow kDecls[] = {
-    {"v4=192.168.1.2;v6=0;p6=", true, 1},
-    {"v4=192.168.1.2;v6=0;p6=2606:4700:4700::/64", true, 1},  // v6=0 wins over a prefix
-    {"v4=192.168.1.2;v6=1;p6=2606:4700:4700::/64", true, 2},
-    {"v4=192.168.1.2;v6=1;p6=2606:4700:4700::", true, 2},
-    {"v4=192.168.1.2;v6=1;p6=", true, 1},  // v6=1 without a prefix is no IPv6, never a fallback
-    {nullptr, false, 0},
-    {"", false, 0},
-    {"v4=192.168.1.2;v6=0", false, 0},
-    {"v4=192.168.1.2;v6=2;p6=", false, 0},
-    {"v4=8.8.8.8;v6=0;p6=", false, 0},                           // not a LAN address
-    {"v4=192.168.1.2;v6=1;p6=2001:db8::/64", false, 0},          // documentation prefix
-    {"v4=192.168.1.2;v6=1;p6=fe80::/64", false, 0},              // not global unicast
-    {"v4=192.168.1.2;v6=0;p6=;x=1", false, 0},
+    {"v4=192.168.1.2;v6=0", true, 1, false},
+    {"v4=192.168.1.2;v6=1", true, 2, true},
+    {"v4=none;v6=1", true, 1, true},  // an exit with no IPv4: the IPv6 placeholder alone
+    {"v4=none;v6=0", false, 0, false},  // no family is no network
+    {"v4=192.168.1.2;v6=1;p6=", false, 0, false},  // a p6 is malformed, empty or not
+    {"v4=192.168.1.2;v6=0;p6=", false, 0, false},
+    {"v4=192.168.1.2;v6=1;p6=2606:4700:4700::/64", false, 0, false},
+    {nullptr, false, 0, false},
+    {"", false, 0, false},
+    {"v4=192.168.1.2", false, 0, false},
+    {"v4=192.168.1.2;v6=2", false, 0, false},
+    {"v4=8.8.8.8;v6=0", false, 0, false},  // not a LAN address
+    {"v4=192.168.1.2;v6=0;x=1", false, 0, false},
 };
 
 const char* Show(const char* aDecl) { return aDecl ? aDecl : "(null)"; }
-
-// The effective pref and its two kinds, put back at the end of a test.
-struct IPFamilyPref {
-  static constexpr const char* kName = "network.dns.disableIPv6";
-  bool mHadUser;
-  bool mUser;
-  bool mDefault;
-  IPFamilyPref()
-      : mHadUser(mozilla::Preferences::HasUserValue(kName)),
-        mUser(mozilla::Preferences::GetBool(kName, false, mozilla::PrefValueKind::User)),
-        mDefault(mozilla::Preferences::GetBool(kName, false, mozilla::PrefValueKind::Default)) {}
-  ~IPFamilyPref() {
-    mozilla::Preferences::SetBool(kName, mDefault, mozilla::PrefValueKind::Default);
-    if (mHadUser) {
-      mozilla::Preferences::SetBool(kName, mUser);
-    } else {
-      mozilla::Preferences::ClearUser(kName);
-    }
-  }
-  static bool Effective() { return mozilla::Preferences::GetBool(kName, false); }
-};
 
 }  // namespace
 
@@ -396,39 +417,57 @@ TEST(StealthDeclaredNetwork, TheIPv6AccessorIsTheParsersOwnAnswer)
     EXPECT_EQ(row.count, count) << Show(row.decl);
     // It accepts exactly what the parser accepts, and says IPv6 exactly when the parser returns an IPv6 interface.
     EXPECT_EQ(parsed == 0, accepted == 0) << Show(row.decl);
-    EXPECT_EQ(row.parses && row.count == 2 ? 1 : 0, has) << Show(row.decl);
+    EXPECT_EQ(row.hasV6 ? 1 : 0, has) << Show(row.decl);
   }
 }
 
-TEST(StealthDeclaredNetwork, NoIPv6InTheDeclarationIsNoIPv6NameLookup)
+// Regression: the IPv6 host address of the interface list was made up by the engine (the prefix of a declared p6 and an interface
+// identifier it drew), where a retail Windows PC has the public address of its exit. The list the interface enumeration returns
+// (nr_stealth_declared_addrs, read from the environment each time) holds no IPv6 address but the placeholder `::` that the exit's
+// address replaces, whatever the declaration says. The declaration of the two fields is accepted with that placeholder; the one with a
+// p6, which asked for a composed address, gives no address of IPv6 that is not the placeholder.
+TEST(StealthDeclaredNetwork, TheIPv6HostAddressIsNeverComposedFromTheDeclaration)
 {
-  IPFamilyPref restore;
-  for (const DeclRow& row : kDecls) {
-    // A user value (true, which differs from the default) must not survive a declaration: it is the one source.
-    // The default is put back first: a row before this one may have declared "no IPv6" and set the default to true, and Gecko
-    // keeps no user value equal to the default, so the user value below would not exist for a row that touches nothing.
-    mozilla::Preferences::SetBool(IPFamilyPref::kName, false, mozilla::PrefValueKind::Default);
-    mozilla::Preferences::SetBool(IPFamilyPref::kName, true);
-    bool declared = mozilla::StealthApplyDeclaredIPFamily(row.decl);
-    EXPECT_EQ(row.parses, declared) << Show(row.decl);
-    if (row.parses) {
-      EXPECT_EQ(row.count != 2, IPFamilyPref::Effective()) << Show(row.decl);
-      EXPECT_EQ(row.count != 2, mozilla::StaticPrefs::network_dns_disableIPv6()) << Show(row.decl);
-      EXPECT_FALSE(mozilla::Preferences::HasUserValue(IPFamilyPref::kName)) << Show(row.decl);
-    } else {
-      // No declaration, or one that does not parse: nothing touched, the retail behaviour.
-      EXPECT_TRUE(IPFamilyPref::Effective()) << Show(row.decl);
-      EXPECT_TRUE(mozilla::Preferences::HasUserValue(IPFamilyPref::kName)) << Show(row.decl);
+  auto declare = [](const char* aDecl) {
+#ifdef XP_WIN
+    _putenv_s("STEALTHFOX_WEBRTC_NETWORK", aDecl);
+#else
+    setenv("STEALTHFOX_WEBRTC_NETWORK", aDecl, 1);
+#endif
+  };
+  // The environment as it was, put back when the test ends, even when an assertion stops it.
+  struct EnvRestore {
+    std::string mBefore;
+    explicit EnvRestore(const char* aBefore) : mBefore(aBefore ? aBefore : "") {}
+    ~EnvRestore() {
+#ifdef XP_WIN
+      _putenv_s("STEALTHFOX_WEBRTC_NETWORK", mBefore.c_str());
+#else
+      setenv("STEALTHFOX_WEBRTC_NETWORK", mBefore.c_str(), 1);
+#endif
+    }
+  } restore(getenv("STEALTHFOX_WEBRTC_NETWORK"));
+  nr_local_addr addrs[16];
+  int count = -1;
+
+  // With a prefix the declaration asks for an address the engine would compose: no entry of the list may be one.
+  declare("v4=192.168.44.9;v6=1;p6=2a01:e0a:1f2:3450::/64");
+  memset(addrs, 0, sizeof(addrs));
+  nr_stealth_declared_addrs(addrs, 16, &count);
+  for (int i = 0; i < count; ++i) {
+    if (addrs[i].addr.ip_version == NR_IPV6) {
+      EXPECT_EQ("::", Ip(addrs[i].addr)) << "a composed IPv6 address in the list";
     }
   }
-}
 
-TEST(StealthDeclaredNetwork, TheDeclaredIPFamilyIsNotWrittenToTheProfile)
-{
-  IPFamilyPref restore;
-  mozilla::Preferences::ClearUser(IPFamilyPref::kName);
-  ASSERT_TRUE(mozilla::StealthApplyDeclaredIPFamily("v4=192.168.1.2;v6=0;p6="));
-  // A default value: a later launch without a declaration does not inherit it from prefs.js.
-  EXPECT_FALSE(mozilla::Preferences::HasUserValue(IPFamilyPref::kName));
-  EXPECT_TRUE(mozilla::Preferences::GetBool(IPFamilyPref::kName, false, mozilla::PrefValueKind::Default));
+  // The declaration of the two fields has the IPv4 address and, for the exit's IPv6 address, the placeholder.
+  declare("v4=192.168.44.9;v6=1");
+  memset(addrs, 0, sizeof(addrs));
+  count = -1;
+  ASSERT_EQ(0, nr_stealth_declared_addrs(addrs, 16, &count));
+  ASSERT_EQ(2, count);
+  EXPECT_EQ(NR_IPV4, addrs[0].addr.ip_version);
+  EXPECT_EQ("192.168.44.9", Ip(addrs[0].addr));
+  EXPECT_EQ(NR_IPV6, addrs[1].addr.ip_version);
+  EXPECT_EQ("::", Ip(addrs[1].addr));
 }

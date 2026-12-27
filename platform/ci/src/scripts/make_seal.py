@@ -26,10 +26,10 @@ assets on 2026-07-25, are baked into the schema:
     that agreement is the cross-leg check. The BuildID goes in the per-asset
     record, because a client verifies the leg it actually runs; one seal-wide
     BuildID matched exactly one platform and refused the other four.
-  * The Linux archives carry NO omni.ja: linux_release.sh tars the pre-package
-    dist/bin layout, so the juggler is loose in the tree. Provenance is read
-    from whichever layout the archive has, and omni_sha256 is left empty for a
-    leg that has nothing to hash.
+  * An archive of the pre-package dist/bin layout carries NO omni.ja: the
+    juggler is loose in the tree. Provenance is read from whichever layout the
+    archive has, and omni_sha256 is left empty for a leg that has nothing to
+    hash.
 """
 from __future__ import annotations
 

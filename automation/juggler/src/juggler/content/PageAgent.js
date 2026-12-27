@@ -19,11 +19,12 @@ try {
   if (tracePageAgentModule && typeof tracePageAgentModule.trace === 'function')
     tracePageAgent = (...args) => { try { tracePageAgentModule.trace(...args); } catch (e) {} };
 } catch (e) {}
-const {StrokeBirth} = ChromeUtils.importESModule('resource://gre/modules/juggler/StrokeBirth.js');
 
 const dragService = Cc["@mozilla.org/widget/dragservice;1"].getService(
   Ci.nsIDragService
 );
+const scroller = Cc["@mozilla.org/juggler/scroll;1"].getService(Ci.nsIJugglerScroll);
+const frameNames = Cc["@mozilla.org/juggler/frame-name;1"].getService(Ci.nsIJugglerFrameName);
 const obs = Cc["@mozilla.org/observer-service;1"].getService(
   Ci.nsIObserverService
 );
@@ -32,6 +33,9 @@ const helper = new Helper();
 
 // The <input> types besides the text fields that hold a value a user sets by
 // typing or picking, and so take `setUserInput`.
+// The key values the text input processor keeps a state for (WidgetKeyboardEvent::GetModifierForKeyName).
+const MODIFIER_KEYS = new Set(['Alt', 'AltGraph', 'CapsLock', 'Control', 'Fn', 'FnLock', 'Meta', 'NumLock', 'OS',
+  'ScrollLock', 'Shift', 'Symbol', 'SymbolLock']);
 const kUserValueTypes = new Set(['number', 'date', 'time', 'datetime-local', 'month', 'week', 'color', 'range']);
 
 class WorkerData {
@@ -70,12 +74,12 @@ export class PageAgent {
     this._browserPage = browserChannel.connect('page');
     // What the parent needs of this process to keep the navigations of the page: it assigns the ids and says
     // started, committed, aborted (FrameNavigations). This process says what only it sees.
+    this._browserChannel = browserChannel;
     this._framesChannel = browserChannel.connect('frames');
     this._frameTree = frameTree;
     this._runtime = frameTree.runtime();
-    // The order and the births of the input of this page that this process delivers ([B299]): the keys and
-    // insertText. Made at the first command.
-    this._inputGateOfPage = null;
+    // The browsing contexts of the attached child frames whose <iframe> this agent watches (_watchFrameName).
+    this._namedFrames = new Set();
 
     this._workerData = new Map();
     // The document of this root is in the back-forward cache: its workers were said ended (enterCache) and are said
@@ -90,6 +94,9 @@ export class PageAgent {
 
     const docShell = frameTree.mainFrame().docShell();
     this._docShell = docShell;
+
+    // Before the frames are reported: watching one says its name at once.
+    const stopHearingNames = helper.addObserver(this._onFrameName.bind(this), 'juggler-frame-name');
 
     // Dispatch frameAttached events for all initial frames
     for (const frame of this._frameTree.frames())
@@ -114,6 +121,7 @@ export class PageAgent {
     }
 
     this._eventListeners = [
+      stopHearingNames,
       helper.addObserver(this._linkClicked.bind(this, false), 'juggler-link-click'),
       helper.addObserver(this._linkClicked.bind(this, true), 'juggler-link-click-sync'),
       // 'file-input-picker-opening' is the observer Gecko ALREADY notifies by
@@ -125,7 +133,6 @@ export class PageAgent {
       // only thing our C++ adds is NOT opening the native dialog while
       // interception is on.
       helper.addObserver(this._filePickerShown.bind(this), 'file-input-picker-opening'),
-      helper.addObserver(this._onDocumentOpenLoad.bind(this), 'juggler-document-open-loaded'),
       helper.on(this._frameTree, 'frameattached', this._onFrameAttached.bind(this)),
       helper.on(this._frameTree, 'framedetached', this._onFrameDetached.bind(this)),
       helper.on(this._frameTree, 'navigationstarted', this._onNavigationStarted.bind(this)),
@@ -194,17 +201,19 @@ export class PageAgent {
       this._runtime.events.onExecutionContextDestroyed(this._onExecutionContextDestroyed.bind(this)),
       this._runtime.events.onBindingCalled(this._onBindingCalled.bind(this)),
       browserChannel.register('page', {
-        // Answered at once, with nothing: the answer leaves after what this end had queued (PageHandler._confirmCut, _holdLoadBehindBarrier).
-        barrier: () => undefined,
+        // Answered at once: the answer leaves after what this end had queued (PageHandler._confirmCut, _holdLoadBehindBarrier,
+        // _afterTheCommitsBelow). It says whether the frame's document has its root element, which is when it is told.
+        barrier: ({frameId}) => ({documentInserted: !!this._frameTree.frame(frameId)?.domWindow()?.document?.documentElement}),
+        firstPaint: this._firstPaint.bind(this),
         adoptNode: this._adoptNode.bind(this),
+        getContentSecurityPolicy: this._getContentSecurityPolicy.bind(this),
         describeNode: this._describeNode.bind(this),
-        frameName: this._frameName.bind(this),
         frameBoxTransform: this._frameBoxTransform.bind(this),
         frameViewport: this._frameViewport.bind(this),
         elementAtom: this._elementAtom.bind(this),
+        focusHere: this._focusHere.bind(this),
         dispatchKeyEvent: this._dispatchKeyEvent.bind(this),
         armLanding: this._armLanding.bind(this),
-        dispatchTapEvent: this._dispatchTapEvent.bind(this),
         getFrameQuads: this._getFrameQuads.bind(this),
         insertText: this._insertText.bind(this),
         scrollIntoViewIfNeeded: this._scrollIntoViewIfNeeded.bind(this),
@@ -229,6 +238,7 @@ export class PageAgent {
         frameId: frame.id(),
         url: frame.url(),
         name: frame.name(),
+        innerWindowId: frame.domWindow()?.windowGlobalChild?.innerWindowId,
         navigationId: frame.lastCommittedNavigationId() || undefined,
         pendingNavigationId: frame.pendingNavigationId() || undefined,
       };
@@ -267,6 +277,7 @@ export class PageAgent {
       frameId: mainFrame.id(),
       url: mainFrame.url(),
       name: mainFrame.name(),
+      innerWindowId: mainFrame.domWindow()?.windowGlobalChild?.innerWindowId,
     });
     for (const frame of this._frameTree.frames()) {
       if (frame !== mainFrame)
@@ -427,17 +438,6 @@ export class PageAgent {
     });
   }
 
-  _onDocumentOpenLoad(document) {
-    const docShell = document.documentGlobal.docShell;
-    const frame = this._frameTree.frameForDocShell(docShell);
-    if (!frame)
-      return;
-    this._browserPage.emit('pageEventFired', {
-      frameId: frame.id(),
-      name: 'load'
-    });
-  }
-
   // The load of a frame began in this process: the parent hears of it here when no request tells it (about:blank,
   // data:, a navigation the network never sees).
   _onNavigationStarted(frame) {
@@ -450,12 +450,14 @@ export class PageAgent {
   }
 
   // A document appeared in a frame of this process. The parent knows whether a navigation of the frame is in flight.
+  // Every commit says which document it is of (`innerWindowId`): it can reach the parent when the parent has another.
   _onDocumentInserted(frame, navigationId) {
     const inserted = {
       frameId: frame.id(),
       navigationId,
       url: frame.url(),
       name: frame.name(),
+      innerWindowId: frame.domWindow()?.windowGlobalChild?.innerWindowId,
     };
     tracePageAgent('page-agent', 'frameDocumentInserted', inserted);
     this._framesChannel.emit('frameDocumentInserted', inserted);
@@ -470,6 +472,7 @@ export class PageAgent {
       frameId: frame.id(),
       url: frame.url(),
       name: frame.name(),
+      innerWindowId: frame.domWindow()?.windowGlobalChild?.innerWindowId,
     };
     tracePageAgent('page-agent', 'frameKnown', known);
     this._framesChannel.emit('frameKnown', known);
@@ -514,9 +517,32 @@ export class PageAgent {
       frameId: frame.id(),
       parentFrameId: frame.parentFrame() ? frame.parentFrame().id() : undefined,
     });
+    if (frame.parentFrame())
+      this._watchFrameName(frame.id(), frame.domWindow()?.frameElement);
+  }
+
+  // The name (name, else id) of the <iframe> of a child frame, said when the frame attaches and at every change of
+  // either attribute. The attributes of the element exist only in this process: a child that leaves it for a process
+  // of its own cannot say them. The changes are heard by Gecko's own observer (juggler/framename): one of script
+  // queues a microtask, and a page that changes the attribute reads the order of its microtasks.
+  _watchFrameName(frameId, element) {
+    const browsingContextId = element?.browsingContext.id;
+    if (!element || this._namedFrames.has(browsingContextId))
+      return;
+    this._namedFrames.add(browsingContextId);
+    frameNames.watch(element);
+  }
+
+  // Said beside the channel, not on it: the channel keeps what it says until the parent has answered, a script that
+  // keeps this process busy keeps the answer unread, and the child, in a process of its own, commits meanwhile.
+  _onFrameName(browsingContext, topic, name) {
+    if (this._namedFrames.has(browsingContext.id))
+      this._browserChannel.sendBesideTheChannel('juggler:frame-name', {browsingContextId: browsingContext.id, name});
   }
 
   _onFrameDetached(frame) {
+    // The frames of a page come and go: a detached one is not kept.
+    this._namedFrames.delete(frame._browsingContext.id);
     if (this._isFragmentRootOfAnotherProcess(frame))
       return;
     this._browserPage.emit('pageFrameDetached', {
@@ -544,9 +570,36 @@ export class PageAgent {
     } finally {
       this._workerData.clear();
       this._armedLandings.clear();
+      this._namedFrames.clear();
       this._framesChannel.dispose();
       helper.removeListeners(this._eventListeners);
     }
+  }
+
+  // Answers 'painted' once the document of the page is no longer painting-suppressed, which is when the parent drops
+  // the paint of the previous one: DidUnsuppressPainting left this process before this answer does.
+  async _firstPaint() {
+    const win = this._frameTree.mainFrame().domWindow();
+    const utils = win.windowUtils;
+    if (!utils.paintingSuppressed)
+      return 'painted';
+    if (win.document.readyState !== 'complete' || win.document.hidden)
+      return 'unpainted';
+    const target = win.docShell.chromeEventHandler;
+    return await new Promise(resolve => {
+      const end = answer => {
+        target.removeEventListener('MozAfterPaint', onPaint);
+        win.removeEventListener('pagehide', onHide);
+        resolve(answer);
+      };
+      const onPaint = () => {
+        if (!utils.paintingSuppressed)
+          end('painted');
+      };
+      const onHide = () => end('unpainted');
+      target.addEventListener('MozAfterPaint', onPaint);
+      win.addEventListener('pagehide', onHide);
+    });
   }
 
   async _adoptNode({frameId, objectId, executionContextId}) {
@@ -771,6 +824,9 @@ export class PageAgent {
    * touching `file.name` threw "Permission denied" - measured, every listener
    * that read the file died. `mozSetFileArray` hid this by copying each file
    * into the input's global, which the drop path does not do.
+   * STEALTH-MIRROR(filepicker-done)
+   * HTMLInputElement::nsFilePickerShownCallback::Done of HTMLInputElement.cpp
+   * at FIREFOX_159_0_RELEASE.
    */
   async _setFileInputFiles({objectId, frameId, files}) {
     const input = this._xrayElement(frameId, objectId);
@@ -826,6 +882,13 @@ export class PageAgent {
     return {quads, rootFrameId: rootFrame.id(), viewport: {width: win.innerWidth, height: win.innerHeight}};
   }
 
+  _getContentSecurityPolicy({frameId}) {
+    const frame = this._frameTree.frame(frameId);
+    if (!frame)
+      throw new Error('Failed to find frame with id = ' + frameId);
+    return {policy: frame.domWindow().document.cspJSON};
+  }
+
   _describeNode({objectId, frameId}) {
     const frame = this._frameTree.frame(frameId);
     if (!frame)
@@ -851,17 +914,6 @@ export class PageAgent {
       contentFrameId,
       ownerFrameId: ownerFrame ? ownerFrame.id() : undefined,
     };
-  }
-
-  // The name (name, else id) of the <iframe> that holds `childFrameId`. Asked in the process of the
-  // embedder (ContentMux routes it by the parent of the child): the attributes of the element exist
-  // only there, and a child in another process has no Frame in this one.
-  _frameName({childFrameId}) {
-    const browsingContext = this._frameTree.browsingContextOf(childFrameId);
-    if (!browsingContext)
-      throw new Error('Failed to find frame with id = ' + childFrameId);
-    const element = browsingContext.embedderElement;
-    return {name: element ? (element.getAttribute('name') || element.getAttribute('id') || '') : ''};
   }
 
   // The content box of the <iframe> that holds `childFrameId`, as the affine map that carries the child's
@@ -907,157 +959,135 @@ export class PageAgent {
     const unsafeObject = frame.unsafeObject(objectId);
     if (!unsafeObject.isConnected)
       throw new Error('Node is detached from document');
-    // ⛔ WITH THE PAGE'S OWN scrollIntoView, REACHED THROUGH THE XRAY, so a
-    // site that replaced the method changes nothing. Upstream called
-    // Element.scrollRectIntoViewIfNeeded, a method upstream adds to Element's
-    // binding; this tree adds none, so the command failed on every node.
     const element = unsafeObject.nodeType === 1 ? unsafeObject : unsafeObject.parentElement;
     const box = nodeBox(unsafeObject);
     if (!element || !box)
       throw new Error('Node does not have a layout object');
-    // The rect is in the node's own box, as upstream reads it: a point to click
-    // at is a rect of size 0.
-    const wanted = rect ? {
-      left: box.left + rect.x, top: box.top + rect.y,
-      right: box.left + rect.x + rect.width, bottom: box.top + rect.y + rect.height,
-    } : box;
-    const win = element.ownerDocument.defaultView;
-    // ONLY IF NEEDED, as upstream (WhenToScroll::IfNotFullyVisible): what is in
-    // full view is left where it is, or every click would move the page.
-    if (insideViewports(wanted, win))
-      return;
-    element.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
-    if (!rect)
-      return;
-    // The element is centred; a rect of an element larger than the viewport
-    // may still be out of it, and its frame's viewport then centres the rect.
-    const after = nodeBox(unsafeObject);
-    const target = {
-      left: after.left + rect.x, top: after.top + rect.y,
-      right: after.left + rect.x + rect.width, bottom: after.top + rect.y + rect.height,
-    };
-    if (insideViewport(target, win))
-      return;
-    const [vw, vh] = viewportSize(win);
-    win.scrollBy({
-      left: (target.left + target.right) / 2 - vw / 2,
-      top: (target.top + target.bottom) / 2 - vh / 2,
-      behavior: 'instant',
-    });
+    // ONLY IF NEEDED, and in every box that clips it: whether the node is in
+    // full view is Gecko's own walk (juggler/scroll), which also knows the
+    // containers that scroll, not only the viewports. What is in full view is
+    // left where it is. The rect is in the node's own box, as upstream reads
+    // it: a point to click at is a rect of size 0.
+    const whole = !rect && element === unsafeObject;
+    const wanted = rect ? {x: box.left + rect.x, y: box.top + rect.y, width: rect.width, height: rect.height} : box;
+    scroller.scrollIntoViewIfNeeded(element, !whole, wanted.x, wanted.y, wanted.width, wanted.height);
   }
 
-  _inputGate() {
-    if (!this._inputGateOfPage) {
-      this._inputGateOfPage = new StrokeBirth({
-        now: () => ChromeUtils.now(),
-        sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
-      });
-    }
-    return this._inputGateOfPage;
-  }
-
-  async _dispatchKeyEvent({type, keyCode, code, key, repeat, location, text, latency, stroke, at}) {
-    const frame = this._frameTree.mainFrame();
-    const tip = frame.textInputProcessor();
-    // The page the key is for: its top-level browsing context. The engine keeps one order of births per page, and
-    // this process cannot tell two pages of it apart by itself (setNextKeyLatency, chrome only).
-    const pageId = frame.domWindow().browsingContext.top.id;
-    let keyEvent = new (frame.domWindow().KeyboardEvent)("", {
-      key,
-      code,
-      location,
-      repeat,
-      keyCode
-    });
-    // Stealthfox [B299]: the event is delivered at once and is BORN `latency`
-    // ms in the past, as an input event is born in the system before a
-    // page's handler runs: the page reads a `timeStamp` that many ms below
-    // its `performance.now()` (born and handed over in one go they were
-    // equal, and a tracker that keeps only events from the past dropped
-    // them). The born-in-the-past time is set inside the text input
-    // processor (chrome only: setNextKeyLatency, taken by the next key), not
-    // by a timer: a timer in this process moved the delivery itself, and
-    // under load the page saw gaps and dwells of the timer, not of the
-    // declared timing.
-    let born = latency > 0 ? latency : 0;
-    // The key takes its place in the order of the page's input, and an event of a stroke is born where the client's
-    // plan puts it, however late it reaches here; early, or behind a command that waits, it waits (the one await of
-    // this method: otherwise the key goes out in the turn it arrived). The ticket is released before the key is
-    // handed over, whatever happens.
-    const ticket = this._inputGate().enter({stroke, at, latency});
-    try {
-      if (ticket.mustWait())
-        await ticket.due();
-      if (ticket.tagged)
-        born = ticket.latency();
-    } finally {
-      ticket.release();
-    }
-    // The latency is declared for the one key below; the finally takes it
-    // back in every case (a throw before the key reaches the processor, an
-    // unknown type), so no later key is born in the past by a latency it was
-    // never given. No timer, no await.
-    try {
-      if (type === 'keydown') {
-        if (text && text !== key) {
-          tip.setNextKeyLatency(born, pageId);
-          tip.commitCompositionWith(text, keyEvent);
-        } else {
-          const flags = 0;
-          tip.setNextKeyLatency(born, pageId);
-          tip.keydown(keyEvent, flags);
+  /**
+   * Run `send` in a task of its own, with no script of ours below it.
+   *
+   * An input event of a user reaches the page from the event loop with no script on the stack, so Gecko drains the
+   * microtasks between one listener of the page and the next, and a `preventDefault()` made in one of them still stops
+   * the event. A call made from the handler of a command (a message of the actor, or the continuation of a promise) is
+   * inside a level of microtasks already, and no checkpoint runs until it returns: the page read that. A function
+   * handed to the thread manager is called through XPCWrappedJS, which opens no such level.
+   */
+  _inATaskOfItsOwn(send) {
+    return new Promise((resolve, reject) => {
+      Services.tm.dispatchToMainThread(() => {
+        try {
+          send();
+          resolve();
+        } catch (e) {
+          reject(e);
         }
-      } else if (type === 'keyup') {
-        if (text)
-          throw new Error(`keyup does not support text option`);
-        const flags = 0;
-        tip.setNextKeyLatency(born, pageId);
-        tip.keyup(keyEvent, flags);
-      } else {
-        throw new Error(`Unknown type ${type}`);
+      });
+    });
+  }
+
+  async _dispatchKeyEvent({type, keyCode, code, key, repeat, location, text, born = 0, behind}) {
+    // Stealthfox [B299] [F418]: the event is delivered at once and is BORN before a page's handler runs, as an input
+    // event is born in the system: the page reads a `timeStamp` below its `performance.now()` (born and handed over in
+    // one go they were equal, and a tracker that keeps only events from the past dropped them). `born` is that instant,
+    // in ticks of the engine's clock, decided in the parent where the mouse's and the wheel's are (jugglerKeyBirth, 0:
+    // none): nothing is computed or waited for here, and the order of the commands is that of their arrival. It is set
+    // inside the text input processor (chrome only: setNextKeyBirth, taken by the next key), not by a timer: a timer
+    // moves the delivery itself, and under load the page saw gaps and dwells of the timer, not of the declared timing.
+    await this._inATaskOfItsOwn(() => {
+      // The page is read here, at the key's birth, never when the command arrived: a key held at the gate beyond a
+      // navigation (the keyup of an Enter that navigates) is for the document that is alive now, and the window, the
+      // frame, the text input processor and the event made on the old ones are dead (nsITextInputProcessor then throws
+      // "Could not convert JavaScript argument"). No await between this and the key: they are one task.
+      const frame = this._frameTree.mainFrame();
+      const tip = frame.textInputProcessor();
+      // The page the key is for: its top-level browsing context. The engine keeps one order of births per page, and
+      // this process cannot tell two pages of it apart by itself (setNextKeyBirth, chrome only).
+      const pageId = frame.domWindow().browsingContext.top.id;
+      const keyEvent = new (frame.domWindow().KeyboardEvent)("", {
+        key,
+        code,
+        location,
+        repeat,
+        keyCode
+      });
+      // The birth is declared for the one key below; the finally takes it
+      // back in every case (a throw before the key reaches the processor, an
+      // unknown type), so no later key is born in the past by a birth it was
+      // never given. No timer, no await.
+      try {
+        if (type === 'keydown') {
+          if (text && text !== key) {
+            tip.setNextKeyBirth(born, pageId);
+            tip.commitCompositionWith(text, keyEvent);
+          } else {
+            const flags = 0;
+            tip.setNextKeyBirth(born, pageId);
+            tip.keydown(keyEvent, flags);
+          }
+        } else if (type === 'keyup') {
+          if (text)
+            throw new Error(`keyup does not support text option`);
+          const flags = 0;
+          if (!behind) {
+            tip.setNextKeyBirth(born, pageId);
+            tip.keyup(keyEvent, flags);
+          } else if (MODIFIER_KEYS.has(key)) {
+            // The page is no longer in front: its processor lets the modifier go, and no event is made.
+            tip.keyup(keyEvent, tip.KEY_DONT_DISPATCH_MODIFIER_KEY_EVENT);
+          }
+        } else {
+          throw new Error(`Unknown type ${type}`);
+        }
+      } finally {
+        tip.setNextKeyBirth(0);
       }
-    } finally {
-      tip.setNextKeyLatency(0);
+    });
+  }
+
+  /**
+   * Where the focus of this process's part of the page is: `{remote}`, the browsing context of a frame of another
+   * process that has it, or `{}` once the document that has it here has the focus (PageHandler._rootForInput).
+   * `{lost: true}` when that document is left first.
+   */
+  async _focusHere() {
+    for (;;) {
+      let document = this._frameTree.mainFrame().domWindow().document;
+      for (;;) {
+        let element = document.activeElement;
+        while (element?.openOrClosedShadowRoot?.activeElement)
+          element = element.openOrClosedShadowRoot.activeElement;
+        const context = element?.browsingContext;
+        if (!context)
+          break;
+        if (!element.contentDocument)
+          return {remote: context.id};
+        document = element.contentDocument;
+      }
+      if (document.hasFocus())
+        return {};
+      const window = document.defaultView;
+      const focused = await new Promise(resolve => {
+        const heard = event => {
+          window.removeEventListener('focus', heard, true);
+          window.removeEventListener('pagehide', heard, true);
+          resolve(event.type === 'focus');
+        };
+        window.addEventListener('focus', heard, true);
+        window.addEventListener('pagehide', heard, true);
+      });
+      if (!focused)
+        return {lost: true};
     }
-  }
-
-  async _dispatchTouchEvent({type, touchPoints, modifiers}) {
-    const frame = this._frameTree.mainFrame();
-    const defaultPrevented = frame.domWindow().windowUtils.sendTouchEvent(
-      type.toLowerCase(),
-      touchPoints.map((point, id) => id),
-      touchPoints.map(point => point.x),
-      touchPoints.map(point => point.y),
-      touchPoints.map(point => point.radiusX === undefined ? 1.0 : point.radiusX),
-      touchPoints.map(point => point.radiusY === undefined ? 1.0 : point.radiusY),
-      touchPoints.map(point => point.rotationAngle === undefined ? 0.0 : point.rotationAngle),
-      touchPoints.map(point => point.force === undefined ? 1.0 : point.force),
-      touchPoints.map(point => 0),
-      touchPoints.map(point => 0),
-      touchPoints.map(point => 0),
-      modifiers);
-    return {defaultPrevented};
-  }
-
-  async _dispatchTapEvent({x, y, modifiers}) {
-    // Force a layout at the point in question, because touch events
-    // do not seem to trigger one like mouse events.
-    this._frameTree.mainFrame().domWindow().windowUtils.elementFromPoint(
-      x,
-      y,
-      false /* aIgnoreRootScrollFrame */,
-      true /* aFlushLayout */);
-
-    await this._dispatchTouchEvent({
-      type: 'touchstart',
-      modifiers,
-      touchPoints: [{x, y}]
-    });
-    await this._dispatchTouchEvent({
-      type: 'touchend',
-      modifiers,
-      touchPoints: [{x, y}]
-    });
   }
 
   _getCurrentDragSession() {
@@ -1183,17 +1213,20 @@ export class PageAgent {
   }
 
 
-  async _insertText({text}) {
-    // No stroke and no plan, but the text comes in its place among the keys: never before a key that waits.
-    const ticket = this._inputGate().enter();
-    try {
-      if (ticket.mustWait())
-        await ticket.due();
-    } finally {
-      ticket.release();
-    }
-    const frame = this._frameTree.mainFrame();
-    frame.textInputProcessor().commitCompositionWith(text);
+  async _insertText({text, born = 0}) {
+    // The text is born as a key is, with the birth the parent decided: its composition events are born with it.
+    // As a key: the page is read and the text is committed in one task of its own.
+    await this._inATaskOfItsOwn(() => {
+      const frame = this._frameTree.mainFrame();
+      const tip = frame.textInputProcessor();
+      const pageId = frame.domWindow().browsingContext.top.id;
+      try {
+        tip.setNextKeyBirth(born, pageId);
+        tip.commitCompositionWith(text);
+      } finally {
+        tip.setNextKeyBirth(0);
+      }
+    });
   }
 }
 
@@ -1211,40 +1244,4 @@ function nodeBox(node) {
   if (!range.getClientRects().length)
     return null;
   return range.getBoundingClientRect();
-}
-
-// The layout viewport without scrollbars: the smaller of innerWidth/Height and
-// the root's client size, which also covers quirks mode.
-function viewportSize(win) {
-  const root = win.document.documentElement;
-  return [
-    Math.min(win.innerWidth, (root && root.clientWidth) || win.innerWidth),
-    Math.min(win.innerHeight, (root && root.clientHeight) || win.innerHeight),
-  ];
-}
-
-function insideViewport(r, win) {
-  const [vw, vh] = viewportSize(win);
-  return r.left >= 0 && r.top >= 0 && r.right <= vw && r.bottom <= vh;
-}
-
-// In full view in its frame, and that frame's box in its parent's, up to the
-// top. A parent this process cannot read (another process) cannot be judged,
-// so the answer is no and the caller scrolls: scrollIntoView moves every
-// ancestor frame too.
-function insideViewports(r, win) {
-  let w = win;
-  while (insideViewport(r, w)) {
-    if (w === w.top)
-      return true;
-    const owner = w.frameElement;
-    if (!owner)
-      return false;
-    const f = owner.getBoundingClientRect();
-    const dx = f.left + owner.clientLeft;
-    const dy = f.top + owner.clientTop;
-    r = { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy };
-    w = w.parent;
-  }
-  return false;
 }

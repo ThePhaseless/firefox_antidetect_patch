@@ -318,7 +318,7 @@ def test_a_suite_is_listed_sorted_and_marked_where_its_tests_are_built(tmp_path)
     root = _series_with_a_gtest(tmp_path / "b", "TEST(StealthA, One) {}\n", moz_build='if CONFIG["OS_TARGET"] == "WINNT":\n    SOURCES += ["TestStealthA.cpp"]\n')
     assert gtest_list.suites(root) == [{"suite": "StealthA", "windows_only": True, "linux_only": False}]
     root = _series_with_a_gtest(tmp_path / "c", "TEST(StealthA, One) {}\n#ifdef XP_WIN\nTEST(StealthA, Two) {}\n#endif\n")
-    assert gtest_list.suites(root) == [{"suite": "StealthA", "windows_only": False, "linux_only": False}], "one test on both: the suite is on both"
+    assert gtest_list.suites(root) == [{"suite": "StealthA", "windows_only": False, "linux_only": False, "windows_only_tests": ["Two"]}], "one test on both: the suite is on both"
 
 
 def test_a_suite_registered_in_a_mozbuild_file_of_ours_keeps_its_platform(tmp_path):
@@ -352,7 +352,7 @@ def test_the_gtest_list_as_committed_is_what_the_series_gives():
     rows = json.loads((engine.ROOT / gtest_list.FILE).read_text(encoding="utf-8"))
     names = [r["suite"] for r in rows]
     assert names == sorted(names) and len(names) == len(set(names)) and len(names) > 50
-    assert all(set(r) == {"suite", "windows_only", "linux_only"} for r in rows)
+    assert all({"suite", "windows_only", "linux_only"} <= set(r) <= {"suite", "windows_only", "linux_only", "windows_only_tests", "linux_only_tests"} for r in rows)
     by = {r["suite"]: r for r in rows}
     assert by["StealthWebGPUAdapter"]["windows_only"] and by["StealthWebGPUBundledVulkan"]["linux_only"] and not by["StealthGLMultisample"]["windows_only"]
 

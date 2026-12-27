@@ -29,6 +29,12 @@ export class JugglerFrameParent extends JSWindowActorParent {
   }
 
   receiveMessage(message) {
+    // The name of the <iframe> of a child frame, said by the process of the embedder beside its channel, possibly
+    // before any session exists (PageAgent._watchFrameName). Kept by browsing context until that one is discarded.
+    if (message?.name === 'juggler:frame-name') {
+      TargetRegistry.instance()?.onFrameNamed(message.data.browsingContextId, message.data.name);
+      return;
+    }
     // ⛔ THIS IS ONLY REACHED WHILE THE CHANNEL IS NOT BOUND TO THIS ACTOR:
     // `SimpleChannel.bindToActor` binds by replacing an actor's
     // `receiveMessage`, so the bound actor never arrives here. The one message

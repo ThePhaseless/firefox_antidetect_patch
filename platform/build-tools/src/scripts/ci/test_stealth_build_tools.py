@@ -22,8 +22,9 @@ for pattern in ("python/*", "testing/mozbase/*", "third_party/python/*", "config
         if os.path.isdir(d):
             sys.path.append(d)
 
+import mozbuild.backend.recursivemake  # noqa: E402
 import mozbuild.jar  # noqa: E402
-from mozbuild.frontend.data import UnifiedSources  # noqa: E402
+from mozbuild.frontend.data import SimpleProgram, UnifiedSources  # noqa: E402
 from mozbuild.stealth_build_tools import (  # noqa: E402
     stealth_absolute_object_path,
     stealth_long_path,
@@ -42,6 +43,23 @@ class AbsoluteObjectPathsTest(unittest.TestCase):
         self.assertNotEqual(relative, obj)
         self.assertEqual(stealth_absolute_object_path(obj, relative), obj)
         self.assertTrue(os.path.isabs(stealth_absolute_object_path(obj, relative)))
+
+    def test_the_link_rule_mozbuild_writes_names_the_absolute_objects(self):
+        # The real RecursiveMakeBackend._process_linked_libraries, with what it
+        # asks of the tree faked: without the hook the rule names "sub/x.o".
+        objdir = os.path.join(ROOT, "obj", "dom")
+        obj_file = os.path.join(objdir, "sub", "x.o")
+        program = mock.MagicMock(spec=SimpleProgram)
+        program.configure_mock(
+            name="p", objdir=objdir, objs=[obj_file], KIND="target",
+            symbols_file=None, extra_link_deps=(),
+        )
+        backend = mock.MagicMock()
+        backend._expand_libs.return_value = ([obj_file], [], [], [])
+        backend_file = mock.MagicMock()
+        process = mozbuild.backend.recursivemake.RecursiveMakeBackend._process_linked_libraries
+        process(backend, program, backend_file)
+        backend_file.write_once.assert_any_call("p_OBJS := %s\n" % obj_file)
 
 
 class LongPathTest(unittest.TestCase):

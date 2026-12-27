@@ -1,0 +1,316 @@
+{
+ "modified": [
+  "accessible/windows/msaa/CompatibilityUIA.cpp",
+  "gfx/thebes/gfxDWriteFontList.cpp",
+  "gfx/thebes/gfxPlatform.cpp",
+  "mfbt/WindowsVersion.h",
+  "mfbt/moz.build",
+  "mozglue/misc/WindowsDpiInitialization.cpp",
+  "netwerk/dns/nsHostResolver.cpp",
+  "security/sandbox/chromium/base/win/windows_version.cc",
+  "security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp",
+  "third_party/libwebrtc/rtc_base/win/windows_version.cc",
+  "toolkit/modules/WindowsRegistry.sys.mjs",
+  "toolkit/modules/moz.build",
+  "toolkit/xre/dllservices/mozglue/WindowsMsctfInitialization.cpp",
+  "toolkit/xre/nsAppRunner.cpp",
+  "toolkit/xre/nsWindowsWMain.cpp",
+  "toolkit/xre/test/gtest/moz.build",
+  "widget/windows/WinUtils.cpp",
+  "xpcom/base/nsSystemInfo.cpp"
+ ],
+ "added": {
+  "juggler/tests/windows_registry_answers_the_declared_version.test.mjs": "100644",
+  "toolkit/modules/StealthWindowsVersion.sys.mjs": "100644",
+  "toolkit/xre/StealthWindowsVersion.h": "100644",
+  "toolkit/xre/test/gtest/TestStealthWindowsVersion.cpp": "100644",
+  "toolkit/xre/test/gtest/TestStealthWindowsVersionGrammar.cpp": "100644"
+ },
+ "sha256": {
+  "juggler/tests/windows_registry_answers_the_declared_version.test.mjs": "c8624b055e8869f0b6e9f4046f94e958af16728ca1da6089378f26e82015bf22",
+  "toolkit/modules/StealthWindowsVersion.sys.mjs": "061f40e3dc9ed79f1855fb5554ff43d05be30e421d6ad0f9563d2414b704c036",
+  "toolkit/xre/StealthWindowsVersion.h": "25888863e75328bd1eb84cee79c8b371eeeb8045704cea93c861a7e371a0ed80",
+  "toolkit/xre/test/gtest/TestStealthWindowsVersion.cpp": "b0ecf0c583b7ed19d0aa09b92477e7ed30eb67fcb726b750e3492f17c4fd87e5",
+  "toolkit/xre/test/gtest/TestStealthWindowsVersionGrammar.cpp": "03be5ee9fe6e2caae8930603fd6ccdc67dae618dcb4f4f086838f2a63a665b56"
+ },
+ "inventory": [
+  {
+   "file": "accessible/windows/msaa/CompatibilityUIA.cpp",
+   "category": "other",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 1,
+   "removed": 1,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "include of StealthWindowsVersion.h after Mozilla's includes; Compatibility::GetUiaClientPids (the Windows 11 branch)",
+   "notes": "Which way the UIA client processes are listed is what the host can do, so it asks the host's build: the call of Windows 11 does not exist on an older host.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "gfx/thebes/gfxDWriteFontList.cpp",
+   "category": "spoof",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 1,
+   "removed": 1,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "condition of the variation settings of a system face",
+   "notes": "The face of a system font with variation settings is made only when IDWriteFontFace5 exists: a host below build 16299 does not have it."
+  },
+  {
+   "file": "gfx/thebes/gfxPlatform.cpp",
+   "category": "spoof",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 2,
+   "removed": 2,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "choices of a call into Windows at graphics startup",
+   "notes": "The WebRender and WebGPU startup choices ask the kernel of the host which calls exist; what a page reads stays the declaration."
+  },
+  {
+   "file": "mfbt/WindowsVersion.h",
+   "category": "other",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "#include \"mozilla/StealthWindowsVersion.h\"",
+   "notes": "gives every reader of mfbt/WindowsVersion.h the questions about the host"
+  },
+  {
+   "file": "mfbt/moz.build",
+   "category": "other",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "EXPORTS.mozilla += [\"../toolkit/xre/StealthWindowsVersion.h\"]",
+   "notes": "exports the header of the host questions"
+  },
+  {
+   "file": "mozglue/misc/WindowsDpiInitialization.cpp",
+   "category": "other",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 1,
+   "removed": 1,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "include of StealthWindowsVersion.h after Mozilla's includes; WindowsDpiInitialization (the Anniversary Update condition)",
+   "notes": "The per-monitor v2 DPI awareness is asked of user32 only on a host that has it: the host's build decides, not the declared one.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "netwerk/dns/nsHostResolver.cpp",
+   "category": "other",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 1,
+   "removed": 1,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "choice of the native HTTPS record lookup",
+   "notes": "The native HTTPS record lookup is used only when the kernel of the host has it."
+  },
+  {
+   "file": "security/sandbox/chromium/base/win/windows_version.cc",
+   "category": "other",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 1,
+   "hookable": "already-hook",
+   "anchor": "include of StealthWindowsVersion.h after Mozilla's includes; OSInfo::GetInstanceStorage, after GetVersionEx",
+   "notes": "The sandbox of chromium chooses mitigations and calls of Windows from OSInfo, so OSInfo holds the host's build number; nothing a page reads comes from it.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp",
+   "category": "other",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 4,
+   "removed": 4,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "sandbox mitigations picked from the version",
+   "notes": "The sandbox mitigations are those of the kernel that runs, not of the declared version."
+  },
+  {
+   "file": "third_party/libwebrtc/rtc_base/win/windows_version.cc",
+   "category": "other",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 1,
+   "hookable": "already-hook",
+   "anchor": "include of StealthWindowsVersion.h after Mozilla's includes; OSInfo::OSInfo, after GetVersionExW",
+   "notes": "libwebrtc chooses its calls of Windows from its OSInfo, so it holds the host's build number; nothing a page reads comes from it.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "toolkit/modules/WindowsRegistry.sys.mjs",
+   "category": "spoof",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "import of StealthWindowsVersion.sys.mjs after Mozilla's imports; WindowsRegistry.readRegKey (first statement)",
+   "notes": "A read of CurrentMajorVersionNumber, CurrentBuildNumber or UBR under HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion answers the declared version of Windows (StealthWindowsVersion.sys.mjs), the same declaration the PEB of the process carries; every other read is Mozilla's.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "toolkit/modules/moz.build",
+   "category": "build",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "EXTRA_JS_MODULES, a line of ours after Mozilla's list",
+   "notes": "Ships StealthWindowsVersion.sys.mjs, the module WindowsRegistry.sys.mjs reads the declared version from.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "toolkit/xre/dllservices/mozglue/WindowsMsctfInitialization.cpp",
+   "category": "other",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 1,
+   "removed": 1,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "include of StealthWindowsVersion.h after Mozilla's includes; WindowsMsctfInitialization (the Windows 11 22H2 condition)",
+   "notes": "The hook writes into the code of msctf.dll of the host, so the host's build decides whether it is installed.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "toolkit/xre/nsAppRunner.cpp",
+   "category": "other",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 1,
+   "removed": 1,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "choice of a call into Windows at startup",
+   "notes": "A startup call into Windows is chosen from the build of the kernel of the host."
+  },
+  {
+   "file": "toolkit/xre/nsWindowsWMain.cpp",
+   "category": "spoof",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 3,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "include of StealthWindowsVersion.h; wmain (first statement)",
+   "notes": "The version of Windows is born declared at wmain of every process: StealthDeclareWindowsVersion writes the declared major, minor and build into the PEB before any code reads them, so RtlGetVersion, GetVersionExW, VerifyVersionInfoW and NSPR read the declaration; with no declaration the process keeps the kernel's version, and with the engine on the declaration gate refuses that launch (platform/declaration-gate).",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "toolkit/xre/test/gtest/moz.build",
+   "category": "build",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "the Windows block of UNIFIED_SOURCES, two lines of ours",
+   "notes": "Builds the gtests TestStealthWindowsVersion.cpp and TestStealthWindowsVersionGrammar.cpp (Windows only).",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "widget/windows/WinUtils.cpp",
+   "category": "other",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 1,
+   "removed": 1,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "include of StealthWindowsVersion.h after Mozilla's includes; WinUtils::MicaAvailable (the Windows 11 22H2 condition)",
+   "notes": "Mica is associated with a window only on a host that has it: on an older host the process crashed with the declared build.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  },
+  {
+   "file": "xpcom/base/nsSystemInfo.cpp",
+   "category": "other",
+   "feature": "windows-version-declared",
+   "prefs": [],
+   "added": 1,
+   "removed": 1,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "include of StealthWindowsVersion.h after Mozilla's includes; CollectProcessInfo (the September 2018 Update condition)",
+   "notes": "The WinRT class of the Windows integrity policy is activated only on a host that has it.",
+   "verifier": {
+    "changed": [],
+    "why": "Written from the diff against the tag."
+   }
+  }
+ ]
+}

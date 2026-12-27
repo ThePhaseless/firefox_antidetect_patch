@@ -1,6 +1,6 @@
 # port-03: the births ledger
 
-**Rule.** Every place where the tree creates a network request (a channel, a socket transport, a UDP or TCP socket, a lookup, a speculative connection) is in `tools/birth-ledger.json` with a verdict that someone reviewed. `python tools/births.py --tree <dir>` scans a tree against the ledger; run it before the pull request. A new, changed or moved site is red until reviewed by hand. *Question:* does `python tools/births.py --tree <dir>` find every network-request site in `tools/birth-ledger.json` with a reviewed verdict (last line and exit code)?
+**Rule.** Every place where the tree creates a network request (a channel, a socket transport, a UDP or TCP socket, a lookup, a speculative connection) is in `tools/birth-ledger.json` with a verdict that someone reviewed. `python tools/births.py --tree <dir>` scans a tree against the ledger; the job `rebuilds` of `checks.yml` runs it on every pull request and every push to main. A new, changed or moved site is red until reviewed by hand. *Question:* does `python tools/births.py --tree <dir>` find every network-request site in `tools/birth-ledger.json` with a reviewed verdict (last line and exit code)?
 
 Verdicts:
 - `ok`: the context (proxy, resolver) is carried; `reason` names the argument. *Question:* which argument carries the proxy or resolver context for each `ok` site, as written in `reason`?

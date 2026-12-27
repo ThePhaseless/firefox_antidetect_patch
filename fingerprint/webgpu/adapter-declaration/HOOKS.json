@@ -27,21 +27,21 @@
   "file": "dom/webgpu/Adapter.cpp",
   "function": "Adapter::Adapter(Instance* const aParent, WebGPUChild* const aChild,",
   "kind": "add",
-  "form": "anchor",
-  "line": "  StealthWebGPUDeclareAdapter(this, aParent, aInfo->id, mFeatures, *mLimits->mFfi, StealthAdaptLimitKey<ToJsKey>);  // STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)",
+  "form": "rewire",
+  "line": "  remainingFeatureBits = StealthWebGPUFeatureBits(remainingFeatureBits);  // STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)",
   "test": "wrapper:tests/test_webgpu_adapter_is_declared_e2e.py::test_the_page_sees_the_declared_adapter_e2e",
-  "anchor": "while (remainingFeatureBits) { ... } (the loop that fills mFeatures from the host adapter)",
-  "why": "the declared set replaces what the loop filled and must come before Core_features_and_limits and the RFP clamp that Mozilla applies after; a head guard would see the loop fill mFeatures again with the host features, and a tail hook would change the order with RFP"
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51557135973"
  },
  {
   "file": "dom/webgpu/Adapter.cpp",
-  "function": "already_AddRefed<dom::Promise> Adapter::RequestDevice(",
+  "function": "Adapter::Adapter(Instance* const aParent, WebGPUChild* const aChild,",
   "kind": "add",
   "form": "anchor",
-  "line": "    StealthWebGPUClampToReal(ffiDesc, *mInfoInner, StealthAdaptLimitKey<ToJsKey>);  // STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)",
-  "test": "gtest:StealthWebGPUDeclaration.RequestDeviceIsClampedToTheRealAdapter",
-  "anchor": "ffiDesc.required_limits = deviceLimits;",
-  "why": "the hook changes ffiDesc, the local of the lambda that Mozilla passes to wgpu_client_request_device on the next line; two fields are assigned on two separate lines, so there is no single value to wrap"
+  "line": "  StealthWebGPUDeclareAdapter(this, aParent, aInfo->id, *mLimits->mFfi, StealthAdaptLimitKey<ToJsKey>);  // STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)",
+  "test": "wrapper:tests/test_webgpu_adapter_is_declared_e2e.py::test_the_page_sees_the_declared_adapter_e2e",
+  "anchor": "while (remainingFeatureBits) { ... } (the loop that fills mFeatures)",
+  "why": "the declared limits must be in place before the RFP clamp that Mozilla applies after the loop; a tail hook would change the order with RFP",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51557135973"
  },
  {
   "file": "dom/webgpu/Instance.cpp",
@@ -130,8 +130,8 @@
   "removed": "#if !defined(XP_WIN) && !defined(XP_MACOSX)",
   "test": "gtest:StealthWebGPUBundledVulkan.AllowWebGPUFollowsTheBundledVulkan",
   "anchor": "if (!IsGfxInfoStatusOkay(nsIGfxInfo::FEATURE_WEBGPU_EXTERNAL_TEXTURE, ...)) { ... }",
-  "why": "the preload fails if a host Vulkan loader is already mapped, and gfxInfo of the external texture may open one: moving it higher (wrapping SetAllowWebGPU) could change the outcome (G18); it must stay before the force-disable #if",
-  "exception": "same hunk as the approved `#if ... && 0` line (G35, approved by the pm: fingerprint/webgpu/adapter-declaration, 2b): the pair is one rewrite of Mozilla's `#if` line, which stays as it is today",
+  "why": "the decision answers false when a host Vulkan loader is already mapped, and gfxInfo of the external texture may open one: moving it higher (wrapping SetAllowWebGPU) could change the outcome (G18); it must stay before the force-disable #if",
+  "exception": "same hunk as the `#if ... && 0` line (G35): the pair is one rewrite of Mozilla's `#if` line, which stays as it is today",
   "reason_kind": "macro",
   "pm": "approvato"
  },
@@ -151,42 +151,16 @@
   "function": "use windows::Win32::{Foundation, Graphics::Direct3D12};",
   "kind": "add",
   "form": "registration",
-  "line": "#[path = \"stealth_webgpu_env.rs\"] mod stealth_webgpu_env; // STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)",
-  "test": "gtest:StealthWebGPUInstanceEnv.TheHostsVariablesDoNotReachTheInstance"
- },
- {
-  "file": "gfx/wgpu_bindings/src/server.rs",
-  "function": "use windows::Win32::{Foundation, Graphics::Direct3D12};",
-  "kind": "add",
-  "form": "registration",
-  "line": "use stealth_webgpu_env::StealthInstanceFlagsEnv as _; // STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)",
-  "test": "gtest:StealthWebGPUInstanceEnv.TheHostsVariablesDoNotReachTheInstance"
- },
- {
-  "file": "gfx/wgpu_bindings/src/server.rs",
-  "function": "use windows::Win32::{Foundation, Graphics::Direct3D12};",
-  "kind": "add",
-  "form": "registration",
   "line": "#[path = \"stealth_webgpu_adapter.rs\"] mod stealth_webgpu_adapter; // STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)",
   "test": "gtest:StealthWebGPUAdapter.NoCompositorAdapterIsTheSoftwareOne"
  },
  {
   "file": "gfx/wgpu_bindings/src/server.rs",
   "function": "pub extern \"C\" fn wgpu_server_new(owner: WebGPUParentPtr) -> *mut Global {",
-  "kind": "rewrite",
-  "form": "wrap-call",
-  "line": "        .stealth_with_env(); // STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)",
-  "removed": "        .with_env();",
-  "test": "gtest:StealthWebGPUInstanceEnv.TheHostsVariablesDoNotReachTheInstance"
- },
- {
-  "file": "gfx/wgpu_bindings/src/server.rs",
-  "function": "unsafe fn adapter_request_device(",
-  "kind": "rewrite",
-  "form": "wrap-call",
-  "line": "    if let Some(env_dir) = stealth_webgpu_env::stealth_var_os(\"WGPU_TRACE\") { // STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)",
-  "removed": "    if let Some(env_dir) = std::env::var_os(\"WGPU_TRACE\") {",
-  "test": "gtest:StealthWebGPUInstanceEnv.WgpuTraceIsNeverRead"
+  "kind": "add",
+  "form": "rewire",
+  "line": "    let backends = stealth_webgpu_adapter::stealth_bundled_vulkan(backends); // STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)",
+  "test": "gtest:StealthWebGPUBundledVulkan.StartupLeavesTheDriverToTheFirstServer"
  },
  {
   "file": "gfx/wgpu_bindings/src/server.rs",
@@ -194,9 +168,38 @@
   "kind": "add",
   "form": "anchor",
   "line": "            stealth_webgpu_adapter::settle(global, &desc, adapter_id, &mut result); // STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)",
-  "test": "gtest:StealthWebGPUAdapter.NoCompositorAdapterIsTheSoftwareOne",
+  "test": "wrapper:tests/test_webgpu_adapter_is_declared_e2e.py::test_the_page_sees_the_declared_adapter_e2e",
   "anchor": "the #[cfg(target_os = \"windows\")] block that looks for the compositor adapter by LUID",
   "why": "it modifies result, the search outcome that Mozilla reads in the next statement (if result.is_none()); the branch lives inside a function of several hundred lines"
+ },
+ {
+  "file": "gfx/wgpu_bindings/src/server.rs",
+  "function": "unsafe fn process_message(",
+  "kind": "add",
+  "form": "anchor",
+  "line": "            let (desc, asked) = stealth_webgpu_adapter::stealth_device_request(global, adapter_id, desc); // STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)",
+  "test": "wrapper:tests/test_webgpu_adapter_is_declared_e2e.py::test_a_declared_limit_above_the_real_one_still_gives_a_device_e2e",
+  "anchor": "after RequestDevice's own handling of the message and before `let res =`, the call that hands the descriptor to wgpu",
+  "why": "it shadows desc, the descriptor that the next statement moves into wgpu, and keeps what was asked for the answer; the branch lives inside a function of several hundred lines",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51557135973",
+  "quiet_anchor_why": {
+   "kind": "only-place",
+   "why": "The page's request reaches wgpu only in the RequestDevice arm of process_message, and the cut has to be the statement before the call that creates the device."
+  }
+ },
+ {
+  "file": "gfx/wgpu_bindings/src/server.rs",
+  "function": "unsafe fn process_message(",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "                    stealth_webgpu_adapter::stealth_device_answer(asked, global.device_limits(device_id)) // STEALTH-HOOK(fingerprint/webgpu/adapter-declaration)",
+  "removed": "                    global.device_limits(device_id)",
+  "test": "wrapper:tests/test_webgpu_adapter_is_declared_e2e.py::test_a_declared_limit_above_the_real_one_still_gives_a_device_e2e",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51557135973",
+  "quiet_anchor_why": {
+   "kind": "only-place",
+   "why": "The device's limits are answered only here, inside the success closure of the RequestDevice arm of process_message; no quieter line sees both the answer and what was asked."
+  }
  },
  {
   "file": "modules/libpref/init/StaticPrefList.yaml",

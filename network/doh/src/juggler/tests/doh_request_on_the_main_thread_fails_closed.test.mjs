@@ -104,6 +104,7 @@ test('premise: the callers of CreateChannelHelper are known (a new one needs the
   walk('netwerk');
   assert.deepEqual(callers.sort(), [
     'netwerk/base/NetworkConnectivityService.cpp',  // only under XRE_IsSocketProcess(): the parent uses NS_NewChannel
+    'netwerk/dns/StealthTRRWarm.cpp',  // the warm of the DoH connection of a context (StealthTRRWarmAccess::CreateDoHChannel, the one friend of DNSUtils): only on the thread of the lookups, never on the main thread (it returns before the call when the target is the current thread); its gtest goes through the same function
     'netwerk/dns/TRR.cpp',
     'netwerk/protocol/http/ObliviousHttpService.cpp',  // network.trr.use_ohttp, off by default
   ]);

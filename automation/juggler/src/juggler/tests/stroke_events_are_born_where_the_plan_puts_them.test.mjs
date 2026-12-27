@@ -12,9 +12,10 @@
 // page's gate on arrival and passes it after the one before it: the tests below put a command that waits in front of
 // others that would go out at once, and read the order in which they are delivered.
 //
-// The real StrokeBirth.js and the real PageAgent._dispatchKeyEvent and _insertText run here, on a clock and a timer that
-// the test drives; the mouse and the wheel of the parent process are checked on their source (their path needs a window)
-// and, for the order, with the same gate and the same shape of wait.
+// The real StrokeBirth.js, the real PageHandler._passInputGate and _keyBirth (a key and a text pass the gate and take
+// their birth in the parent) and the real PageAgent._dispatchKeyEvent and _insertText run here, on a clock and a timer
+// that the test drives; the mouse and the wheel are checked on their source (their path needs a window) and, for the
+// order, with the same gate and the same shape of wait.
 //
 // Run: node --test juggler/tests/*.test.mjs
 
@@ -69,27 +70,40 @@ function world() {
   return w;
 }
 
+import { Services, TASK_HELPER, manualTasks } from './_task.mjs';
 const keySource = bodyOf(read('content/PageAgent.js'), 'async _dispatchKeyEvent(');
 const textSource = bodyOf(read('content/PageAgent.js'), 'async _insertText(');
+const handlerSource = read('protocol/PageHandler.js');
+// Read by each test, not when the file loads: on a source without the birth in the parent the tests fail by assertion.
+const parentSource = () => [bodyOf(handlerSource, 'async _passInputGate('),
+  bodyOf(handlerSource, '_keyBirth(pageTarget, ticket, latency) {')];
 const base = {keyCode: 65, code: 'KeyA', key: 'a', repeat: false, location: 0};
 
-// The real key and insertText methods of the content agent, whose processor records what the engine would be told:
-// what was delivered, with the latency declared for it and the time of the test at which it was handed over.
-function agent(w) {
+// A key and an inserted text as they travel: through the parent's gate and the door of the window (which here gives back
+// the instant it is asked for: the order of the births of the window is the gtest's), then to the content agent, whose
+// processor records what the engine would be told:
+// what was delivered, with the birth declared for it and the time of the test at which it was handed over.
+function agent(w, services = Services) {
   const log = [];
   let declared = 0;
   const tip = {
-    setNextKeyLatency: ms => { declared = ms; },
-    keydown: () => log.push({what: 'keydown', latency: declared, t: w.t}),
-    keyup: () => log.push({what: 'keyup', latency: declared, t: w.t}),
-    commitCompositionWith: text => log.push({what: 'text:' + text, latency: declared, t: w.t}),
+    setNextKeyBirth: ms => { declared = ms; },
+    keydown: () => log.push({what: 'keydown', born: declared, t: w.t}),
+    keyup: () => log.push({what: 'keyup', born: declared, t: w.t}),
+    commitCompositionWith: text => log.push({what: 'text:' + text, born: declared, t: w.t}),
   };
   class KeyboardEvent {}
   const frame = {textInputProcessor: () => tip, domWindow: () => ({KeyboardEvent, browsingContext: {top: {id: 7}}})};
-  const object = new Function('return {\n' + keySource + ',\n' + textSource + '\n};')();
+  const object = new Function('Services', 'return {\n' + [TASK_HELPER, keySource, textSource].join(',\n') + '\n};')(services);
   object._frameTree = {mainFrame: () => frame};
-  object._inputGate = () => w.gate;
-  return {object, log};
+  const parent = new Function('return {\n' + parentSource().join(',\n') + '\n};')();
+  parent._inputGate = () => w.gate;
+  const door = {_window: {windowUtils: {jugglerKeyBirth: at => at}}};
+  const send = method => async ({latency, stroke, at, ...event}) => {
+    const ticket = await parent._passInputGate({stroke, at, latency});
+    return object[method]({...event, born: parent._keyBirth(door, ticket, latency)});
+  };
+  return {object: {_dispatchKeyEvent: send('_dispatchKeyEvent'), _insertText: send('_insertText')}, log};
 }
 
 const key = (object, extra) => object._dispatchKeyEvent({...base, type: 'keydown', ...extra});
@@ -103,12 +117,11 @@ test('keys delivered at 0, 1728 and 1740 ms with the plan at 0, 276 and 490 are 
     await w.advance(t);
     await key(object, {latency: 30, stroke: 's1', at});
   }
-  const lat = log.map(e => e.latency);
-  const births = lat.map((l, i) => delivery[i][0] - l);
+  const births = log.map(e => e.born);
   assert.equal(births[0], -30, 'the first key is born `latency` before its delivery, as today');
   assert.equal(births[1] - births[0], 276, 'the plan, not the delay of the engine');
   assert.equal(births[2] - births[1], 214);
-  assert.deepEqual(lat, [30, 1728 - 246, 1740 - 460]);
+  assert.deepEqual(births, [-30, 246, 460]);
   assert.equal(w.sleeping.length, 0, 'a late event goes out at once');
 });
 
@@ -126,7 +139,7 @@ test('an early event waits for its instant, and a late timer only moves the hand
   await w.advance(117);   // the timer comes 17 ms late
   await second;
   assert.equal(log.length, 2);
-  assert.equal(117 - log[1].latency, 70, 'born where the plan puts it, whatever the timer did');
+  assert.equal(log[1].born, 70, 'born where the plan puts it, whatever the timer did');
 });
 
 test('a stroke that follows never goes back in time: its first event is not born before the last birth of the page', async () => {
@@ -145,11 +158,11 @@ test('a stroke that follows never goes back in time: its first event is not born
   assert.equal(w.sleeping[0].ms, 219);
   await w.advance(1960);
   await next;
-  assert.equal(1960 - log[3].latency, 460, 'held at the last birth');
+  assert.equal(log[3].born, 460, 'held at the last birth');
   await w.advance(2000);
   await key(object, {latency: 30, stroke: 'c', at: 0});   // a normal stroke is born `latency` before its delivery
-  assert.equal(2000 - log[4].latency, 1970);
-  const births = [0, 1728, 1740, 1960, 2000].map((t, i) => t - log[i].latency);
+  assert.equal(log[4].born, 1970);
+  const births = log.map(e => e.born);
   for (let i = 1; i < births.length; i++)
     assert.ok(births[i] >= births[i - 1], 'birth ' + i);
 });
@@ -160,7 +173,7 @@ test('a birth is never in the future, whatever the plan', async () => {
   const first = w.gate.enter({stroke: 'x', at: 0, latency: 0});
   assert.equal(first.mustWait(), false);
   first.release();
-  assert.equal(first.latency(), 0);
+  assert.equal(first.born(), 10);
   // an event of the plan that arrives well before its instant waits for it, and is never born after its delivery
   const early = w.gate.enter({stroke: 'x', at: 300, latency: 0});
   assert.equal(early.mustWait(), true);
@@ -172,7 +185,8 @@ test('a birth is never in the future, whatever the plan', async () => {
   await w.advance(310);
   await waiting;
   early.release();
-  assert.equal(early.latency(), 0);
+  assert.equal(early.born(), 310);
+  assert.ok(early.born() <= w.t, 'never born after its delivery');
 });
 
 test('an event that would wait past the bound goes out at the deadline, born `latency` before it, never left in the future', async () => {
@@ -190,25 +204,36 @@ test('an event that would wait past the bound goes out at the deadline, born `la
   await w.advance(10000);
   await waiting;
   far.release();
-  assert.equal(far.latency(), 30, 'born 30 ms before the deadline: now - latency, not left 50 s ahead');
-  assert.equal(10000 - far.latency(), 9970);
+  assert.equal(far.born(), 9970, 'born 30 ms before the deadline: now - latency, not left 50 s ahead');
+  assert.equal(far.birthToDeclare(30), 9970);
   // the page's order follows the realigned birth: the next event of the stroke is not held for the mistaken one
   const next = w.gate.enter({stroke: 'm', at: 100, latency: 30});
   assert.equal(next.mustWait(), false);
   next.release();
-  assert.equal(next.latency(), 30, 'born at the same birth, never before the previous one');
+  assert.equal(next.born(), 9970, 'born at the same birth, never before the previous one');
 });
 
-test('without stroke and at (a client that waits for the replies) the key is born as before, in the same turn', async () => {
+test('without stroke and at (a client that waits for the replies) the key is born as before, in the task of its command', async () => {
   for (const extra of [{}, {stroke: 's'}, {at: 5}, {stroke: 's', at: 'soon'}, {stroke: 's', at: NaN}]) {
     const w = world();
-    const {object, log} = agent(w);
-    const promise = key(object, {latency: 40, ...extra});
-    assert.deepEqual(log.map(e => e.what + ':' + e.latency), ['keydown:40'], JSON.stringify(extra));
-    await promise;
+    const q = manualTasks();
+    const {object, log} = agent(w, q.Services);
+    w.t = 100;
+    const sent = key(object, {latency: 40, ...extra});
+    await settle();   // the parent's gate lets it through at once, and the content has its task in the queue
+    assert.deepEqual(log, [], 'nothing before the task');
+    q.runOne();   // one task only: the key is delivered in it, with its latency
+    assert.deepEqual(log.map(e => e.what + ':' + e.born), ['keydown:60'], JSON.stringify(extra));
+    assert.equal(q.tasks.length, 0);
+    await sent;
     // insertText too, when nothing before it waits
-    const text = object._insertText({text: 'é'});
+    const text = object._insertText({text: 'é', latency: 25});
+    await settle();
+    assert.deepEqual(log.map(e => e.what), ['keydown'], 'nothing before the task');
+    q.runOne();
     assert.deepEqual(log.map(e => e.what), ['keydown', 'text:é']);
+    assert.equal(log[1].born, 75, 'declared in the task that commits');
+    assert.equal(q.tasks.length, 0);
     await text;
     assert.equal(w.sleeping.length, 0);
   }
@@ -223,7 +248,8 @@ test('the state is per page and holds only the current stroke', () => {
   // another page has its own order: the birth of the first does not hold the second back
   const t = other.enter({stroke: 'two', at: 0, latency: 600});
   w.t = 1010;
-  assert.equal(t.latency(), 610, 'born 600 before its delivery at 1000, read 10 ms later');
+  assert.equal(t.born(), 400, 'born 600 before its delivery at 1000');
+  assert.equal(t.birthToDeclare(600), 400, 'an instant: reading it 10 ms later does not move it');
   // a long run of strokes keeps one, and releases its tickets
   for (let i = 0; i < 1000; i++)
     w.gate.enter({stroke: 's' + i, at: 0, latency: 10}).release();
@@ -255,9 +281,9 @@ test('ORDER: a command that waits is not overtaken by the ones that arrive after
   assert.deepEqual(log.slice(1).map(e => e.t), [200, 200, 200, 200, 200]);
   // born where the plan puts them: 100, 110, 120, and the new stroke not before the last birth (120)
   const key1 = log[1], key2 = log[3], key3 = log[4], stroke2 = log[5];
-  assert.deepEqual([200 - key1.latency, 200 - key2.latency, 200 - key3.latency], [100, 110, 120]);
-  assert.ok(200 - stroke2.latency >= 120, 'a new stroke never goes back in time');
-  assert.equal(log[2].latency, 0, 'the text keeps the stamp of its construction: it declares no latency');
+  assert.deepEqual([key1.born, key2.born, key3.born], [100, 110, 120]);
+  assert.ok(stroke2.born >= 120, 'a new stroke never goes back in time');
+  assert.equal(log[2].born, 0, 'the text keeps the stamp of its construction: it declares no birth');
 });
 
 test('ORDER: the mouse and the wheel of the parent, one gate, one order (the shape of the handlers)', async () => {
@@ -273,7 +299,7 @@ test('ORDER: the mouse and the wheel of the parent, one gate, one order (the sha
     } finally {
       ticket.release();
     }
-    log.push({label, t: w.t, latency: ticket.tagged ? ticket.latency() : null});
+    log.push({label, t: w.t, born: ticket.born()});
   }
   await command('move0', {stroke: 'm', at: 0, latency: 0});
   const slow = () => new Promise(resolve => w.sleeping.push({ms: 0, resolve, due: w.t + 30}));
@@ -287,8 +313,8 @@ test('ORDER: the mouse and the wheel of the parent, one gate, one order (the sha
   await w.advance(200);
   await Promise.all([a, b, c, d, e]);
   assert.deepEqual(log.map(x => x.label), ['move0', 'move1', 'move2', 'wheel', 'plain', 'slowest']);
-  assert.deepEqual(log.slice(1, 4).map(x => 200 - x.latency), [100, 110, 120], 'increasing births');
-  assert.equal(log[4].latency, null);
+  assert.deepEqual(log.slice(1, 4).map(x => x.born), [100, 110, 120], 'increasing births');
+  assert.equal(log[4].born, null);
 });
 
 test('ORDER: a command that fails before its gate does not hold the ones after it', async () => {
@@ -320,7 +346,7 @@ test('after a stall, five events of one stroke that arrive together in a burst g
   const all = plan.map((at, i) => (i % 2 ? up : key)(object, {latency: 30, stroke: 'burst', at}));
   await settle();
   assert.equal(log.length, 1, 'the first goes out at once');
-  assert.equal(log[0].latency, 30);
+  assert.equal(log[0].born, 1670);
   for (const [i, t] of [[1, 1800], [2, 1900], [3, 2000], [4, 2100]]) {
     await w.advance(t - 1);
     assert.equal(log.length, i, 'not before its time (' + t + ')');
@@ -329,7 +355,7 @@ test('after a stall, five events of one stroke that arrive together in a burst g
   }
   await Promise.all(all);
   assert.deepEqual(log.map(e => e.t), [1700, 1800, 1900, 2000, 2100]);
-  assert.deepEqual(log.map(e => e.t - e.latency), plan.map(at => 1670 + at), 'births = anchor + at');
+  assert.deepEqual(log.map(e => e.born), plan.map(at => 1670 + at), 'births = anchor + at');
   assert.deepEqual(log.map(e => e.what), ['keydown', 'keyup', 'keydown', 'keyup', 'keydown']);
 });
 
@@ -338,9 +364,16 @@ test('after a stall, five events of one stroke that arrive together in a burst g
 test('every input command enters the gate of its page before its first await, and releases its ticket in a finally', () => {
   const agentCode = strip(read('content/PageAgent.js'));
   const handler = strip(read('protocol/PageHandler.js'));
+  // a key and a text have no gate in the content process: the one gate of a page, the one order, is the parent's
+  assert.doesNotMatch(agentCode, /StrokeBirth|_inputGate/, 'the content decides no birth');
+  // and their handlers await the parent's gate first of all (the key's after the drag branch, which returns)
+  const keyHandler = bodyOf(handler, "async ['Page.dispatchKeyEvent'](");
+  for (const [name, body] of [['key', keyHandler.slice(keyHandler.indexOf('return;'))],
+                              ['insertText', bodyOf(handler, "async ['Page.insertText'](")]]) {
+    const gate = body.indexOf('await this._passInputGate(');
+    assert.ok(gate > 0 && gate === body.indexOf('await '), name + ': the gate is the first await');
+  }
   const bodies = [
-    ['key', bodyOf(agentCode, 'async _dispatchKeyEvent(')],
-    ['insertText', bodyOf(agentCode, 'async _insertText(')],
     ['mouse command', bodyOf(handler, "async ['Page.dispatchMouseEvent'](")],
     ['wheel command', bodyOf(handler, "async ['Page.dispatchWheelEvent'](")],
     ['parent gate for key and text', bodyOf(handler, 'async _passInputGate(')],
@@ -355,17 +388,24 @@ test('every input command enters the gate of its page before its first await, an
   // the parts of the mouse and the wheel that pass the gate after their own round trips release there, before they hand over
   for (const header of ['async _dispatchMouseEvent(', 'async _dispatchWheelEvent(']) {
     const body = bodyOf(handler, header);
-    // the release of a click holds its ticket for the press it ends (_holdReleaseForItsPress), between the gate and the release
+    // the release of a click holds its ticket for the press it ends (_holdReleaseForItsPress, with the record the press made on arrival), between the gate and the release;
+    // both read the geometry of the page (_pagePixels) once the event is born, while the ticket is still held, and release in the finally
     const gate = header.includes('Mouse')
-      ? /try \{\s*if \(ticket\.mustWait\(\)\)\s*await ticket\.due\(\);\s*if \(type === 'mouseup'\)\s*await this\._holdReleaseForItsPress\(\);\s*\} finally \{\s*ticket\.release\(\);\s*\}/
-      : /try \{\s*if \(ticket\.mustWait\(\)\)\s*await ticket\.due\(\);\s*\} finally \{\s*ticket\.release\(\);\s*\}/;
+      ? /try \{\s*if \(ticket\.mustWait\(\)\)\s*await ticket\.due\(\);\s*if \(type === 'mouseup'\)\s*await this\._holdReleaseForItsPress\(press\);\s*page = await this\._pagePixels\(\);\s*\} finally \{\s*ticket\.release\(\);\s*\}/
+      : /try \{\s*if \(ticket\.mustWait\(\)\)\s*await ticket\.due\(\);\s*page = await this\._pagePixels\(\);\s*\} finally \{\s*ticket\.release\(\);\s*\}/;
     assert.match(body, gate, header);
     assert.ok(body.indexOf('ticket.release()') < body.indexOf('activateAndRun'), header + ': released before the hand-over');
-    assert.match(body, /ticket\.tagged \? ticket\.latency\(\) : \(latency \|\| 0\)/, header + ' declares at the hand-over');
+    assert.match(body, /ticket\.birthToDeclare\(latency\)/, header + ' declares the instant of the birth at the hand-over');
+    assert.doesNotMatch(body, /latency\s*\|\|\s*0/, header + ' declares no distance from now');
   }
+  // the ticket of the mouse command is released in the finally that covers all its work (the landing it arms and the part that passes the gate), not before it
+  const mouseCommand = bodyOf(handler, "async ['Page.dispatchMouseEvent'](");
+  assert.ok(mouseCommand.indexOf('this._dispatchMouseEvent(') > 0 && mouseCommand.indexOf('this._dispatchMouseEvent(') < mouseCommand.lastIndexOf('ticket.release()'), 'the mouse command releases its ticket after all its work');
   // a key and a text commanded to the parent take their place after the mouse and the wheel that wait
-  assert.match(bodyOf(handler, "async ['Page.dispatchKeyEvent']("), /await this\._passInputGate\(\);/);
-  assert.match(bodyOf(handler, "async ['Page.insertText']("), /await this\._passInputGate\(\);/);
+  // a key enters with its stroke, and the instant of that stroke is what says who receives its release
+  assert.match(bodyOf(handler, "async ['Page.dispatchKeyEvent']("), /const ticket = await this\._passInputGate\(\{stroke, at, latency\}\);\s*const instant = ticket\.born\(\);/);
+  assert.match(bodyOf(handler, 'async _passInputGate('), /const ticket = this\._inputGate\(\)\.enter\(options\);[\s\S]*return ticket;/);
+  assert.match(bodyOf(handler, "async ['Page.insertText']("), /const ticket = await this\._passInputGate\(\{stroke, at, latency\}\);/);
 });
 
 test('the commands carry stroke and at, optional, to the code that delivers them', () => {
@@ -378,7 +418,8 @@ test('the commands carry stroke and at, optional, to the code that delivers them
     assert.match(text, /at: t\.Optional\(t\.Number\)/, command);
   }
   const handler = strip(read('protocol/PageHandler.js'));
-  assert.match(bodyOf(handler, "async ['Page.dispatchKeyEvent']("), /latency, stroke, at\}\) \{[\s\S]*\{type, keyCode, code, key, repeat, location, text, latency, stroke, at\}\)\);/);
+  // a key's plan goes to the parent's gate, and the content takes the birth that was decided there
+  assert.match(bodyOf(handler, "async ['Page.dispatchKeyEvent']("), /latency, stroke, at\}\) \{[\s\S]*await this\._passInputGate\(\{stroke, at, latency\}\);[\s\S]*\{type, keyCode, code, key, repeat, location, text, born\}\)\);/);
   assert.match(bodyOf(handler, "async ['Page.dispatchWheelEvent']("), /latency, stroke, at\}\) \{[\s\S]*enter\(\{stroke, at, latency\}\)/);
   assert.match(bodyOf(handler, "async ['Page.dispatchMouseEvent']("), /enter\(options\)/);
   assert.match(read('moz.build'), /"StrokeBirth\.js",/);

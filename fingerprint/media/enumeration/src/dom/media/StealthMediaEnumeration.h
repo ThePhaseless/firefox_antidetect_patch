@@ -16,44 +16,35 @@
 
 namespace mozilla {
 
-// Stealthfox [B300]: what the declared enumeration did, from inside the
-// engine, for a test that must not depend on the load of the machine it runs
-// on: the declared wait it dispatched, and whether the host's speakers were
-// asked. MOZ_LOG=StealthMediaEnumeration:4.
+// What the declared enumeration did, from inside the engine, for a test that
+// must not depend on the load of the machine it runs on: the declared wait it
+// dispatched, and whether the host's devices and speakers were asked.
+// MOZ_LOG=StealthMediaEnumeration:4.
 inline LazyLogModule gStealthMediaEnumerationLog("StealthMediaEnumeration");
 
-// Stealthfox [B300]: with the enumeration declared, the speakers are not
-// asked of the host, for the list or for correlating a camera's groupId. They
-// were the only part of an enumeration with fake cameras and microphones that
-// went to the machine, through its audio stack, and its time was the host's:
-// measured on Windows 250-350 ms on the first enumeration, on a host without
-// audio 15-40.
-inline bool StealthHostSpeakersMayBeAsked() {
-  return StaticPrefs::zoom_stealth_media_enumeration_ms() == 0;
-}
-
-// Stealthfox [B300]: whether the host's speakers are enumerated. The one place
-// that decides it, for the three that asked the flag directly. Takes the flag
-// as a bool so this file never names MediaManager's private EnumerationFlag:
-// the caller evaluates it inside MediaManager.
-inline bool StealthHostSpeakersRequested(bool aEnumerateAudioOutputs) {
-  const bool asked = aEnumerateAudioOutputs && StealthHostSpeakersMayBeAsked();
-  if (aEnumerateAudioOutputs) {
-    MOZ_LOG(gStealthMediaEnumerationLog, LogLevel::Info,
-            ("host speakers asked: %s", asked ? "yes" : "no"));
-  }
+// With the enumeration declared (zoom.stealth.media.enumeration_ms != 0) the
+// WebRTC backend asks the host for nothing: cameras and microphones of a
+// declared session are fake ones and there are no fake speakers, so the
+// backend's device listeners and its speaker list would be the only parts of an
+// enumeration that reach the machine, at the machine's own speed.
+// Each guard logs its own answer, so that the test sees that the guard is there
+// and not only that the host was not asked elsewhere.
+inline bool StealthHostMayBeAsked(const char* aWhat) {
+  const bool asked = StaticPrefs::zoom_stealth_media_enumeration_ms() == 0;
+  MOZ_LOG(gStealthMediaEnumerationLog, LogLevel::Info,
+          ("host %s asked: %s", aWhat, asked ? "yes" : "no"));
   return asked;
 }
 
-// Stealthfox [B300]: the groupId correlation of a camera with the speakers
-// (MediaManager::EnumerateRawDevices) runs when Mozilla's own condition holds
-// (aSameBackend: the video backend is the real one) and the host's speakers
-// may be asked.
-inline bool StealthHostSpeakersForCorrelation(bool aSameBackend) {
-  return aSameBackend && StealthHostSpeakersMayBeAsked();
+inline bool StealthHostDevicesMayBeAsked() {
+  return StealthHostMayBeAsked("devices");
 }
 
-// Stealthfox [B300]: the resolve callback of MediaManager::GetPhysicalDevices,
+inline bool StealthHostSpeakersMayBeAsked() {
+  return StealthHostMayBeAsked("speakers");
+}
+
+// The resolve callback of MediaManager::GetPhysicalDevices,
 // as a declared enumeration runs it. It is the callback Mozilla passes to
 // Then, unchanged, held inside this one, which has the same operator() (the
 // parameter type is spelled out because MozPromise::Then takes the address of

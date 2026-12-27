@@ -41,6 +41,7 @@ const { PageHandler } = load('protocol/PageHandler.js', scope(), ['PageHandler']
 function pageHandler() {
   const events = [];
   const handler = Object.create(PageHandler.prototype);
+  handler._repliesHeld = new Set();
   handler._workersNotToldYet = new Map();
   handler._restoreBeingSaid = false;
   handler._session = { emitEvent: (name, payload) => events.push([name, JSON.parse(JSON.stringify(payload))]) };
@@ -51,7 +52,7 @@ function pageHandler() {
   handler._heldBackFrames = new Map();
   handler._frameNavigations = { forget() {} };
   handler._frameEventsBeforeFrame = new Map();
-  handler._eventsAfterName = new Map();
+  handler.said = new Map();
   handler._contextFrame = new Map();
   handler._contextsOfFrame = new Map();
   handler._workers = new Map();
@@ -372,7 +373,7 @@ function namedPage({ ownRoot = true, answer }) {
   const { handler, events } = pageHandler();
   const asked = [];
   const browsingContext = { id: 7 };
-  handler._pageTarget = { frameIdToBrowsingContext: frameId => (frameId === 'subframe-7' ? browsingContext : undefined) };
+  handler._pageTarget = { nameSaidByTheEmbedder: id => handler.said.get(id) || '', frameIdToBrowsingContext: frameId => (frameId === 'subframe-7' ? browsingContext : undefined) };
   handler._contentChannel = { frameRootOf: bc => (ownRoot ? bc.id : 1) };
   handler._contentPage = { send: (method, params) => { asked.push([method, params]); return answer(); } };
   handler._pageNetwork = { onMainFrameNavigationCommitted() {} };
@@ -383,54 +384,45 @@ function namedPage({ ownRoot = true, answer }) {
   return { handler, events, asked };
 }
 
-test('the commit of a frame that is the root of its process waits for the name its embedder gives, and what follows waits behind it', async () => {
-  let reply;
-  const { handler, events, asked } = namedPage({ answer: () => new Promise(resolve => { reply = resolve; }) });
+test('the commit of a frame that is the root of its process carries the name its embedder said, at once', () => {
+  const { handler, events, asked } = namedPage({ answer: () => new Promise(() => {}) });
+  handler.said.set(7, 'pay');
   handler._onNavigationCommitted({ frameId: 'subframe-7', navigationId: 'nav-1', url: 'https://b.test/', name: '' });
   handler._emitFrameKeyed('Page.eventFired', { frameId: 'subframe-7', name: 'load' }, 'subframe-7');
-  assert.deepEqual(JSON.parse(JSON.stringify(asked)), [['frameName', { childFrameId: 'subframe-7' }]], 'the embedder is asked for the name of the child');
-  assert.deepEqual(events, [], 'nothing of the frame leaves while the name is awaited');
-  reply({ name: 'pay' });
-  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(asked, [], 'nothing is asked of the embedder');
   assert.deepEqual(events.map(([name, payload]) => [name, payload.name]), [
     ['Page.navigationCommitted', 'pay'],
     ['Page.eventFired', 'load'],
   ], 'the commit carries the name and comes first');
 });
 
-test('a frame that is not the root of its process, or that has a name already, is committed at once', () => {
-  let { handler, events, asked } = namedPage({ ownRoot: false, answer: () => Promise.resolve({ name: 'x' }) });
+test('a frame that is not the root of its process, or that has a name already, is committed with the name it says', () => {
+  let { handler, events } = namedPage({ ownRoot: false, answer: () => Promise.resolve() });
+  handler.said.set(7, 'other');
   handler._onNavigationCommitted({ frameId: 'subframe-7', navigationId: 'nav-1', url: 'https://b.test/', name: '' });
-  assert.deepEqual(events.map(([name]) => name), ['Page.navigationCommitted']);
-  assert.deepEqual(asked, []);
-  ({ handler, events, asked } = namedPage({ answer: () => Promise.resolve({ name: 'x' }) }));
+  assert.deepEqual(events.map(([name, payload]) => [name, payload.name]), [['Page.navigationCommitted', '']]);
+  ({ handler, events } = namedPage({ answer: () => Promise.resolve() }));
+  handler.said.set(7, 'other');
   handler._onNavigationCommitted({ frameId: 'subframe-7', navigationId: 'nav-1', url: 'https://b.test/', name: 'given' });
   assert.deepEqual(events.map(([name, payload]) => [name, payload.name]), [['Page.navigationCommitted', 'given']]);
-  assert.deepEqual(asked, []);
 });
 
-test('an embedder that cannot say the name leaves the commit with the name it had', async () => {
-  const { handler, events } = namedPage({ answer: () => Promise.reject(new Error('Frame has been detached')) });
+test('a frame nobody named keeps the name it had', () => {
+  const { handler, events } = namedPage({ answer: () => Promise.resolve() });
   handler._onNavigationCommitted({ frameId: 'subframe-7', navigationId: 'nav-1', url: 'https://b.test/', name: '' });
-  await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(events.map(([name, payload]) => [name, payload.name]), [['Page.navigationCommitted', '']]);
 });
 
-// test_nested_parent_chain (strategy 1): a frame in another process, whose commit waits for the name of its <iframe>, has a
-// frame of its own that attaches in the meantime. The navigation of the parent is no longer in flight (the registry
-// committed it) but the client has not been told: told now, the frame is dropped by the commit that follows, and the
-// client keeps a stale, unnamed Frame in the parent's child list (payment.child_frames == [Frame(url=''), widget]).
-test('a frame that attaches while the commit of its parent waits for the name of the parent is told after the commit', async () => {
-  let reply;
-  const { handler, events } = namedPage({ answer: () => new Promise(resolve => { reply = resolve; }) });
+// test_nested_parent_chain (strategy 1): a frame in another process has a frame of its own that attaches after the
+// commit of the parent: it is told after the commit, never before it (a frame told first is dropped by the commit).
+test('a frame that attaches after the commit of its parent is told after the commit', () => {
+  const { handler, events } = namedPage({ answer: () => Promise.resolve() });
   handler._frameNavigations = { forget() {}, onCommitNamed() {}, pendingNavigationId: () => undefined };   // the registry has committed it
+  handler.said.set(7, 'pay');
   handler._onNavigationCommitted({ frameId: 'subframe-7', navigationId: 'nav-1', url: 'https://b.test/', name: '' });
   handler._onFrameSeenByTheParent({ frameId: 'subframe-8', parentFrameId: 'subframe-7' });
-  assert.deepEqual(events, [], 'nothing leaves while the name is awaited: not the commit, and not the frame below it');
-  reply({ name: 'pay' });
-  await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(events.map(([name, payload]) => [name, payload.frameId]), [
     ['Page.navigationCommitted', 'subframe-7'],
     ['Page.frameAttached', 'subframe-8'],
-  ], 'the commit first, then the frame that attached meanwhile');
+  ]);
 });

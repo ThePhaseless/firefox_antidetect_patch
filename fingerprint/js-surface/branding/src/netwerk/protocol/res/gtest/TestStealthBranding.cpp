@@ -68,7 +68,7 @@ struct EngineOn {
 // back after the test.
 struct BrandingDirectory {
   explicit BrandingDirectory(const nsACString& aBase)
-      : mHadOne(StealthBrandingRecordedDirectory(mPrevious)) {
+      : mHadOne(StealthBrandingRecordedDirectoryForTests(mPrevious)) {
     Register(aBase);
   }
   ~BrandingDirectory() {

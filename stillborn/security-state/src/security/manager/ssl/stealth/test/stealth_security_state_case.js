@@ -51,8 +51,9 @@
 //                reported (the runner runs it on an empty profile and on a profile with a ready state).
 //   no_import    the prefs name the files but generate is not set (a normal launch): the
 //                component does nothing, cert_storage holds nothing.
-//   never_asked  with all three files declared, generating asks the network for nothing (no http
-//                channel, no Remote Settings module loaded) and the module has no code that could.
+//   never_asked  with all three files declared and the data fresh, neither a normal launch (a
+//                poll of Remote Settings included) nor generating opens an http channel or loads a
+//                Remote Settings module.
 //   category     profile-after-change names the component.
 //   poller       RemoteSecuritySettings.init() (the hook asks StealthSecurityState.ownsSync()) leaves
 //                OneCRLBlocklistClient, IntermediatePreloadsClient and CRLiteFiltersClient null; the
@@ -74,6 +75,7 @@
 const CONTRACT = "@mozilla.org/psm/stealth-security-state;1";
 const CATEGORY_ENTRY = "StealthSecurityState";
 const PREF_GENERATE = "zoom.stealth.securitystate.generate";
+const PREF_GENERATED_AT = "zoom.stealth.securitystate.generated_at";
 const PREF_INTERMEDIATES = "zoom.stealth.intermediates.file";
 const PREF_ONECRL = "zoom.stealth.onecrl.file";
 const PREF_CRLITE = "zoom.stealth.crlite.file";
@@ -85,9 +87,6 @@ const PROBE_BUCKET = "stealth-probe";
 const PROBE_COLLECTION = "stealth-poller-probe";
 const CRLITE_CHECK_TIME = new Date("2020-01-01T00:00:00Z").getTime() / 1000;
 
-const { NetUtil } = ChromeUtils.importESModule(
-  "resource://gre/modules/NetUtil.sys.mjs"
-);
 
 const env = name => Services.env.get(name);
 
@@ -652,10 +651,12 @@ async function caseNoImport(fixture) {
   ]);
 }
 
-// Asks nothing of the network: with the three files declared, generating opens no
-// http channel while the data are written and for a while after, the Remote Settings
-// modules (the only code that could ask for these collections) are not loaded, and the
-// module's own source has nothing that opens a channel.
+// Asks nothing of the network while the data are fresh: with the three files
+// declared, neither a normal launch whose data are six days old (ownsSync() and a
+// poll of Remote Settings) nor the generation opens an http channel, and the Remote
+// Settings modules (the only code that could ask for these collections) stay
+// unloaded. What happens from the seventh day is run, to the second, in
+// juggler/tests/the_security_state_is_handed_back_to_remote_settings_after_seven_days.test.mjs.
 async function caseNeverAsked(fixture) {
   const requests = [];
   const topics = ["http-on-opening-request", "http-on-modify-request", "http-on-before-connect"];
@@ -671,14 +672,28 @@ async function caseNeverAsked(fixture) {
   for (const topic of topics) {
     Services.obs.addObserver(observer, topic);
   }
+  const { setTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+  const { StealthSecurityState } = stateModule();
+  // A normal launch first: once generate has run the engine stays offline.
+  setPrefs(filesPrefs(fixture, { [PREF_GENERATE]: "" }));
+  Services.prefs.setIntPref(PREF_GENERATED_AT, Math.floor(Date.now() / 1000) - 6 * 24 * 60 * 60);
+  const owned = StealthSecurityState.ownsSync();
+  Services.obs.notifyObservers(null, "remote-settings:changes-poll-start");
+  Services.obs.notifyObservers(null, "remote-settings:changes-poll-end");
+  // The observers ran inside the calls above: a poll that found the data stale left in _caching the promise that ends in the hand-back.
+  const watched = StealthSecurityState._watching === true && "_caching" in StealthSecurityState;
+  if ((await settlesWithin(Promise.resolve(StealthSecurityState._caching), 60000)) === "pending") {
+    throw new Error("stuck: waiting for the cache of the intermediates that the poll started");
+  }
+  const stillOwned = StealthSecurityState.ownsSync();
+  Services.prefs.clearUserPref(PREF_GENERATED_AT);
   setPrefs(filesPrefs(fixture));
-  const status = await stateModule().StealthSecurityState.run();
+  const status = await StealthSecurityState.run();
   const result = JSON.parse(await IOUtils.readUTF8(resultFile()));
   const certdb = prepareCertDb(fixture, { crlite: true, own: ["mid_a"] });
   await verifyCRLiteLeaf(certdb, fixture, "revoked");
   await verifyOwnLeaf(certdb, fixture, "leaf_a");
   // A request made late (a timer, an idle callback) is still a request.
-  const { setTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
   await new Promise(resolve => setTimeout(resolve, 1500));
   for (const topic of topics) {
     Services.obs.removeObserver(observer, topic);
@@ -689,43 +704,15 @@ async function caseNeverAsked(fixture) {
     "resource://services-settings/Utils.sys.mjs",
     "resource://gre/modules/psm/RemoteSecuritySettings.sys.mjs",
   ].filter(url => Cu.isESModuleLoaded(url));
-  // The module's source, through the engine's own channel for resource: URLs.
-  const channel = NetUtil.newChannel({
-    uri: moduleUrl(),
-    loadUsingSystemPrincipal: true,
-  });
-  const stream = channel.open();
-  let source = "";
-  try {
-    source = NetUtil.readInputStreamToString(stream, stream.available());
-  } finally {
-    stream.close();
-  }
-  const code = source
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .split("\n")
-    .filter(line => !line.trimStart().startsWith("//"))
-    .join("\n");
-  const asks = [
-    /services-settings/,
-    /RemoteSettings\b/,
-    /RemoteSecuritySettings/,
-    /\bfetch\s*\(/,
-    /XMLHttpRequest/,
-    /newChannel/,
-    /ServiceRequest/,
-    /https?:/,
-  ].filter(re => re.test(code)).map(String);
   return {
-    ok: status === 0 && result.ok && !requests.length && !loaded.length && !asks.length && source.length > 0,
+    ok: owned && watched && stillOwned && status === 0 && result.ok && !requests.length && !loaded.length,
     detail:
-      "generate exit " + status +
+      "sync owned with six days old data: " + owned + ", after a poll: " + stillOwned +
+      "; generate exit " + status +
       "; http channels opened: " + (requests.length ? requests.join(", ") : "none") +
-      "; Remote Settings modules loaded: " + (loaded.length ? loaded.join(", ") : "none") +
-      "; code in the module that could ask: " + (asks.length ? asks.join(", ") : "none"),
+      "; Remote Settings modules loaded: " + (loaded.length ? loaded.join(", ") : "none"),
     requests,
     loaded,
-    asks,
   };
 }
 

@@ -1,17 +1,17 @@
 // Page.scrollIntoViewIfNeeded, loaded the way the content process loads
 // PageAgent.js, on a node as far as the command reads it.
 //
-// The command, declared in Protocol.js, failed on every node with "Node does
-// not have a layout object": the handler called
-// Element.scrollRectIntoViewIfNeeded, a method upstream adds to Element's
-// binding and this tree does not (B184). Measured on the shipped binary at four
-// positions, including an element already in view. The clients rebuilt the
-// scroll on their side, in a script injected into the page
-// (invisible_core InjectedScript.scroll_into_view), and dropped `rect`.
+// Whether the node is already in full view, and what has to scroll for it to
+// be, is Gecko's own answer (PresShell::ScrollFrameIntoView, through the
+// chrome-only component in juggler/scroll): it walks every box that clips the
+// node, the containers that scroll as well as the viewports. The command only
+// says which node and which rect of it, in client coordinates. It asks the
+// engine every time and decides nothing itself: a decision made here from the
+// viewports alone left a node hidden by a scrolling container where it was,
+// and a click on it ran out of time.
 //
-// The engine now answers it with the page's own scrollIntoView, reached through
-// the Xray: only when the node (or the rect asked for, in the node's box) is
-// not in full view in its frame and every frame above, centred, as upstream.
+// What the engine then does to the page is what a page sees, and is measured
+// from a page in the client's end-to-end tests.
 //
 // Run: node --test juggler/tests/*.test.mjs
 
@@ -31,81 +31,79 @@ function load(file, scope, names) {
   return scope.__names;
 }
 
+const asked = [];
+const engine = {
+  scrollIntoViewIfNeeded(element, hasRect, x, y, width, height) {
+    asked.push({ element, hasRect, rect: [x, y, width, height] });
+  },
+};
+
 class Helper {}
 const { PageAgent } = load('content/PageAgent.js', {
   Components: { interfaces: {}, results: {}, utils: {} },
-  Cc: new Proxy({}, { get: () => ({ getService: () => ({}) }) }),
+  Cc: new Proxy({}, { get: () => ({ getService: () => engine }) }),
   ChromeUtils: { importESModule: () => ({ Helper, NetUtil: {}, setTimeout }) },
   dump: () => {},
 }, ['PageAgent']);
 
-// A window 800x600 whose page scrolls, and one element in it at `box`.
-function page(box, { rendered = true } = {}) {
-  const scrolls = [];
-  const win = {
-    innerWidth: 815, innerHeight: 600,   // a 15px vertical scrollbar
-    document: { documentElement: { clientWidth: 800, clientHeight: 600 } },
-    scrollBy(opts) {
-      scrolls.push(['scrollBy', opts]);
-      box = { ...box, top: box.top - opts.top, bottom: box.bottom - opts.top,
-              left: box.left - opts.left, right: box.right - opts.left };
-    },
+const BOX = { top: 3000, bottom: 3040, left: 10, right: 200, x: 10, y: 3000, width: 190, height: 40 };
+
+function element({ rendered = true, connected = true } = {}) {
+  return {
+    nodeType: 1, isConnected: connected,
+    getClientRects: () => rendered ? [BOX] : [],
+    getBoundingClientRect: () => BOX,
+    scrollIntoView() { throw new Error('the page is scrolled by the engine component'); },
   };
-  win.top = win;
-  const el = {
-    nodeType: 1, isConnected: true, ownerDocument: { defaultView: win },
-    getClientRects: () => rendered ? [box] : [],
-    getBoundingClientRect: () => box,
-    scrollIntoView(opts) {
-      scrolls.push(['scrollIntoView', opts]);
-      const h = box.bottom - box.top, w = box.right - box.left;
-      const top = 300 - h / 2, left = 400 - w / 2;
-      box = { top, bottom: top + h, left, right: left + w };
-    },
-  };
-  const agent = Object.create(PageAgent.prototype);
-  agent._frameTree = { frame: () => ({ unsafeObject: () => el }) };
-  const scroll = rect => agent._scrollIntoViewIfNeeded({ objectId: 'o', frameId: 'f', rect });
-  return { scroll, scrolls, box: () => box };
 }
 
-test('an element in full view is left where it is', async () => {
-  const p = page({ top: 100, bottom: 140, left: 10, right: 200 });
-  await p.scroll();
-  assert.deepEqual(p.scrolls, []);
+function command(node) {
+  asked.length = 0;
+  const agent = Object.create(PageAgent.prototype);
+  agent._frameTree = { frame: () => ({ unsafeObject: () => node }) };
+  return rect => agent._scrollIntoViewIfNeeded({ objectId: 'o', frameId: 'f', rect });
+}
+
+test('without a rect the engine is asked for the element as a whole', async () => {
+  const el = element();
+  await command(el)();
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].element, el);
+  assert.equal(asked[0].hasRect, false);
 });
 
-test('an element below the fold is brought to the centre with the native method', async () => {
-  const p = page({ top: 3000, bottom: 3040, left: 10, right: 200 });
-  await p.scroll();
-  // Compared as JSON: the options object comes from the module's own realm.
-  assert.equal(JSON.stringify(p.scrolls),
-               JSON.stringify([['scrollIntoView', { block: 'center', inline: 'center', behavior: 'instant' }]]));
-  assert.equal(p.box().top, 280);
+test('a point is a rect of size 0 in the box of the node', async () => {
+  const el = element();
+  await command(el)({ x: 95, y: 20, width: 0, height: 0 });
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].hasRect, true);
+  assert.deepEqual(asked[0].rect, [105, 3020, 0, 0]);
 });
 
-test('an element half under the scrollbar is not in full view', async () => {
-  const p = page({ top: 100, bottom: 140, left: 700, right: 810 });
-  await p.scroll();
-  assert.equal(p.scrolls.length, 1);
+test('a text node is asked for as its box inside its parent', async () => {
+  const parent = element();
+  const text = {
+    nodeType: 3, isConnected: true, parentElement: parent,
+    ownerDocument: {
+      createRange: () => ({
+        selectNode() {},
+        getClientRects: () => [BOX],
+        getBoundingClientRect: () => BOX,
+      }),
+    },
+  };
+  await command(text)();
+  assert.equal(asked[0].element, parent);
+  assert.equal(asked[0].hasRect, true);
+  assert.deepEqual(asked[0].rect, [10, 3000, 190, 40]);
 });
 
-test('a rect in view inside an element that is not is left where it is', async () => {
-  const p = page({ top: -500, bottom: 1500, left: 0, right: 400 });
-  await p.scroll({ x: 10, y: 600, width: 0, height: 0 });
-  assert.deepEqual(p.scrolls, []);
+test('a node with no layout says so and the engine is not asked', async () => {
+  await assert.rejects(command(element({ rendered: false }))(), /Node does not have a layout object/);
+  assert.equal(asked.length, 0);
 });
 
-test('a rect out of view in an element taller than the viewport is centred', async () => {
-  const p = page({ top: 3000, bottom: 6000, left: 0, right: 400 });
-  await p.scroll({ x: 10, y: 2900, width: 0, height: 0 });
-  assert.equal(p.scrolls[0][0], 'scrollIntoView');
-  assert.equal(p.scrolls[1][0], 'scrollBy');
-  const b = p.box();
-  assert.equal(b.top + 2900, 300);
-});
-
-test('a node with no layout says so', async () => {
-  const p = page({ top: 0, bottom: 0, left: 0, right: 0 }, { rendered: false });
-  await assert.rejects(p.scroll(), /Node does not have a layout object/);
+test('a detached node says so and the engine is not asked', async () => {
+  await assert.rejects(command(element({ connected: false }))(), /Node is detached from document/);
+  assert.equal(asked.length, 0);
 });

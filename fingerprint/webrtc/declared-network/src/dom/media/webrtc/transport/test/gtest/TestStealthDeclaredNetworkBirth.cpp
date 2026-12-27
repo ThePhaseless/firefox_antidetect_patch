@@ -9,10 +9,10 @@
 // however the hooks that reach them are written.
 //
 //   R2  the default address of a family (nr_ice_set_local_addresses with ONLY_DEFAULT_ADDRS) is the declared address of
-//       that family, and no socket is made to find it: the route probe of Mozilla (a UDP socket connected to a public
-//       address, then getsockname) is never run. The context's socket factory counts what is asked of it; a control
-//       asks it directly, so a count of zero is a count that works. The three ways nr_ice_get_default_local_address is
-//       called are fixed: with a target (the family of the page's server, which a machine declared without IPv6 does
+//       that family (for IPv6, the address of the exit that took the place of the placeholder), and no socket is made to
+//       find it: the route probe of Mozilla (a UDP socket connected to a public address, then getsockname) is never run.
+//       The context's socket factory counts what is asked of it; a control asks it directly, so a count of zero is a
+//       count that works. The three ways nr_ice_get_default_local_address is called are fixed: with a target (the family of the page's server, which a machine declared without IPv6 does
 //       not have: it asks for the family it has) and the two without one (IPv4 and IPv6, each as asked: a request for
 //       IPv6 on a machine without IPv6 has no answer, never the IPv4 address).
 //   .local  the parent's mDNS responder, started on the loopback as the parent starts it (nr_stealth_mdns_interfaces), answers a
@@ -33,6 +33,7 @@
 
 // nICEr is C++: its headers are not wrapped in extern "C".
 // clang-format off
+#include "nr_stealth_nicer_config.h"
 #include <csi_platform.h>
 #include "nr_api.h"
 #include "registry.h"
@@ -50,6 +51,7 @@
 #include "nricectx.h"
 #include "mozilla/RefPtr.h"
 #include "nss.h"
+#include "mozilla/SpinEventLoopUntil.h"
 #include "mozilla/SyncRunnable.h"
 #include "nsCOMPtr.h"
 #include "nsIEventTarget.h"
@@ -65,8 +67,6 @@
 
 namespace mozilla {
 namespace {
-
-const uint8_t kIid[8] = {0x1c, 0x5a, 0x37, 0x90, 0xe2, 0x4b, 0x08, 0xd1};
 
 // Runs aFn on the socket transport thread and returns when it has run.
 template <typename F>
@@ -124,10 +124,10 @@ int CountedCreateSocket(void* aObj, nr_transport_addr*, nr_socket**) {
 int CountedDestroy(void**) { return 0; }
 nr_socket_factory_vtbl sCountingFactory = {CountedCreateSocket, CountedDestroy};
 
-const char kDual[] = "v4=192.168.1.23;v6=1;p6=2a01:e0a:1f2:3450::/64";
-const char kV4Only[] = "v4=192.168.1.23;v6=0;p6=";
+const char kDual[] = "v4=192.168.1.23;v6=1";
+const char kV4Only[] = "v4=192.168.1.23;v6=0";
 const char kV4[] = "192.168.1.23";
-const char kV6[] = "2a01:e0a:1f2:3450:1c5a:3790:e24b:8d1";  // the prefix and kIid
+const char kV6[] = "2a01:e0a:1f2:3450:1c5a:3790:e24b:8d1";  // the address the exit gave (the placeholder's place)
 
 struct DefaultAddresses {
   int mStatus = -1;
@@ -164,7 +164,15 @@ DefaultAddresses GatherTheDefaultAddresses(const char* aDecl, const char* aTarge
   nr_local_addr declared[4];
   memset(declared, 0, sizeof(declared));
   int count = 0;
-  EXPECT_EQ(0, nr_stealth_parse_network(aDecl, kIid, declared, 4, &count));
+  EXPECT_EQ(0, nr_stealth_parse_network(aDecl, declared, 4, &count));
+  // The list the context gathers on has the address of the exit where the declaration has its placeholder (the substitution is
+  // the guard's, TestStealthExitReflex.cpp): this test is about the default address a list gives, so it is given that list.
+  for (int i = 0; i < count; ++i) {
+    if (nr_stealth_addr_is_wildcard_ip(&declared[i].addr)) {
+      nr_transport_addr exitAddr = UdpAddr(kV6, 0);
+      EXPECT_EQ(0, nr_transport_addr_copy_keep_ifname(&declared[i].addr, &exitAddr));
+    }
+  }
 
   out.mStatus = nr_ice_set_local_addresses(ctx, declared, count);
   out.mSocketsAsked = counter;
@@ -296,6 +304,34 @@ TEST(StealthDeclaredNetwork, TheHostSocketsOfAConnectionTakeItsPortsInOrderAndSk
                        "a socket that is not a declared host socket";
 }
 
+TEST(StealthDeclaredNetwork, AClosedHostSocketLeavesNoPortOfOurs)
+{
+  // A datagram to our own declared address goes on the loopback while the port is one of ours (StealthOwnPorts): closing the
+  // socket gives the port back, or a later peer of the machine's address on that port would still be rewritten.
+  IceCtx ice("stealth-host-port-released");
+  ASSERT_TRUE(ice);
+  nr_transport_addr declared = UdpAddr("198.51.100.77", 0);
+  bool born = false;
+  bool ours = false;
+  bool stillOurs = true;
+  OnSocketThread([&] {
+    nr_socket* sock = nullptr;
+    if (nr_socket_local_create(ice.mCtx.get(), &declared, &sock) != 0) {
+      return;
+    }
+    born = true;
+    nr_transport_addr bound;
+    EXPECT_EQ(0, nr_socket_getaddr(sock, &bound));
+    ours = StealthOwnPortsOfThisProcess().Has(bound.ip_version, PortOfAddr(bound));
+    nr_socket_close(sock);
+    stillOurs = StealthOwnPortsOfThisProcess().Has(bound.ip_version, PortOfAddr(bound));
+    nr_socket_destroy(&sock);
+  });
+  ASSERT_TRUE(born) << "the socket was not born";
+  EXPECT_TRUE(ours) << "the port of a declared host socket is one of ours";
+  EXPECT_FALSE(stillOurs) << "the port of a closed socket is still one of ours";
+}
+
 namespace {
 
 // The answer of a query of the responder, written on its thread: 0 waiting, 1 resolved, 2 timed out.
@@ -304,13 +340,21 @@ struct MdnsAnswer {
   std::string mAddress;
 };
 
+// The main thread of the test spins until the state changes and re-reads it only after an event of its own: each callback, run on the
+// responder's thread, wakes it after setting the state.
+void WakeTheMainThread() { NS_DispatchToMainThread(NS_NewRunnableFunction("TestStealthDeclaredNetwork mdns answer", [] {})); }
+
 void MdnsResolved(void* aData, const char*, const char* aAddress) {
   MdnsAnswer* answer = static_cast<MdnsAnswer*>(aData);
   answer->mAddress = aAddress;
   answer->mState = 1;
+  WakeTheMainThread();
 }
 
-void MdnsTimedOut(void* aData, const char*) { static_cast<MdnsAnswer*>(aData)->mState = 2; }
+void MdnsTimedOut(void* aData, const char*) {
+  static_cast<MdnsAnswer*>(aData)->mState = 2;
+  WakeTheMainThread();
+}
 
 }  // namespace
 
@@ -324,11 +368,14 @@ TEST(StealthDeclaredNetwork, TheResponderOnTheLoopbackAnswersAQueryForANameItReg
   mdns_service_register_hostname(service, "6f1c2a3e-8b4d-4e7a-9c15-2d3b4a5f6e70.local", "192.168.44.9");
   MdnsAnswer answer;
   mdns_service_query_hostname(service, &answer, MdnsResolved, MdnsTimedOut, "6f1c2a3e-8b4d-4e7a-9c15-2d3b4a5f6e70.local");
-  for (int waited = 0; answer.mState == 0 && waited < 15000; waited += 20) {
-    PR_Sleep(PR_MillisecondsToInterval(20));
-  }
+  // The query always ends in one of the two callbacks: a query sent waits 3 s for an answer, is sent again twice, and then the
+  // responder's thread calls MdnsTimedOut (mdns_service/src/lib.rs:213-228, the callback at :226; :204 for a send refused with
+  // PermissionDenied). So the state is never left at 0 and no time bound is needed here.
+  const bool ended = mozilla::SpinEventLoopUntil("TestStealthDeclaredNetwork::TheResponderAnswersItsQuery"_ns, [&]() { return answer.mState != 0; });
   mdns_service_stop(service);  // the responder's thread is done: no callback runs after this
-  EXPECT_EQ(1, answer.mState.load()) << "the query of the responder did not come back to its own socket";
+  ASSERT_TRUE(ended) << "the event loop ended before the query got an answer or its own timeout (state seen: " << answer.mState.load() << ")";
+  ASSERT_EQ(1, answer.mState.load()) << "the query of the responder did not come back to its own socket (state seen: " << answer.mState.load()
+                                     << ", 2 is its own timeout)";
   EXPECT_EQ("192.168.44.9", answer.mAddress);
 }
 

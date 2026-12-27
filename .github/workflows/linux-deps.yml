@@ -112,7 +112,7 @@ jobs:
             [ -n "$PIN" ] || { echo "ERROR: the lock names no Playwright version"; exit 1; }
             LOCKSHA="$(sha256sum < "$RUNNER_TEMP/linux-deps-spec/playwright-lock.txt" | cut -c1-64)"
           fi
-          printf 'form: repository of the closure\nrecommends: %s\nno-recommends: %s\nplaywright-roots-firefox: %s\nplaywright-lock-stanza: sha256 %s\n' "$PACKAGES" "$NO_REC" "$PIN" "$LOCKSHA" > "$RUNNER_TEMP/linux-deps-spec/spec.txt"
+          printf 'form: repository of the closure, fetched within limits\nrecommends: %s\nno-recommends: %s\nplaywright-roots-firefox: %s\nplaywright-lock-stanza: sha256 %s\n' "$PACKAGES" "$NO_REC" "$PIN" "$LOCKSHA" > "$RUNNER_TEMP/linux-deps-spec/spec.txt"
           cat "$RUNNER_TEMP/linux-deps-spec/spec.txt"
           SHA="$(sha256sum < "$RUNNER_TEMP/linux-deps-spec/spec.txt" | cut -c1-16)"
           echo "pin=$PIN" >> "$GITHUB_OUTPUT"
@@ -133,15 +133,26 @@ jobs:
           PIN: ${{ steps.spec.outputs.pin }}
         run: |
           set -euo pipefail
-          printf '%s\n' 'Acquire::http::Timeout "60";' 'Acquire::https::Timeout "60";' 'Acquire::Retries "5";' \
+          printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' 'Acquire::ForceIPv4 "true";' \
             | sudo tee /etc/apt/apt.conf.d/80-ci-network >/dev/null
-          sudo apt-get update -qq
-          command -v apt-ftparchive >/dev/null || sudo apt-get install -y -qq apt-utils
+          # EVERY command of this step that goes to the network has a time limit and says what it stopped on. apt's own timeouts end a connection that
+          # gives no byte, not one that trickles nor a method that stays mute: e78 lettura 6, `apt-get download` printed nothing for 19 minutes and the
+          # job died at its own limit, with no package and no address in the log.
+          limited() {  # limited SECONDS WHAT COMMAND...
+            local s="$1" what="$2" rc=0; shift 2
+            timeout -k 10 "$s" "$@" || rc=$?
+            [ "$rc" = 0 ] && return 0
+            echo "ERROR: $what did not finish (status $rc, limit $s s). The archive's addresses of this runner:"
+            cat /etc/apt/apt-mirrors.txt 2>/dev/null || true
+            return 1
+          }
+          limited 180 "apt-get update" sudo apt-get update -qq
+          command -v apt-ftparchive >/dev/null || limited 120 "apt-get install apt-utils" sudo apt-get install -y -qq apt-utils
           PW_ROOTS=""
           if [ -n "$PIN" ]; then
             # The one wheel of the lock (this runner's, by its hashes), not installed: its driver's table is read from the zip.
             rm -rf "$RUNNER_TEMP/linux-deps-playwright"
-            python -m pip download --quiet --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes \
+            limited 150 "pip download of the locked playwright" python -m pip download --quiet --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes \
               -r "$RUNNER_TEMP/linux-deps-spec/playwright-lock.txt" -d "$RUNNER_TEMP/linux-deps-playwright"
             # The roots `playwright install-deps firefox` installs (with --no-install-recommends): the `tools` and `firefox` lists of this system's
             # entry in the driver's table, the list install-deps itself reads.
@@ -179,7 +190,9 @@ jobs:
           # --recurse` does not walk from a virtual root (wrapper PR #585: the closure of libgtk-3-0 came without libgtk-3-0t64, 92 packages of 230).
           ROOTS=""
           for r in $NAMED; do
-            if apt-cache show --no-all-versions "$r" 2>/dev/null | grep -qx "Package: $r"; then ROOTS="$ROOTS $r"; continue; fi
+            # Read whole, then searched: `| grep -q` leaves at the first line, apt-cache gets SIGPIPE and `pipefail` reads a real package as none.
+            record="$(apt-cache show --no-all-versions "$r" 2>/dev/null || true)"
+            if grep -qx "Package: $r" <<<"$record"; then ROOTS="$ROOTS $r"; continue; fi
             p="$(apt-cache showpkg "$r" | sed -n '/^Reverse Provides:/,$p' | sed '1d' | awk 'NF {sub(/:.*/, "", $1); print $1}' | sort -u)"
             [ "$(echo "$p" | wc -w)" = 1 ] || { echo "ERROR: the root $r is not a package and is provided by [$p], not by one package"; exit 1; }
             echo "the root $r is provided by $p"
@@ -192,10 +205,48 @@ jobs:
             | grep -E '^[a-z0-9]' | sed 's/:amd64$//' | grep -v ':' | sort -u)"
           REAL="$({ apt-cache show --no-all-versions $CLOSURE 2>/dev/null || true; } | sed -n 's/^Package: //p' | sort -u)"
           rm -rf /tmp/linux-deps && mkdir -p /tmp/linux-deps
-          # The lists were refreshed above (apt-get update), so every closure name has its current version; each fetch retries 5 times. The MB and
-          # the seconds of the download go to the log, so the archive's speed is measured run after run.
+          # The lists were refreshed above (apt-get update), so every closure name has its current version. apt says WHAT to fetch (address, file, size,
+          # hash: --print-uris reads no network) and curl fetches it, one .deb at a time and 8 together: a try ends on a connection not made in 15 s,
+          # on less than 20 kB/s for 30 s or after 150 s, and the next try asks another address of Ubuntu's archive; the hash is checked. The whole
+          # download has 420 s. The MB and the seconds go to the log, so the archive's speed is measured run after run.
+          cat > "$RUNNER_TEMP/linux-deps-fetch.sh" <<'SH'
+          set -euo pipefail
+          uri="$1" file="$2" hash="$4" name="${2%%_*}"
+          case "$hash" in
+            SHA512:*) sum=sha512sum ;;
+            SHA256:*) sum=sha256sum ;;
+            *) echo "ERROR: $name: apt gave neither a SHA512 nor a SHA256 ($hash)"; exit 255 ;;
+          esac
+          urls=""
+          case "$uri" in http://*|https://*) urls="$uri" ;; esac
+          case "$uri" in
+            */pool/*) for m in http://azure.archive.ubuntu.com/ubuntu http://archive.ubuntu.com/ubuntu http://security.ubuntu.com/ubuntu; do urls="$urls $m/pool/${uri#*/pool/}"; done ;;
+          esac
+          for try in 1 2; do
+            for u in $urls; do
+              if curl -4 -fsSL --connect-timeout 15 --speed-limit 20000 --speed-time 30 --max-time 150 -o "$file.part" "$u" \
+                && echo "${hash#*:}  $file.part" | "$sum" -c --status; then
+                mv "$file.part" "$file"; exit 0
+              fi
+              echo "$name: not downloaded from $u (try $try)"
+            done
+          done
+          echo "ERROR: $name was not downloaded from any address of the archive (the lines above), the address apt gave: $uri"
+          exit 255
+          SH
+          rm -rf /tmp/linux-deps && mkdir -p /tmp/linux-deps
+          ( cd /tmp/linux-deps && echo "$REAL" | xargs apt-get download --print-uris -qq ) > "$RUNNER_TEMP/linux-deps-uris.txt"
+          [ "$(grep -c "^'" "$RUNNER_TEMP/linux-deps-uris.txt")" = "$(echo "$REAL" | wc -w)" ] \
+            || { echo "ERROR: apt-get download --print-uris gave not one address per package:"; head -5 "$RUNNER_TEMP/linux-deps-uris.txt"; exit 1; }
           T0="$(date +%s)"
-          ( cd /tmp/linux-deps && echo "$REAL" | xargs -n 20 -P 8 apt-get download -qq -o Acquire::Retries=5 )
+          rc=0
+          ( cd /tmp/linux-deps && timeout -k 10 420 xargs -n 4 -P 8 bash "$RUNNER_TEMP/linux-deps-fetch.sh" < "$RUNNER_TEMP/linux-deps-uris.txt" ) || rc=$?
+          if [ "$rc" != 0 ]; then
+            echo "ERROR: the download of the closure stopped (status $rc; 124 = a package came from no address, or the 420 s were spent). Not downloaded, package and address:"
+            while read -r uri file _; do [ -s "/tmp/linux-deps/$file" ] || echo "  ${file%%_*} $uri"; done < "$RUNNER_TEMP/linux-deps-uris.txt"
+            exit 1
+          fi
+          rm -f /tmp/linux-deps/*.part
           T1="$(date +%s)"
           echo "download: $(echo "$REAL" | wc -w) packages, $(du -sm /tmp/linux-deps | cut -f1) MB in $((T1 - T0)) s"
           ( cd /tmp/linux-deps && apt-ftparchive packages . > Packages )
@@ -217,8 +268,20 @@ jobs:
           key: ${{ steps.spec.outputs.key }}
       - name: The repository for the jobs of this run
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_1
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
         with:
           name: linux-deps-${{ inputs.name }}
           path: /tmp/linux-deps
           retention-days: 1
           if-no-files-found: error
+      - name: The repository for the jobs of this run (second attempt)
+        if: success() && steps.upload_1.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-deps-${{ inputs.name }}
+          path: /tmp/linux-deps
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true

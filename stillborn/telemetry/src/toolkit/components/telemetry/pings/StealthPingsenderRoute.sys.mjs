@@ -7,7 +7,7 @@ import {
   useCallbacksFrom,
 } from "resource://gre/modules/StealthPingsender.sys.mjs";
 
-const { newProxyInfoFor, proxyAuthCallbacks, proxyForHost } =
+const { newProxyInfoFor, proxyAuthCallbacks, proxyForHost, proxyInfoForChannel } =
   ChromeUtils.importESModule("resource://gre/modules/juggler/SessionRoute.js");
 
 // The proxy record taken by takeSessionRoute(), read by pingAuthFor(). One
@@ -29,6 +29,10 @@ let sessionProxy = null;
  * ⛔ IT REFUSES WHEN THE ROAD IS MISSING, it does not fall back. Without it the
  * ping would leave by this profile's defaults, which is the host's road: the
  * exact leak this task replaced `pingsender[.exe]` to close.
+ *
+ * The two proxy infos of the record are built here, once, before the filter exists: a
+ * record the engine cannot answer for refuses the task (a filter that threw per
+ * channel would be skipped by necko and the ping would leave DIRECT).
  */
 export function takeSessionRoute() {
   const raw = Services.env.get(PINGSENDER_ROUTE_ENV);
@@ -46,6 +50,13 @@ export function takeSessionRoute() {
   prefsFile.initWithPath(prefs);
   Services.prefs.readUserPrefsFromFile(prefsFile);
 
+  // Both proxy infos of the record (the one of a page, the one of the DoH service channel) are built before the filter is registered,
+  // so that a throw refuses the task; the filter only asks for them (proxyInfoForChannel), the rule the browser's filter uses.
+  if (proxy) {
+    newProxyInfoFor(proxy);
+    newProxyInfoFor(proxy, true);
+  }
+
   Cc["@mozilla.org/network/protocol-proxy-service;1"]
     .getService(Ci.nsIProtocolProxyService)
     .registerChannelFilter(
@@ -54,9 +65,10 @@ export function takeSessionRoute() {
           Ci.nsIProtocolProxyChannelFilter,
         ]),
         applyFilter(channel, defaultProxyInfo, callback) {
-          const record = proxyForHost(proxy, channel.URI.host);
           callback.onProxyFilterResult(
-            record ? newProxyInfoFor(record) : defaultProxyInfo
+            proxyForHost(proxy, channel.URI.host)
+              ? proxyInfoForChannel(proxy, channel)
+              : defaultProxyInfo
           );
         },
       },
@@ -64,7 +76,7 @@ export function takeSessionRoute() {
     );
   sessionProxy = proxy;
   // From here a ping of this task carries the callbacks of its host's road:
-  // sendStandalonePing asks for them (attachRoute) between open() and send.
+  // sendStandalonePing asks for them (stealthAttachRoute) between open() and send.
   useCallbacksFrom(pingAuthFor);
   return proxy;
 }
@@ -73,7 +85,7 @@ export function takeSessionRoute() {
  * The notification callbacks that answer an HTTP proxy's 407 for a ping sent
  * to `hostname`, or null when the ping takes the default road (no proxy, or
  * the host matches the record's bypass list). What sendStandalonePing attaches
- * to the channel of a ping (StealthPingsender.attachRoute).
+ * to the channel of a ping (StealthPingsender.stealthAttachRoute).
  */
 export function pingAuthFor(hostname) {
   const record = proxyForHost(sessionProxy, hostname);

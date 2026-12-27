@@ -5,7 +5,7 @@
 Every command that stops (non-zero exit) ends with `next: <the exact command to run>`.
 
     python tools/engine.py status    did the source move since the last export?
-    python tools/engine.py export    write the series from the source tree [--compare-base <rev>: main is that commit, not origin/main]
+    python tools/engine.py export    write the series from the source tree (no test runs: the pull request round runs them)
     python tools/engine.py verify    rebuild the tree from the series, compare
     python tools/engine.py check     the series' own rules, offline (also in CI)
     python tools/engine.py hooks-list   write every folder's HOOKS.json from its hooks.patch (the export does it too)
@@ -46,11 +46,11 @@ export   writes one folder per feature (tools/layout.py says which):
                           (test, anchor, why) of the committed file are kept
          SERIES, the order the folders are applied in, and UPSTREAM.json's
          "exported_from". A folder that no longer owns anything is removed.
-         Every comparison "against main" (budgets, the raises register, the hook debt; check and tools/tests in the gate) reads
-         origin/main, or with `--compare-base <rev>` that commit: an ancestor of HEAD, so a branch born before main's newest commits
-         is not told that main's newer rows are gone. The export prints which base it compares with; the gate hands it to its check and
-         its tests in the environment variable SERIES_COMPARE_BASE (`check` run by hand reads it too; it has no option of its own). The variable names a commit that resolves and is an
-         ancestor of HEAD, or the command stops; under GitHub Actions it is refused whatever it names.
+         It runs no test and no check: the pull request round does (checks.yml), on the commit that holds the export.
+         Every comparison "against main" (budgets, the raises register, the hook debt; `check` and tools/tests) reads origin/main, or the
+         commit the environment variable SERIES_COMPARE_BASE names: an ancestor of HEAD, so a branch born before main's newest commits
+         is not told that main's newer rows are gone (`check` run by hand reads it; it has no option of its own). The variable names a
+         commit that resolves and is an ancestor of HEAD, or the command stops; under GitHub Actions it is refused whatever it names.
          It also writes what it can compute (repo-06): the `added`, `removed`, `hunks` and `inline_logic_lines` of every record of
          the `inventory` of each folder's MANIFEST.json (one per file and folder, the one place that has it) from the folder's hooks.patch (the hand fields stay; a (file, folder) with no record
          gets one with its counts, category, feature and hookable, and an empty anchor and notes for a hand), the entry of tools/hook-budget.json
@@ -144,18 +144,27 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import backport_replay  # noqa: E402
 import births  # noqa: E402
-from export_gate import COMPARE_BASE_ENV  # noqa: E402
+import copies  # noqa: E402
 import export_paths  # noqa: E402
+import exported_includes  # noqa: E402
+import dead_code  # noqa: E402
+import switched_on  # noqa: E402
+import feature_names  # noqa: E402
+import port_additions  # noqa: E402
+import port_dry  # noqa: E402
+import portability  # noqa: E402
 import folders  # noqa: E402
 import gtest_list  # noqa: E402
 import hook_contract  # noqa: E402
 import hooks_list  # noqa: E402
 import layout  # noqa: E402
 import mirrors  # noqa: E402
+import shape  # noqa: E402
 import split  # noqa: E402
 from failure import fail  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+COMPARE_BASE_ENV = "SERIES_COMPARE_BASE"    # the commit "main" stands for in every comparison (compare_ref reads it)
 # The names of what the export writes are tools/export_paths.py's (the series rule «export commits are named export:» reads them there).
 UPSTREAM = ROOT / export_paths.UPSTREAM
 BUDGET = ROOT / export_paths.BUDGET
@@ -182,7 +191,6 @@ R_HOOK = "hook-02-shape-and-contract"
 R_BUDGET = "hook-03-budgets-and-debt-only-go-down"
 R_ONE_FACT = "repo-07-one-fact-one-place"
 R_TOOL_WRITES = "repo-06-what-a-tool-can-write-a-tool-writes"
-R_BUILD = "ci-01-builds-from-main-or-latitude-branches"
 
 
 
@@ -228,6 +236,12 @@ def closed_entries(root: Path | None = None) -> list:
     """The CLOSED.json of every folder of the series at `root` (default: this one), each with its `folder`; [] for a series with none (tools/closed.py)."""
     import closed
     return closed.entries(ROOT if root is None else Path(root))
+
+
+def closed_path_problems() -> list:
+    """A path under a closed `dest` that names a file no MANIFEST registers (tools/closed.py)."""
+    import closed
+    return closed.path_problems(ROOT, [entry["dest"] for entry in closed_entries()])
 
 
 def closed_dest_of(path: str, dests) -> str | None:
@@ -360,11 +374,27 @@ def known_folders(plan: dict) -> set:
     return set(layout.FEATURES.values()) | set(existing_folders()) | set(plan)
 
 
+def upstream_added_lines(backports: set) -> dict:
+    """{path: set of the added lines of the stored upstream diff of the file}, for the files of the backports of a Mozilla commit
+    (BACKPORT.json `files.<path>.diff`, the diff backport-01 compares hooks.patch with): the lines that are the backport's in a file
+    that a folder of ours has lines of too (tools/split.py)."""
+    found = {}
+    for folder in sorted(backports):
+        files = json.loads((ROOT / folder / BACKPORT).read_text(encoding="utf-8")).get("files")
+        for path, entry in (files if isinstance(files, dict) else {}).items():
+            stored = ROOT / folder / entry["diff"] if isinstance(entry, dict) and entry.get("diff") else None
+            if stored is not None and stored.is_file():
+                section = file_section(stored.read_bytes(), path).decode("utf-8", errors="replace")
+                found[path] = {line for block in split.parse_blocks(section) for line in block.new}
+    return found
+
+
 def owners(source: Path, base: str, head: str, declared: dict | None = None):
     """-> (plan, by_file, split_plan). plan: folder -> {"modified": [paths], "added": [(path, mode)]}. A file of ours belongs to the folder that
     holds it under src/ (layout.own_file_folder); `declared` (`export --own`) places the files that no folder holds yet. A modified Mozilla
-    file goes to every folder that owns lines of it (tools/split.py: the folder its marker names); a file of category backport, or one git
-    calls binary, goes whole to the folder of its inventory feature. `by_file` is the inventory by file, `split_plan` is split.make_plan's.
+    file goes to every folder that owns lines of it (tools/split.py: the folder its marker names); a file git calls binary, or of category
+    backport with no marked line of ours, goes whole to the folder of its inventory feature (a backport file with a marked line of ours is
+    split: the upstream lines to the backport, the marked ones to their folders). `by_file` is the inventory by file, `split_plan` is split.make_plan's.
     A line no folder owns stops the export with the failure of each."""
     by_file = records_by_file(inventory_records())
     plan = defaultdict(lambda: {"modified": [], "added": []})
@@ -415,7 +445,7 @@ def owners(source: Path, base: str, head: str, declared: dict | None = None):
             "the export writes the file under that folder's src/ and it is owned from then on" % "/".join(layout.GROUP_ORDER), R_SERIES),
             command("export", "--source", "<source>", "--head", head, *[part for p in unowned for part in ("--own", "%s=<folder>" % p)])))
     backports = {f for f in existing_folders() if (ROOT / f / BACKPORT).exists()}
-    split_plan = split.make_plan(source, base, head, modified, known_folders(plan), backports)
+    split_plan = split.make_plan(source, base, head, modified, known_folders(plan), backports, upstream_added_lines(backports))
     reds = [p for owned in split_plan.values() if not isinstance(owned, str) for p in owned.problems]
     if reds:
         raise SystemExit(halt("\n".join(str(p) for p in reds), again))
@@ -459,14 +489,17 @@ def new_budgets(diffs: dict, records: dict, say=print) -> tuple:
     """The budget entries the hooks.patch files need and the budgets do not have yet: (hook, removed), each {"<file>|<folder>": count}.
     `diffs` is {"<file>|<folder>": file_diffs entry}. A (file, folder) the series patches for the first time gets its entry at the counted
     value (hook budget: our lines; removed budget: Mozilla's lines it loses, only when there are some). An entry keeps its value
-    (`shrink-budget` lowers it, a raise is a row in tools/hook-budget-raises.json), and upstream code (category backport) has none.
+    (`shrink-budget` lowers it, a raise is a row in tools/hook-budget-raises.json), and upstream code (category backport) has none: the
+    category is the record's of that (file, folder), so a folder with a BACKPORT.json gets no key for the upstream lines of a file whose
+    lines of ours another folder holds. `records` is {"<file>|<folder>": inventory record}.
     A budget still keyed by file (before the split of a file by folder) is converted once, for the files some hooks.patch carries: each of the
     file's keys is at its counted value, no slack is kept, and `say` prints, per file, the slack that goes (the old ceiling minus the sum of the new counts, when above 0)."""
     hook = json.loads(BUDGET.read_text(encoding="utf-8"))
     removed = json.loads(REMOVED_BUDGET.read_text(encoding="utf-8"))
     for table, field, label in ((hook, "added", "hook"), (removed, "removed", "removed")):
         for path in sorted(k for k in table if KEY_SEP not in k and any(key_file(d) == k for d in diffs)):
-            counts = {k: d[field] for k, d in sorted(diffs.items()) if key_file(k) == path and (d[field] or field == "added")}
+            counts = {k: d[field] for k, d in sorted(diffs.items())
+                      if key_file(k) == path and (d[field] or field == "added") and records.get(k, {}).get("category") != "backport"}
             old = table.pop(path)
             if old > sum(counts.values()):
                 say("budget slack removed, %s budget of %s: %d, the ceilings are now the counts %s (sum %d)"
@@ -474,7 +507,7 @@ def new_budgets(diffs: dict, records: dict, say=print) -> tuple:
                        sum(counts.values())))
             table.update(counts)
     for key, diff in sorted(diffs.items()):
-        if records.get(key_file(key), {}).get("category") == "backport":
+        if records.get(key, {}).get("category") == "backport":
             continue
         if key not in hook:
             hook[key] = diff["added"]
@@ -566,7 +599,9 @@ def inventory_after(old: list, modified: dict, diffs: dict, patches: dict, say=p
             say("inventory: the record of %s moved from %s to %s (its markers name %s)" % (path, record_folder(r) or r["feature"], target, target))
             fresh[(path, target)], carried[id(r)] = record, record
         for f in uncovered:
-            fresh[(path, f)] = derived_record(path, f, diffs[(path, f)], category, feature_of_folder(f, old), patches[f])
+            # a folder that has no BACKPORT.json holds lines of ours in the upstream file (tools/split.py), never upstream code
+            own_category = "other" if category == "backport" and not (ROOT / f / BACKPORT).exists() else category
+            fresh[(path, f)] = derived_record(path, f, diffs[(path, f)], own_category, feature_of_folder(f, old), patches[f])
             born[path].append((f, fresh[(path, f)]))
     out, last = [], {}
     for r in old:
@@ -627,65 +662,67 @@ def export(source: Path, base: str, head: str, declared: dict | None = None) -> 
     if patches.problems:
         raise SystemExit(halt("\n".join(str(p) for p in patches.problems), command("export", "--source", "<source>", "--head", head)))
     pool = hooks_list.committed_entries(ROOT)       # the hand fields of every committed HOOKS.json, before a folder is removed or written
-    for gone in sorted(set(existing_folders()) - set(series)):
-        shutil.rmtree(ROOT / gone)
-        print("removed %s: it owns nothing any more" % gone)
-    diffs, shas = {}, {}
-    for folder in series:
-        out = ROOT / folder
-        out.mkdir(parents=True, exist_ok=True)
-        owned = plan[folder]
-        patch = out / "hooks.patch"
-        if owned["modified"]:
-            patch.write_bytes(patches[folder])
-        elif patch.exists():
-            patch.unlink()
-        if (out / "src").exists():
-            shutil.rmtree(out / "src")
-        sha256 = {}
-        for path, mode in owned["added"]:
-            target = out / "src" / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            data = git(source, "cat-file", "blob", "%s:%s" % (head, path))
-            target.write_bytes(data)
-            sha256[path] = hashlib.sha256(data).hexdigest()
-        shas[folder] = sha256
-        for path, diff in (_diffs_of(patch) if patch.exists() else {}).items():
-            diffs[(path, folder)] = diff
-    modified = defaultdict(list)
-    for folder in series:
-        for path in plan[folder]["modified"]:
-            modified[path].append(folder)
-    inventory, fresh = inventory_after(committed_inventory, modified, diffs, patches)
-    for folder in series:
-        owned = plan[folder]
-        manifest = {
-            "modified": sorted(owned["modified"]),
-            "added": {path: mode for path, mode in sorted(owned["added"])},
-            "sha256": dict(sorted(shas[folder].items())),
-            "inventory": [fresh[(p, folder)] for p in sorted(owned["modified"])],
-        }
-        write_json(ROOT / folder / "MANIFEST.json", manifest)
-        feature_md = ROOT / folder / "FEATURE.md"
-        if not feature_md.exists():
-            feature_md.write_text(describe(folder, manifest), encoding="utf-8", newline="\n")
-    hook_budget, removed_budget = new_budgets({budget_key(p, f): d for (p, f), d in diffs.items()}, {r["file"]: r for r in inventory})
-    write_json(BUDGET, hook_budget)
-    write_json(REMOVED_BUDGET, removed_budget)
-    (ROOT / "SERIES").write_text("\n".join(series) + "\n", encoding="utf-8", newline="\n")
-    print(write_hooks_list(pool))
-    print(write_gtest_list(gtest_list.git_tree(source, git(source, "rev-parse", "%s^{tree}" % head).decode().strip())))
-    sync_workflows()
-    up = upstream()
-    up["exported_from"] = git(source, "rev-parse", head).decode().strip()
-    up["exported_tree"] = git(source, "rev-parse", "%s^{tree}" % head).decode().strip()
-    if closed_dests:
-        up["exported_tree_open"] = tree_without(source, up["exported_tree"], closed_dests)
-    else:
-        up.pop("exported_tree_open", None)
-    write_json(UPSTREAM, up)
-    print("exported %d folders: %d modified files, %d added files, from %s"
-          % (len(series), len(modified), sum(len(plan[f]["added"]) for f in series), up["exported_from"][:10]))
+    with written_in_part_on_a_stop():
+        for gone in sorted(set(existing_folders()) - set(series)):
+            shutil.rmtree(ROOT / gone)
+            print("removed %s: it owns nothing any more" % gone)
+        diffs, shas = {}, {}
+        for folder in series:
+            out = ROOT / folder
+            out.mkdir(parents=True, exist_ok=True)
+            owned = plan[folder]
+            patch = out / "hooks.patch"
+            if owned["modified"]:
+                patch.write_bytes(patches[folder])
+            elif patch.exists():
+                patch.unlink()
+            if (out / "src").exists():
+                shutil.rmtree(out / "src")
+            sha256 = {}
+            for path, mode in owned["added"]:
+                target = out / "src" / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                data = git(source, "cat-file", "blob", "%s:%s" % (head, path))
+                target.write_bytes(data)
+                sha256[path] = hashlib.sha256(data).hexdigest()
+            shas[folder] = sha256
+            for path, diff in (_diffs_of(patch) if patch.exists() else {}).items():
+                diffs[(path, folder)] = diff
+        modified = defaultdict(list)
+        for folder in series:
+            for path in plan[folder]["modified"]:
+                modified[path].append(folder)
+        inventory, fresh = inventory_after(committed_inventory, modified, diffs, patches)
+        for folder in series:
+            owned = plan[folder]
+            manifest = {
+                "modified": sorted(owned["modified"]),
+                "added": {path: mode for path, mode in sorted(owned["added"])},
+                "sha256": dict(sorted(shas[folder].items())),
+                "inventory": [fresh[(p, folder)] for p in sorted(owned["modified"])],
+            }
+            write_json(ROOT / folder / "MANIFEST.json", manifest)
+            feature_md = ROOT / folder / "FEATURE.md"
+            if not feature_md.exists():
+                feature_md.write_text(describe(folder, manifest), encoding="utf-8", newline="\n")
+        hook_budget, removed_budget = new_budgets({budget_key(p, f): d for (p, f), d in diffs.items()},
+                                                  {budget_key(r["file"], record_folder(r)): r for r in inventory})
+        write_json(BUDGET, hook_budget)
+        write_json(REMOVED_BUDGET, removed_budget)
+        (ROOT / "SERIES").write_text("\n".join(series) + "\n", encoding="utf-8", newline="\n")
+        print(write_hooks_list(pool))
+        print(write_gtest_list(gtest_list.git_tree(source, git(source, "rev-parse", "%s^{tree}" % head).decode().strip())))
+        sync_workflows()
+        up = upstream()
+        up["exported_from"] = git(source, "rev-parse", head).decode().strip()
+        up["exported_tree"] = git(source, "rev-parse", "%s^{tree}" % head).decode().strip()
+        if closed_dests:
+            up["exported_tree_open"] = tree_without(source, up["exported_tree"], closed_dests)
+        else:
+            up.pop("exported_tree_open", None)
+        write_json(UPSTREAM, up)
+        print("exported %d folders: %d modified files, %d added files, from %s"
+              % (len(series), len(modified), sum(len(plan[f]["added"]) for f in series), up["exported_from"][:10]))
 
 
 @contextlib.contextmanager
@@ -705,8 +742,25 @@ def rebased(root: Path):
         vars(module).update({name: old[name] for name in moved})
 
 
+@contextlib.contextmanager
+def written_in_part_on_a_stop():
+    """The export writes in the checkout it sits in, not in a copy: a stop after its first write leaves the folders, SERIES and UPSTREAM.json
+    written in part. Inside the block a stop of any kind prints the one failure that says so and how to take the checkout back, and is
+    raised again as it came (the same exception, nothing swallowed)."""
+    try:
+        yield
+    except BaseException:
+        print(fail("the checkout of the series at %s" % ROOT,
+                   "the export stopped after it began to write: the checkout is written in part (the export writes in this checkout, not in a copy), "
+                   "so its folders, SERIES and UPSTREAM.json may match no head",
+                   "run `git status` in the checkout to see what was written; `git stash -u` puts every change aside (the export's and any edit made "
+                   "before it) and takes the checkout back to its last commit, `git stash pop` brings them back; `git restore <path>` takes back one "
+                   "tracked file; then remove the cause of the stop above and run the export again", R_SERIES), file=sys.stderr)
+        raise
+
+
 def export_into(root: Path, source: Path, base: str, head: str, declared: dict | None = None) -> None:
-    """`export` writing into the checkout at `root` (the scratch copy of the gate) instead of this one."""
+    """`export` writing into the checkout at `root` (this one, or another that a test builds) instead of the one this module sits in."""
     with rebased(root):
         export(source, base, head, declared)
 
@@ -855,14 +909,15 @@ def build_stack(source: Path, base: str, root: Path | None = None, missing_ok: b
 
 
 def port(source: Path, old: str, new: str, branch: str, force: bool, check_births: bool = False,
-         record_upstream: Path | None = None, closed_dirs: dict | None = None) -> int:
+         record_upstream: Path | None = None, closed_dirs: dict | None = None, by_hand_out: list | None = None) -> int:
     """Moves the series from Mozilla tag `old` to tag `new` in one run, every folder
     merged three-way, and reports every conflict instead of stopping at the first.
 
     The series is applied to `old`, where it applies cleanly, giving layers L1..Ln.
     Then each layer is replayed on `new`: Ni = merge(base L(i-1), ours N(i-1), theirs Li)
     with `git merge-tree`, so each folder's own change meets what Mozilla changed.
-    A conflicted folder still gets its commit (files with conflict markers) and the
+    A file whose conflicts are additions only is resolved (tools/port_additions.py, printed as RESOLVED:
+    read it in the diff of the branch). A conflicted folder still gets its commit (files with conflict markers) and the
     run goes on. The result is branch `branch` in the source repository: resolve the
     markers there, commit, then export. Both tags must be in the source repository
     (the blobs of `old` are the base of every merge).
@@ -871,7 +926,11 @@ def port(source: Path, old: str, new: str, branch: str, force: bool, check_birth
     and `source_branch` is `branch`, so the export that follows needs no hand edit (the library call of a test does not write).
 
     `closed_dirs` ({dest: directory}, `--closed`) lays the closed files of each folder into its layer, as `apply` does, so the branch holds them
-    and the export that follows finds the dest in its head; a closed dest with no directory is not in the branch."""
+    and the export that follows finds the dest in its head; a closed dest with no directory is not in the branch.
+
+    With `by_hand_out` (`port-dry`, port-09) the folders to do by hand are put in that list and nothing else is asked of them: no stop on
+    `fixed_in`, and `source` may be a partial clone (the trees are written without looking for every blob)."""
+    dry = by_hand_out is not None
     for tag in (old, new):
         if subprocess.run(["git", "-C", str(source), "rev-parse", "-q", "--verify", "%s^{commit}" % tag],
                           capture_output=True).returncode:
@@ -885,7 +944,7 @@ def port(source: Path, old: str, new: str, branch: str, force: bool, check_birth
             "name the tag the series came from with --base, and --force to rebuild the branch",
             R_PORT), command("port", "--to", new, "--source", "<source>", "--base", "<old-tag>", "--force")))
     # series-02: a folder that says Mozilla ships its fix at the new tag or before is a decision to take before anything is merged.
-    stops = folders.fixed_in_stops(ROOT, new)
+    stops = [] if dry else folders.fixed_in_stops(ROOT, new)
     if stops:
         raise SystemExit(halt(fail(
             "FOLDER.json of %d folder(s)" % len(stops),
@@ -902,11 +961,12 @@ def port(source: Path, old: str, new: str, branch: str, force: bool, check_birth
             "branch %s in %s" % (branch, source), "%s already exists" % branch,
             "pass --force to rebuild it (its commits are lost), or --head <branch> to make another",
             R_PORT), command("port", "--to", new, "--source", "<source>", "--head", branch, "--force")))
-    stack = build_stack(source, old, closed_dirs=closed_dirs)
+    stack = build_stack(source, old, closed_dirs=closed_dirs, missing_ok=dry)
     current = git(source, "rev-parse", "%s^{commit}" % new).decode().strip()
     when = git(source, "log", "-1", "--format=%cI", current).decode().strip()
     env = dict(os.environ, **IDENTITY, GIT_AUTHOR_DATE=when, GIT_COMMITTER_DATE=when)
     report = []
+    resolved = []
     for (_, base_commit, _), (folder, layer, _) in zip(stack, stack[1:]):
         done = subprocess.run(["git", "-C", str(source), "merge-tree", "--write-tree", "--name-only",
                                "--no-messages", "--merge-base=%s" % base_commit, current, layer],
@@ -918,6 +978,10 @@ def port(source: Path, old: str, new: str, branch: str, force: bool, check_birth
                 "port needs git 2.40 or later (`git merge-tree --write-tree --merge-base`): update git, or read the error and repair the source repository",
                 R_PORT), command("port", "--to", new, "--source", "<source>")))
         tree, conflicts = lines[0].strip(), sorted({l for l in lines[1:] if l.strip()})
+        if conflicts:
+            tree, done_by_tool, conflicts = port_additions.resolve(source, current, base_commit, layer, tree, conflicts)
+            if done_by_tool:
+                resolved.append((folder, done_by_tool))
         title = folder if not conflicts else "%s (CONFLICT: %s)" % (folder, ", ".join(conflicts))
         current = git(source, "commit-tree", tree, "-p", current, "-m", title, env=env).decode().strip()
         report.append((folder, conflicts))
@@ -939,6 +1003,8 @@ def port(source: Path, old: str, new: str, branch: str, force: bool, check_birth
     if record_upstream is not None:
         record_port(record_upstream, new, branch)
     bad = [(f, c) for f, c in report if c]
+    for folder, files in resolved:
+        print("RESOLVED %s (additions only): %s" % (folder, ", ".join(files)))
     for folder, conflicts in bad + replay_bad:
         print("CONFLICT %s: %s" % (folder, ", ".join(conflicts)))
     already = backport_in_tag_problems(source, new)
@@ -946,6 +1012,7 @@ def port(source: Path, old: str, new: str, branch: str, force: bool, check_birth
         print(problem)
     print("%s: %d folders moved from %s to %s, %d clean, %d with conflicts (%d files)"
           % (branch, len(report), old, new, len(report) - len(bad), len(bad), sum(len(c) for _, c in bad)))
+    by_hand = sorted({f for f, _ in bad} | {f.split(" (")[0] for f, _ in replay_bad})
     status = 0
     if check_births:
         # The birth points of the new tag: a call that Mozilla added, or whose arguments or context handling it changed, is red until it is in
@@ -962,6 +1029,10 @@ def port(source: Path, old: str, new: str, branch: str, force: bool, check_birth
         # A region Mozilla changed, moved or lost is red until our copy is reread and `python tools/mirrors.py --accept` has pinned it.
         mirror_status = mirrors.run_git(source, new, ref)
     stopped = bool(bad or replay_bad or already or status == 1 or mirror_status)
+    if dry:
+        by_hand_out.extend(by_hand)
+        return 0
+    print("by hand: %s" % ("%d folder(s): %s" % (len(by_hand), ", ".join(by_hand)) if by_hand else "none"))
     if stopped:
         # repo-05: the stop ends with the command that follows the work it asks for.
         print(fail("branch %s in %s" % (branch, source),
@@ -974,6 +1045,18 @@ def port(source: Path, old: str, new: str, branch: str, force: bool, check_birth
                    R_PORT))
         print("next: %s" % command("export", "--source", "<source>"))
     return 1 if stopped else 0
+
+
+def numbers(since: str | None) -> int:
+    """The portability numbers of the series now against the release `since` (tools/portability.py)."""
+    tag = since or portability.previous_release(ROOT)
+    if tag is None or subprocess.run(["git", "-C", str(ROOT), "rev-parse", "-q", "--verify", "%s^{commit}" % tag],
+                                     capture_output=True).returncode:
+        print(fail("release tag %s" % (tag or "firefox-N"), "the series repository has no such tag",
+                   "fetch the tags: git fetch origin --tags", R_SERIES))
+        return 1
+    print("\n".join(portability.report(ROOT, tag)))
+    return 0
 
 
 def record_port(path: Path, new: str, branch: str) -> None:
@@ -1036,140 +1119,15 @@ def _fetch_tag(into: Path, up: dict, sleep=time.sleep) -> None:
             sleep(FETCH_WAITS[attempt])
 
 
-def _borrow_tag(into: Path, mirror: Path, tag: str) -> None:
-    """The tag from the node's own fetch without running git in it: the mirror is root's,
-    and git refuses another user's repository ("dubious ownership"), even to fetch from,
-    whatever -c safe.directory says (candidate 42004989128: the leg fell back to GitHub,
-    418 s). Its objects by alternates, its ref and its shallow file read as files."""
-    ref = mirror / "refs" / "tags" / tag
-    sha = ref.read_text(encoding="utf-8").strip() if ref.exists() else ""
-    if not sha:
-        packed = (mirror / "packed-refs").read_text(encoding="utf-8") if (mirror / "packed-refs").exists() else ""
-        sha = next((l.split()[0] for l in packed.splitlines() if l.endswith(" refs/tags/%s" % tag)), "")
-    if not re.fullmatch(r"[0-9a-f]{40}", sha):
-        raise OSError(fail(
-            "refs/tags/%s in the node's mirror" % tag, "the node's fetch has no commit for it",
-            "nothing to do: the leg fetches the tag from GitHub itself (a mirror that is always empty is a node to look at)", R_BUILD))
-    alternates = into / ".git" / "objects" / "info" / "alternates"
-    alternates.parent.mkdir(parents=True, exist_ok=True)
-    alternates.write_text(str((mirror / "objects").resolve()) + "\n", encoding="utf-8")
-    if (mirror / "shallow").exists():
-        shutil.copyfile(mirror / "shallow", into / ".git" / "shallow")
-    git(into, "update-ref", "refs/tags/%s" % tag, sha)
-
-
-def _fetch_and_apply(into: Path, up: dict, branch: str, mirror: Path | None = None, closed_dirs: dict | None = None) -> str:
-    if mirror is not None:
-        _borrow_tag(into, mirror, up["mozilla_tag"])
-    else:
-        _fetch_tag(into, up)
-    return apply(into, up["mozilla_tag"], branch, force=True, closed_dirs=closed_dirs)
-
-
-def shared_key(up: dict, dirs: dict) -> str:
-    """The name of a shared tree: the tree it holds, so a leg never borrows one made the other way. A directory for every closed dest (or no closed
-    dest in the series): exported_tree. None given: exported_tree_open. Some given: exported_tree_open and a digest of the dests given, for a tree that has
-    those closed files and not the others."""
-    full = up.get("exported_tree") or up["mozilla_tag"]
-    entries = closed_entries()
-    given = sorted(e["dest"] for e in entries if e["dest"] in dirs)
-    if len(given) == len(entries):
-        return full[:12]
-    opened = (up.get("exported_tree_open") or full)[:12]
-    return "%s-%s" % (opened, hashlib.sha256(",".join(given).encode("utf-8")).hexdigest()[:8]) if given else opened
-
-
-#: How long the first leg waits for the node's own fetch of the tag before going to
-#: GitHub itself. That fetch starts as soon as the node is prepared, before the runners
-#: (latitude_node.py, prefetch), and took 110-180 s on 04/11.
-MIRROR_WAIT_S = 20 * 60
-
-
-def _wait_for_mirror(mirror: Path, tag: str, clock=time.monotonic, sleep=time.sleep) -> str | None:
-    """The node's mirror of the tag once it is whole, or None: no mirror, its fetch
-    failed, or it took longer than MIRROR_WAIT_S. None means GitHub, as before."""
-    if not mirror.is_dir():
-        return None
-    began = clock()
-    while clock() - began < MIRROR_WAIT_S:
-        if (mirror / ("fetched-%s" % tag)).exists():
-            return str(mirror)
-        if (mirror / ("failed-%s" % tag)).exists():
-            print("materialize: the node's own fetch of %s failed: from GitHub" % tag)
-            return None
-        sleep(5)
-    print("materialize: the node's own fetch of %s took over %d s: from GitHub" % (tag, MIRROR_WAIT_S))
-    return None
-
-
-def _open_lock(path: Path) -> int:
-    """The lock, read-only and world-readable: the other leg is another user, and flock
-    needs no write access. Never O_CREAT on a file that exists: in a sticky, world-writable
-    directory Linux refuses that on another user's file (fs.protected_regular), even to
-    read it, and the second leg of candidate 41892772401 fetched its own tree for it."""
-    try:
-        return os.open(str(path), os.O_RDONLY)
-    except FileNotFoundError:
-        try:
-            return os.open(str(path), os.O_RDONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        except FileExistsError:  # the other leg made it in between
-            return os.open(str(path), os.O_RDONLY)
-
-
-def _shared_commit(shared: Path, up: dict, branch: str, closed_dirs: dict | None = None) -> Path:
-    """The series applied once per machine, in `shared`, by whichever leg comes first;
-    the others wait on the lock and take it. Returns the repository that holds it. A
-    leg that dies holding the lock frees it with its process (flock), and the next one
-    starts over: the commit is marked only once whole. `closed_dirs` ({dest: directory}) are laid in
-    with their folders, and the tree is named by what it holds (shared_key)."""
-    import fcntl  # the build nodes only, which are Linux
-    key = shared_key(up, closed_dirs or {})
-    repo, mark = shared / key, shared / ("%s.commit" % key)
-    shared.mkdir(parents=True, exist_ok=True)
-    fd = _open_lock(shared / ("%s.lock" % key))
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        if not mark.exists():
-            shutil.rmtree(repo, ignore_errors=True)
-            _init_repo(repo)
-            mirror = _wait_for_mirror(shared / "mozilla.git", up["mozilla_tag"])
-            if mirror:
-                print("materialize: the tag from the node's own fetch, %s" % mirror)
-                try:
-                    _fetch_and_apply(repo, up, branch, mirror=Path(mirror), closed_dirs=closed_dirs)
-                except (OSError, subprocess.CalledProcessError) as exc:
-                    print("materialize: the node's fetch could not be borrowed (%s): from GitHub" % exc)
-                    shutil.rmtree(repo, ignore_errors=True)
-                    _init_repo(repo)
-                    _fetch_and_apply(repo, up, branch, closed_dirs=closed_dirs)
-            else:
-                _fetch_and_apply(repo, up, branch, closed_dirs=closed_dirs)
-            commit = git(repo, "rev-parse", branch).decode().strip()
-            mark.write_text(commit + "\n", encoding="utf-8")
-            print("materialize: the series applied in %s, for every leg on this machine" % repo)
-        else:
-            print("materialize: the series was applied in %s by another leg" % repo)
-    finally:
-        os.close(fd)
-    return repo
-
-
-def materialize(into: Path, branch: str = "engine", shared: Path | None = None, closed_dirs: dict | None = None, require_closed: bool = False) -> str:
+def materialize(into: Path, branch: str = "engine", closed_dirs: dict | None = None, require_closed: bool = False) -> str:
     """For CI: makes `into` the engine's source tree, exactly as a checkout of the old
     full-tree branch was. Fetches the Mozilla tag one commit deep from Mozilla's
     repository, applies the series as `branch`, checks it out, and requires the tree to
     be the one UPSTREAM.json declares. Prints the built commit.
 
-    With `shared`, a directory every leg of the machine can reach: the fetch and the
-    series happen once there, and `into` borrows its objects (git alternates) and checks
-    out its own files. Both legs of a build node fetched the same tag from GitHub at the
-    same time and applied the same series, 3 min each and 6.6 when GitHub was slow
-    (04/11).
-
     `closed_dirs` ({dest: directory}, `--closed`) lays the closed files in with their folders, and the tree is the one UPSTREAM.json's exported_tree
     declares; with a closed dest that has no directory the tree is compared without every closed dest, against exported_tree_open, and a line per
-    missing dest says it was not verified. `require_closed` makes a missing directory a red stop. The shared tree is made with the directories the
-    first leg gives and is named by what it holds (shared_key): a leg with other directories applies its own."""
+    missing dest says it was not verified. `require_closed` makes a missing directory a red stop."""
     up = upstream()
     dirs = closed_dirs or {}
     entries, missing = closed_view(dirs, require_closed, command("materialize", "--into", str(into), "--require-closed", "--closed", "<dest>=<dir>"))
@@ -1178,36 +1136,10 @@ def materialize(into: Path, branch: str = "engine", shared: Path | None = None, 
     # Each phase timed: on a build node the Linux leg took 5.8 min here twice, Windows
     # 2.4, both starting together (04/11), and nothing said which phase it was.
     began = time.monotonic()
-    repo = None
-    if shared is not None:
-        try:
-            repo = _shared_commit(shared, up, branch, dirs)
-        except (OSError, subprocess.CalledProcessError) as exc:
-            # A leg that cannot use the shared tree builds its own, as before: slower,
-            # never wrong.
-            print("materialize: the shared tree in %s failed (%s): this leg fetches its own" % (shared, exc))
-            shared = None
-    if shared is None:
-        _fetch_tag(into, up)
-        fetched = time.monotonic()
-        tree = apply(into, tag, branch, force=True, closed_dirs=dirs)
-        applied = time.monotonic()
-    else:
-        fetched = time.monotonic()
-        alternates = into / ".git" / "objects" / "info" / "alternates"
-        alternates.parent.mkdir(parents=True, exist_ok=True)
-        alternates.write_text(str((repo / ".git" / "objects").resolve()) + "\n", encoding="utf-8", newline="\n")
-        # The tag came one commit deep: the borrowing repository must know where history
-        # stops too, or `git log` looks for the tag's parent. The build asks for one
-        # (config/milestone.txt's date, for the .rc files) and the Windows leg of
-        # candidate 41912498170 died on "Could not read" that commit.
-        shallow = repo / ".git" / "shallow"
-        if shallow.exists():
-            shutil.copyfile(shallow, into / ".git" / "shallow")
-        commit = (shared / ("%s.commit" % repo.name)).read_text(encoding="utf-8").strip()
-        git(into, "update-ref", "refs/heads/%s" % branch, commit)
-        tree = git(into, "rev-parse", "%s^{tree}" % branch).decode().strip()
-        applied = time.monotonic()
+    _fetch_tag(into, up)
+    fetched = time.monotonic()
+    tree = apply(into, tag, branch, force=True, closed_dirs=dirs)
+    applied = time.monotonic()
     key = "exported_tree_open" if missing else "exported_tree"
     expected = up.get(key)
     if missing and not expected:
@@ -1228,9 +1160,7 @@ def materialize(into: Path, branch: str = "engine", shared: Path | None = None, 
     git(into, "checkout", "-q", "-f", branch)
     head = git(into, "rev-parse", "HEAD").decode().strip()
     done = time.monotonic()
-    print("materialize: %s %.0f s, apply %.0f s, checkout %.0f s"
-          % ("fetch" if shared is None else "shared (fetch and apply, or wait for them)",
-             fetched - began, applied - fetched, done - applied))
+    print("materialize: fetch %.0f s, apply %.0f s, checkout %.0f s" % (fetched - began, applied - fetched, done - applied))
     print("materialized %s: %s (tree %s)" % (into, head, tree[:12]))
     return head
 
@@ -1513,6 +1443,12 @@ def mozilla_backport_problems(folder: str, files: list, data: dict, patch: Path)
     if not re.fullmatch(r"[0-9a-f]{40}", str(data["commit"])):
         found.append(fail("%s/%s" % (folder, BACKPORT), "commit %r is not a full sha" % data["commit"],
                               "name the commit of %s the diff comes from, as 40 hex digits" % MOZILLA_REPO, R_BACKPORT))
+    # A commit whose context lines the tag does not all have says how many must match; the proof is then the replay of the
+    # stored diff on the tag (backport_context_problems), which needs the source, so the text of hooks.patch is not compared here.
+    declared = "context" in data
+    if declared and (type(data["context"]) is not int or data["context"] < 1 or not str(data.get("context_reason") or "").strip()):
+        found.append(fail("%s/%s" % (folder, BACKPORT), "context must be a whole number of at least 1, with a context_reason",
+                          "write how many context lines must match and which neighbouring lines the tag does not have, or remove both", R_BACKPORT))
     ours = patch.read_bytes() if patch.exists() else b""
     for path in files:
         entry = (data["files"] if isinstance(data["files"], dict) else {}).get(path)
@@ -1534,10 +1470,89 @@ def mozilla_backport_problems(folder: str, files: list, data: dict, patch: Path)
             found.append(fail("%s/%s" % (folder, entry["diff"]),
                                   "it is not the diff that BACKPORT.json declares for %s (sha256 differs)" % path,
                                   "restore the diff of the commit, unedited, from Mozilla's repository", R_BACKPORT))
-        elif normalized_diff(file_section(ours, path)) != theirs:
+        elif not declared and normalized_diff(file_section(ours, path)) != theirs:
             found.append(fail("%s/hooks.patch" % folder, "it changes %s differently from commit %s" % (path, data["commit"]),
                                   "make the file the diff of that commit byte for byte, not a diff touched by hand: export it from the source branch",
                                   R_BACKPORT))
+    return found
+
+
+def _applied(content: bytes, path: str, section: bytes, *flags):
+    """The file after the diff, or None when git does not apply it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        (Path(tmp) / "one.patch").write_bytes(section)
+        done = subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--whitespace=nowarn", *flags, "one.patch"],
+                              cwd=tmp, capture_output=True)
+        return None if done.returncode else target.read_bytes()
+
+
+def _places(content: bytes, section: bytes, context: int) -> list:
+    """For each hunk, how many places of the file its old side fits, at the widest context that fits one at all: context lines
+    are dropped as `git apply -C<context>` drops them, the longer side first."""
+    lines = content.split(b"\n")
+    hunks, out = [], []
+    for line in section.split(b"\n"):
+        if line.startswith(b"@@"):
+            hunks.append([])
+        elif hunks and line[:1] in (b" ", b"-", b"+"):
+            hunks[-1].append(line)
+    for hunk in hunks:
+        lead = next((i for i, x in enumerate(hunk) if x[:1] != b" "), len(hunk))
+        trail = next((i for i, x in enumerate(reversed(hunk)) if x[:1] != b" "), len(hunk))
+        old = [x[1:] for x in hunk if x[:1] != b"+"]
+        while True:
+            count = sum(lines[i:i + len(old)] == old for i in range(len(lines) - len(old) + 1))
+            if count or (lead <= context and trail <= context):
+                break
+            if lead >= trail:
+                old, lead = old[1:], lead - 1
+            if trail > lead:
+                old, trail = old[:-1], trail - 1
+        out.append(count)
+    return out
+
+
+def backport_context_problems(source: Path, tag: str) -> list:
+    """A Mozilla commit whose diff does not fit the tag with all its context declares `context` in BACKPORT.json. The stored,
+    unedited diff is replayed on the tag's file with `git apply -C<context>`, and the result must be the file our hooks.patch
+    makes, byte for byte: every added and removed line is Mozilla's, at its place."""
+    found = []
+    for folder in existing_folders():
+        record = ROOT / folder / BACKPORT
+        if not record.exists():
+            continue
+        data = json.loads(record.read_text(encoding="utf-8"))
+        context = data.get("context")
+        if not is_mozilla_upstream(data.get("upstream")) or type(context) is not int or context < 1:
+            continue
+        ours = (ROOT / folder / "hooks.patch").read_bytes()
+        useless = True
+        for path, entry in sorted(data["files"].items()):
+            def red(what, fix):
+                found.append(fail("%s/%s" % (folder, BACKPORT), "%s: %s" % (path, what), fix, R_BACKPORT))
+            blob = subprocess.run(["git", "-C", str(source), "show", "%s:%s" % (tag, path)], capture_output=True)
+            if blob.returncode:
+                red("the tag %s does not have the file" % tag, "drop the backport or take another commit")
+                continue
+            section = file_section((ROOT / folder / entry["diff"]).read_bytes(), path)
+            if _applied(blob.stdout, path, section) is None:
+                useless = False
+            replayed = _applied(blob.stdout, path, section, "-C%d" % context)
+            if replayed is None:
+                red("the diff of the commit does not apply to the tag with %d lines of context" % context,
+                    "the tag changed the lines of the change itself: this is not the commit as it is")
+                continue
+            if any(n != 1 for n in _places(blob.stdout, section, context)):
+                red("a hunk of the diff fits more than one place of the tag's file", "declare a larger context, or do not carry it this way")
+            if replayed != _applied(blob.stdout, path, file_section(ours, path)):
+                red("hooks.patch does not give the file the diff of the commit gives",
+                    "make hooks.patch change what the commit changes and nothing else: export it from the source branch")
+        if useless:
+            found.append(fail("%s/%s" % (folder, BACKPORT), "context is declared and every diff applies with its full context",
+                              "remove context and context_reason", R_BACKPORT))
     return found
 
 
@@ -1927,6 +1942,7 @@ def problems(closed_dirs: dict | None = None, tree=None) -> list:
         if (ROOT / f / "hooks.patch").exists():
             found += patch_cr_problems(f, (ROOT / f / "hooks.patch").read_bytes())
     found += hooks_list.problems(ROOT)
+    found += hooks_list.registry_problems(ROOT)     # a gtest: row of tools/regressions.json names a test of the series
     found += gtest_list.problems(ROOT, tree, closed_dirs=closed_dirs)       # repo-06: tools/gtest-suites.json holds every suite of the series (the platforms: `check --source` reads moz.build above too)
     found += backport_record_problems()
     found += births.ledger_problems(births.load_ledger(), set(listed))
@@ -1953,10 +1969,10 @@ def compare_base_refusal(value: str) -> tuple[str, str] | None:
     """Why `value` cannot be the commit "main" stands for, as (what, fix), or None when it can: it resolves to a commit and that commit is an
     ancestor of HEAD (the series commit the export is born from), so a base from another line cannot make main's rows look like the
     branch's. Under GitHub Actions no value can: CI compares with origin/main, and a workflow must not be able to move it. The one test
-    of a base; `export --compare-base` and compare_ref both ask it."""
+    of a base; compare_ref asks it."""
     if os.environ.get("GITHUB_ACTIONS") == "true":
         return ("GitHub Actions compares with origin/main only: a workflow must not be able to move main",
-                "do not set %s or pass --compare-base in a workflow" % COMPARE_BASE_ENV)
+                "do not set %s in a workflow" % COMPARE_BASE_ENV)
     sha = compare_ref_resolves(value)
     if sha is None:
         return ("it does not resolve to a commit in this repository",
@@ -1969,7 +1985,7 @@ def compare_base_refusal(value: str) -> tuple[str, str] | None:
 
 def compare_ref() -> str:
     """The ref every comparison "against main" reads (the budgets, the raises register, the hook debt): the commit named by the environment
-    variable SERIES_COMPARE_BASE (`export --compare-base` sets it for the check and the tests of its gate), else origin/main. The one place
+    variable SERIES_COMPARE_BASE (set by hand, for a branch born before main's newest commits), else origin/main. The one place
     that says it: nothing else in tools/ names origin/main for a comparison. A value that compare_base_refusal refuses stops the command."""
     given = os.environ.get(COMPARE_BASE_ENV)
     if not given:
@@ -1980,27 +1996,33 @@ def compare_ref() -> str:
     return given
 
 
-def choose_compare_base(given: str | None) -> str | None:
-    """`export --compare-base <rev>`: the full sha of the commit the export compares "main" with, or None for the default (origin/main).
-    Stops, with the rule hook-03, on a rev compare_base_refusal refuses. Prints which base the export compares with."""
-    if given is None:
-        sha = compare_ref_resolves(MAIN_DEFAULT)
-        print("export: compared with %s (%s)" % (MAIN_DEFAULT, sha[:12] if sha else "not here yet: check fetches it"))
-        return None
-    refused = compare_base_refusal(given)
-    if refused:
-        raise SystemExit(halt(fail("python tools/engine.py export --compare-base %s" % given, refused[0], refused[1], R_BUDGET),
-                              command("export", "--source", "<source>", "--compare-base", given)))
-    sha = compare_ref_resolves(given)
-    print("export: compared with --compare-base %s" % sha[:12])
-    return sha
-
-
 def main_budget_text(name: str) -> str | None:
     """tools/<name> as the compare ref (origin/main unless a base is given) has it, never from the branch; None if it does not resolve."""
     done = subprocess.run(["git", "-C", str(ROOT), "show", "%s:tools/%s" % (compare_ref(), name)],
                           capture_output=True)
     return done.stdout.decode("utf-8") if done.returncode == 0 else None
+
+
+def main_hook_entries() -> list:
+    """The entries of every HOOKS.json the compare ref has (a file of main that is not a list is left out)."""
+    ref = compare_ref()
+    listed = git(ROOT, "ls-tree", "-r", "-z", "--name-only", ref).decode("utf-8")
+    found = []
+    for path in listed.split("\0"):
+        if path.endswith("/HOOKS.json"):
+            data = json.loads(git(ROOT, "show", "%s:%s" % (ref, path)).decode("utf-8"))
+            if isinstance(data, list):
+                found += [e for e in data if isinstance(e, dict) and all(k in e for k in ("file", "function", "kind", "line"))]
+    return found
+
+
+def deferred() -> int:
+    """port-07 for a candidate or a release (checks.yml runs this when release.yml calls it)."""
+    found = hook_contract.candidate_deferred_problems(ROOT)
+    for p in found:
+        print(p)
+    print("deferred hooks: %d" % len(found))
+    return 1 if found else 0
 
 
 def ensure_main_ref() -> None:
@@ -2192,7 +2214,7 @@ def contract_problems(against_main: bool = False, base=None) -> tuple[list, int,
                       + hook_contract.namespace_violations(ROOT, unqualified=True))
     # port-07 (C18): where Mozilla is quiet; offline (tools/churn.json and UPSTREAM.json), never debt. Its own function, not part of
     # contract_violations: that one is judged on any series root, this one needs the series' churn file.
-    violations = violations + hook_contract.churn_violations(ROOT)
+    violations = violations + hook_contract.churn_violations(ROOT) + hook_contract.proof_violations(ROOT)
     if not HOOK_DEBT.is_file():
         return [fail("tools/hook-debt.json", "it is missing", "write it once from every violation of now: `%s`" % command("hook-debt", "--init"),
                          R_BUDGET)], len(hooks), len(violations)
@@ -2225,9 +2247,20 @@ def check(source: Path | None = None, tag: str | None = None, against_main: bool
     tree = exported_gtest_tree(source)       # with the source, the platform of each suite is exact: the moz.build files above a gtest directory are read too
     found = problems(closed_dirs, tree) if closed_dirs or tree is not None else problems()
     found += folders.problems(ROOT)       # series-02: every folder states its relation to Mozilla (tools/folders.py)
+    found += [fail("%s includes %s" % (by, name), "the header of ours has no EXPORTS line, so a file that reaches the includer from dist/include does not find it",
+                   "export it in the moz.build of its directory (in the source, then export), or name the pair with its reason in tools/exported_includes.py", R_SERIES)
+              for name, by in exported_includes.missing(ROOT)]
+    found += mirrors.unledgered(ROOT, series_folders())      # mirror-01: a copy of Mozilla's code that the ledger does not pin
+    found += copies.undeclared(ROOT, series_folders())      # mirror-01: a comment that says "copied from Mozilla" carries its marker
+    found += feature_names.problems(ROOT, series_folders())      # a FEATURE.md names only what the series carries
+    found += dead_code.problems(ROOT, series_folders())          # no function, message or flag of ours that nothing runs
+    found += closed_path_problems()      # series-01: no file of a closed directory is named
+    found += switched_on.problems(ROOT, series_folders())        # a product folder says what switches it on
     if against_main:      # the CLI does; it needs git and origin/main, problems() and the tests' fakes do not
         main_hook, main_removed = load_main_budgets()       # origin/main resolves from here on, or this stopped (fail-closed)
+        found += hook_contract.new_deferred_problems(ROOT, main_hook_entries())      # port-07: `deferred` only shrinks
         found += folders.main_problems(ROOT)               # port-08: what is new against main (a backport's purpose, a defect's cost)
+        found += shape.problems(ROOT, series_folders(), compare_ref())      # port-10: a changed folder says which other shape was counted
         main_raises = load_main_raises()
         raises = json.loads(RAISES.read_text(encoding="utf-8")) if RAISES.is_file() else []
         found += raises_list_problems(raises, main_raises)
@@ -2281,7 +2314,7 @@ def shrink_budget() -> None:
 def hook_debt(init: bool = False, summary: bool = False) -> int:
     """Writes tools/hook-debt.json: without --init only the entries that still occur stay (the list
     never grows by itself); --summary prints the per-rule and per-folder counts and writes nothing."""
-    violations = hook_contract.contract_violations(ROOT)
+    violations = hook_contract.contract_violations(ROOT) + hook_contract.proof_violations(ROOT)
     debt = hook_contract.load_debt(HOOK_DEBT)
     if summary:
         print(hook_contract.debt_summary(debt))
@@ -2301,6 +2334,13 @@ def hook_locals(source: Path, tag: str) -> int:
     """C16 (hook-02 point 3) and C17 (point 7) with the whole function and the enclosing namespaces read from the Mozilla tag in
     `source`, not only from the lines a hunk shows: a hook that is not an anchor and passes a local of Mozilla's function, or that
     names a function of ours in a top-level namespace that is not `mozilla`, is red. Reads the tag's objects only."""
+    if not hook_contract.tag_in_source(source, tag):
+        print(fail("tools/engine.py hook-locals --source %s" % source,
+                   "hook-locals cannot run: the tag %s is not in the source repository, so the functions of Mozilla could not be read and every hook would "
+                   "pass; a rule that cannot run is not a pass" % (tag or "(none)"),
+                   "fetch the tag into the source (git -C <source> fetch --no-tags origin tag %s), then run hook-locals again" % (tag or "<tag>"), R_HOOK))
+        print("next: %s" % command("hook-locals", "--source", "<source>"))
+        return 1
     base = hook_contract.git_base_reader(source, tag)
     found = hook_contract.locals_violations(ROOT, base) + hook_contract.namespace_violations(ROOT, unqualified=True)
     for v in found:
@@ -2326,19 +2366,22 @@ def status(source: Path, head: str) -> int:
     return 1
 
 
-SOURCE_COMMANDS = ("status", "apply", "export", "verify", "drift", "port", "hook-locals")     # check needs it only with --against, gtest-list only with --write
+SOURCE_COMMANDS = ("status", "apply", "export", "verify", "drift", "port", "port-dry", "hook-locals")     # check needs it only with --against, gtest-list only with --write
 
 # The front door's list: every command with one line (a test requires each choice of the parser to be here).
 COMMAND_LINES = (
     ("status", "did the source move since the last export?"),
-    ("export", "write the series from the source tree (the node tests run first)"),
+    ("export", "write the series from the source tree (no test runs: the pull request round runs them)"),
     ("verify", "rebuild the tree from the series and compare it with the source head"),
     ("check", "the series' own rules, offline (also in CI)"),
     ("apply", "the series as a branch of the source: the tag and one commit per folder"),
     ("drift", "our patched Mozilla files that Mozilla changed between the tag and --to"),
+    ("numbers", "the portability numbers (hooks, lines, Mozilla files, exceptions, anchors) against the previous release tag (--since)"),
     ("port", "move the series to the tag --to: every conflict in one run, then UPSTREAM.json is written"),
     ("hooks-list", "write every folder's HOOKS.json from its hooks.patch (the export does it too)"),
     ("gtest-list", "every gtest suite the series defines and its platform, in tools/gtest-suites.json (--write writes it and needs the source, without it only compares; the export writes it too)"),
+    ("port-dry", "port-09: port dry to the release pinned in tools/next-tag.json; the folders in conflict are the ones it lists (--write lists them)"),
+    ("deferred", "the hooks that still carry a `deferred` quiet-anchor reason (port-07); a candidate and a release have none"),
     ("hook-debt", "drop the entries of tools/hook-debt.json that no longer occur (--summary only counts)"),
     ("hook-locals", "hooks that pass a local of Mozilla's function, read from the tag in the source"),
     ("shrink-budget", "lower the budgets to the lines the patches carry now"),
@@ -2368,9 +2411,6 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("-h", "--help", action="store_true", help="the front door: the state of the series, every command, the next one")
     ap.add_argument("--to", help="drift/port: the Mozilla tag to move to (a stable release, never a beta)")
     ap.add_argument("--into", type=Path, default=Path("."), help="materialize: the directory to make the tree")
-    ap.add_argument("--shared", type=Path, default=None,
-                    help="materialize: a directory every leg of this machine reaches; the tag is fetched "
-                         "and the series applied there once, and each leg borrows the objects")
     ap.add_argument("--source", type=Path, default=Path(os.environ["FIREFOX_SOURCE"]) if os.environ.get("FIREFOX_SOURCE") else None,
                     help="the Firefox source repository (or the environment variable FIREFOX_SOURCE); no default")
     ap.add_argument("--against", help="check: also try the backports of Mozilla commits against this tag, "
@@ -2384,15 +2424,13 @@ def build_parser() -> argparse.ArgumentParser:
                          "comparison is without every closed dest (a line says which were not verified); repeat it for each dest")
     ap.add_argument("--require-closed", action="store_true",
                     help="apply/materialize/verify: stop red when a closed dest has no --closed directory, naming it, instead of building without it")
-    ap.add_argument("--write", action="store_true", help="gtest-list: write tools/gtest-suites.json (without it the file is only compared)")
+    ap.add_argument("--write", action="store_true", help="gtest-list, port-dry: write tools/gtest-suites.json or the folders of tools/next-tag.json (without it the file is only compared)")
     ap.add_argument("--init", action="store_true", help="hook-debt: write the list from every violation of now (once)")
     ap.add_argument("--summary", action="store_true", help="hook-debt: count the list per rule and folder, write nothing")
     ap.add_argument("--base", help="the Mozilla tag the series is on (default: mozilla_tag of UPSTREAM.json)")
+    ap.add_argument("--since", help="numbers: the release tag to compare with (default: the highest firefox-N)")
     ap.add_argument("--head", help="the source branch (default: source_branch of UPSTREAM.json; apply: the branch it creates; port: the branch it makes)")
     ap.add_argument("--force", action="store_true", help="apply/port: rebuild an existing branch")
-    ap.add_argument("--compare-base", metavar="REV",
-                    help="export: the commit its gate compares main's budgets, raises register and hook debt with, instead of origin/main "
-                         "(an ancestor of HEAD: a branch born before main's newest commits names the one it was born from)")
     return ap
 
 
@@ -2511,14 +2549,20 @@ def main() -> int:
         if a.command == "drift":
             return drift(a.source, base, a.to)
         return port(a.source, base, a.to, a.head if a.head else "port/%s" % a.to, a.force, check_births=True, record_upstream=UPSTREAM, closed_dirs=dirs)
+    if a.command == "port-dry":
+        return port_dry.run(ROOT, a.source, base, port, a.write)
     if a.command == "materialize":
-        materialize(a.into, shared=a.shared, closed_dirs=dirs, require_closed=a.require_closed)
+        materialize(a.into, closed_dirs=dirs, require_closed=a.require_closed)
         return 0
     if a.command == "apply":
         apply(a.source, base, head, a.force, closed_dirs=dirs, require_closed=a.require_closed)
         return 0
     if a.command == "check":
         return check(a.source, a.against or None, against_main=True, closed_dirs=dirs)
+    if a.command == "numbers":
+        return numbers(a.since)
+    if a.command == "deferred":
+        return deferred()
     if a.command == "hook-debt":
         return hook_debt(a.init, a.summary)
     if a.command == "hook-locals":
@@ -2556,12 +2600,8 @@ def main() -> int:
     if a.command == "status":
         return status(a.source, head)
     if a.command == "export":
-        # The tests the build job runs, on the head's tree and on the series about to be written; the checkout takes the series
-        # only if they are green (tools/export_gate.py). The write is not reachable from here except through the gate.
-        import export_gate
-        declared = declared_owners(a.own)
-        compare = choose_compare_base(a.compare_base)
-        export_gate.gate(a.source, head, lambda scratch: export_into(scratch, a.source, base, head, declared), ROOT, compare_base=compare)
+        # The one writer (series-01). It runs no test and no check: the pull request round runs them on the commit that holds the export.
+        export_into(ROOT, a.source, base, head, declared_owners(a.own))
         return 0
     return verify(a.source, base, head, closed_dirs=dirs, require_closed=a.require_closed)
 

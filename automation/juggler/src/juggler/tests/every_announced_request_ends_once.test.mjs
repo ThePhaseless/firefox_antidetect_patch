@@ -189,7 +189,12 @@ test('S2c: a redirect to a channel that is not HTTP whose listener refuses the s
   // reached that OnDataAvailable: the parent died.
   const { events, observer, calls } = world();
   const parentChannel = {
-    onStartRequest: r => { calls.push(['start', r.channelId]); throw Object.assign(new Error('NS_BINDING_ABORTED'), { result: Cr.NS_BINDING_ABORTED }); },
+    onStartRequest: r => {
+      calls.push(['start', r.channelId]);
+      // The resource is refused, never the page's own request.
+      if (r.channelId !== 1)
+        throw Object.assign(new Error('NS_BINDING_ABORTED'), { result: Cr.NS_BINDING_ABORTED });
+    },
     onDataAvailable: r => { calls.push(['data', r.channelId]); throw new Error('MOZ_CRASH: Should never be called unless overridden'); },
     onStopRequest: (r, status) => calls.push(['stop', r.channelId, status]),
   };
@@ -213,7 +218,11 @@ test('S2d: the page goes while a redirect to a channel that is not HTTP is under
   // and its stop reaches it too, as the chain would without us. A channel that is not HTTP has no id to be told by.
   const { events, observer, calls } = world();
   const parentChannel = {
-    onStartRequest: r => { calls.push(['start', r.name]); throw Object.assign(new Error('NS_BINDING_ABORTED'), { result: Cr.NS_BINDING_ABORTED }); },
+    onStartRequest: r => {
+      calls.push(['start', r.name]);
+      if (r.name !== 'http')
+        throw Object.assign(new Error('NS_BINDING_ABORTED'), { result: Cr.NS_BINDING_ABORTED });
+    },
     onDataAvailable: r => calls.push(['data', r.name]),
     onStopRequest: (r, status) => calls.push(['stop', r.name, status]),
   };
@@ -222,7 +231,7 @@ test('S2d: the page goes while a redirect to a channel that is not HTTP is under
   const resource = { name: 'moz-extension:' };        // not an nsIHttpChannel: no channelId
   observer._onRedirect(c1, resource, 0);
   request._endWithItsPage();
-  assert.deepEqual(kinds(ends(events, '1')), ['failed'], 'the request ended with its page');
+  assert.deepEqual(kinds(ends(events, '1')), [], 'the page is gone: the client is told nothing, as on stock');
   assert.equal(request.httpChannel, undefined, 'and holds no channel');
   assert.equal(request._hopChannel, undefined, 'nor the one the redirect arrives on');
   assert.throws(() => request.onStartRequest(resource), e => e.result === Cr.NS_BINDING_ABORTED,
@@ -230,7 +239,7 @@ test('S2d: the page goes while a redirect to a channel that is not HTTP is under
   request.onStopRequest(resource, Cr.NS_BINDING_ABORTED);
   assert.deepEqual(calls.filter(call => call[1] === 'moz-extension:').map(call => call[0]), ['start', 'stop'],
       'each call of that channel reaches the listener once');
-  assert.deepEqual(kinds(ends(events, '1')), ['failed'], 'and the request does not end again');
+  assert.deepEqual(kinds(ends(events, '1')), [], 'and a late stop says nothing either');
 });
 
 test('guard: after the end, a channel that is not HTTP is not forwarded for a request no redirect out of HTTP left', () => {
@@ -244,7 +253,7 @@ test('guard: after the end, a channel that is not HTTP is not forwarded for a re
   request.onDataAvailable(stranger, { stream: true }, 0, 3);
   request.onStopRequest(stranger, 0);
   assert.equal(calls.length, before, 'nothing reached the page listener');
-  assert.deepEqual(kinds(ends(events, '1')), ['failed'], 'one end, with its page');
+  assert.deepEqual(kinds(ends(events, '1')), [], 'nothing is said of a request that ended with its page');
 });
 
 test('S4: the end does not depend on responseEndTime: not a number is 0', () => {
@@ -352,4 +361,17 @@ test('the trace says what the engine did: announce, redirect, stop with its chan
   const lines = traced.map(line => line.what);
   assert.ok(lines.includes('finish-mute'), lines.join());
   assert.deepEqual(traced.filter(line => line.what === 'stop').map(line => line.detail.which), ['current']);
+});
+
+test('the page of a request held by a route goes: the held channel is cancelled and the client is told nothing', () => {
+  // As on stock, where a page that closes says no end for what it was loading, held or not.
+  const { events, observer, listener } = world();
+  const c1 = channel(1, listener);
+  const request = started(observer, c1);
+  const cancelled = [];
+  request._interceptedChannel = { cancelInterception: error => cancelled.push(error) };
+  request._endWithItsPage();
+  assert.deepEqual(cancelled, [Cr.NS_BINDING_ABORTED], 'let go as the engine lets go of the channels of a closed tab');
+  assert.deepEqual(kinds(ends(events, '1')), [], 'no requestfinished and no requestfailed');
+  assert.equal(request._interceptedChannel, undefined, 'and nothing of it is kept');
 });

@@ -1,26 +1,44 @@
 # fingerprint/locale-time/session-declaration
 
 Category: build
-Prefs: juggler.locale.override (read by our functions, not by a hook line)
-Test: gtest:Intl_Locale_StealthSystemLocales.* (intl/locale/tests/gtest/TestStealthSystemLocales.cpp; the negative controls are NothingDeclaredIsMozillasPath, WithoutADeclarationTheSystemAnswers and TheFirstOfTheDeclaredListAsOneTag: with nothing declared Mozilla's path answers) and gtest:StealthDocumentLanguage.* (dom/base/test/gtest/TestStealthDocumentLanguage.cpp). The suite Intl_Locale_StealthSystemLocales and StealthDocumentLanguage must be in the gtest_filter of release.yml (G20, G42).
+Prefs: juggler.locale.override, juggler.timezone.override, stealthfox.language.containers, stealthfox.timezone.containers
+(read by our functions, not by a hook line)
+Test: gtest:Intl_Locale_StealthSystemLocales.* (intl/locale/tests/gtest; with nothing declared Mozilla's path answers),
+gtest:StealthDocumentLanguage.* (dom/base/test/gtest), wrapper:tests/test_context_locale_e2e.py
 
 ## What it does
 
-The languages of "the machine" (`OSPreferences::GetSystemLocales`, `GetSystemLocale`) are the session's declaration (`juggler.locale.override`), not the operating system's; they are empty only when the engine starts without the core, and then Mozilla's own path answers. The declared list is the list of the machine: tags in order, without a bare language that a regional tag of the same language already stands for, without q-values, without repeats. The same declaration gives the realm's language and time zone and the document language (dom/base/StealthSessionDeclaration.*, hooked from fingerprint/screen-window/geometry's files, which carry this folder's marker).
+This folder reads what the session and each context declare: the language and the time zone. The languages of the machine
+(`OSPreferences::GetSystemLocales`, `GetSystemLocale`) are the declared list, never the operating system's: tags in order, without
+q-values, repeats or a bare language a regional tag already stands for. A window resolves its zone as field, opener, container,
+session, and its language as field, session; a worker as owner, container, session. With nothing declared Mozilla's own path answers.
+
+The values are read when the locales are asked, not where the host is read: user preferences, which carry the declaration, are applied
+after the first requests XPCOM startup can make, and `OSPreferences` caches what it reads. The one earlier caller is the language of the
+browser's own interface, which a page cannot read.
 
 ## Hooks in Mozilla files
 
-- `dom/base/moz.build`: registration, after the closing `]` of EXPORTS.mozilla.dom (StealthSessionDeclaration.h) and after the closing `]` of UNIFIED_SOURCES (StealthSessionDeclaration.cpp). StealthDeclarationGate.h/.cpp are registered in gfx/thebes/moz.build, so nothing is missing here.
-- `intl/locale/OSPreferences.cpp`: registration, `#include "mozilla/intl/StealthSessionPrefs.h"` in a block of ours after Mozilla's includes; guard, first statement of `OSPreferences::GetSystemLocales`: `if (SessionSystemLocales(aRetVal)) return NS_OK;`; guard, first statement of `OSPreferences::GetSystemLocale`: `if (SessionSystemLocale(aRetVal)) return NS_OK;`. The two functions keep their names (G41: the existing gtest calls them). SessionSystemLocales / SessionSystemLocale answer true with the declared list (or its first tag) and false when nothing is declared; on true the host's list and the cache of mSystemLocales are never read.
-- `intl/locale/tests/gtest/moz.build`: registration, `UNIFIED_SOURCES += ["TestStealthSystemLocales.cpp"]` after the closing `]`.
+Each with what goes red without it.
 
-Why the guards are here and the declaration is read when the locales are asked, not where the host is read: the full explanation is in intl/locale/StealthSessionPrefs.h (user preferences, which carry juggler.locale.override, are applied after the first requests XPCOM startup can make, and OSPreferences caches what it reads for good; the one caller that can ask earlier is LocaleService::ReadRequestedLocales, whose result is the language of the browser's own interface, which a page cannot read; everything a page can reach asks later, and asks here).
+- `intl/locale/OSPreferences.cpp`: include, and the first statement of `GetSystemLocales` and of `GetSystemLocale`. Gtest
+  `TheDeclaredListIsWhatEveryCallerOfTheSystemSees`.
+- `dom/base/nsGlobalWindowOuter.cpp`: include, and `SetNewDocument` creates the realm's global with the declared language and zone in place
+  of Mozilla's two arguments. `test_intl_in_the_page_realm_follows_the_language_and_zone_*` in test_context_locale_e2e.py.
+- `dom/base/moz.build`, `intl/locale/moz.build`, the two gtest `moz.build`: our files.
 
 ## Our own files
 
-- `dom/base/StealthSessionDeclaration.cpp`
-- `dom/base/StealthSessionDeclaration.h`
+- `dom/base/StealthSessionDeclaration.{h,cpp}`
+- `intl/locale/StealthSessionPrefs.{h,cpp}`
 - `dom/base/test/gtest/TestStealthDocumentLanguage.cpp`
-- `intl/locale/StealthSessionPrefs.cpp`
-- `intl/locale/StealthSessionPrefs.h`
 - `intl/locale/tests/gtest/TestStealthSystemLocales.cpp`
+
+No copy of Mozilla code.
+
+## Shape
+
+chosen: hooks=11 files=6 removed=2 conflicts=0; fill the language and time zone fields in the content process too: hooks=9 files=5 removed=0 conflicts=0; why it is not shown that the content fill happens before the first global of a popup, where the page reads the language.
+
+The other shape would run SeedDeclaredTimezoneAndLanguage outside the parent process as well, and leave CreateNativeGlobalForInner (dom/base/nsGlobalWindowOuter.cpp) as Mozilla has it.
+A BrowsingContext made by window.open() is born in the content process, and its first global is created there.

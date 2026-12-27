@@ -33,6 +33,22 @@ test('the update programs are configured as Mozilla wrote them', () => {
   assert.doesNotMatch(mozconfig, /^ac_add_options --disable-(updater|maintenance-service|update-agent)/m);
 });
 
+test('our module is imported once by each file that asks it, and moz.build registers it', () => {
+  const wanted = {
+    'UpdateService.sys.mjs': 'import { StealthNoneOffered, stealthRefusesDownload } from',
+    'BackgroundUpdate.sys.mjs': 'import * as StealthUpdate from',
+  };
+  for (const [file, head] of Object.entries(wanted)) {
+    const imports = fs.readFileSync(path.join(UPDATE, file), 'utf8').split('\n')
+      .filter(l => /^import .*StealthUpdate\.sys\.mjs/.test(l));
+    assert.deepEqual(imports,
+      [`${head} "resource://gre/modules/StealthUpdate.sys.mjs"; // STEALTH-HOOK(stillborn/updater)`],
+      file);
+  }
+  assert.match(read('toolkit/mozapps/update/moz.build'),
+    /^EXTRA_JS_MODULES \+= \["StealthUpdate\.sys\.mjs"\]/m);
+});
+
 // The head of a function, cut out of the real text of Mozilla's file at the
 // first statement of Mozilla's that follows what the hooks put there, and run
 // on stubs: what the function does before Mozilla's own code starts.
@@ -50,13 +66,14 @@ function runHead(body, { cutGuard = false, update, thisArg = {} } = {}) {
   if (cutGuard) {
     // The negative control: the same head with the guard cut out.
     const cut = src.replace(
-      /if \(StealthUpdate\.\w+\([^)]*\)\) (\{[^}]*\}|return[^;]*;)[^\n]*\n/, '');
+      /if \((?:StealthUpdate\.\w+|stealthRefusesDownload)\([^)]*\)\) (\{[^}]*\}|return[^;]*;)[^\n]*\n/, '');
     assert.notEqual(cut, src, 'no guard to cut');
     src = cut;
   }
   const { m } = load();
   const sandbox = {
     StealthUpdate: m,
+    stealthRefusesDownload: m.stealthRefusesDownload,
     Components: { Exception: (msg, result) => ({ result }) },
     Cr: { NS_ERROR_NULL_POINTER: 0x80004003 },
     Ci: { nsIApplicationUpdateService: { DOWNLOAD_FAILURE_GENERIC: 'GENERIC' } },
@@ -92,7 +109,7 @@ function checkPart({ cutHook = false } = {}) {
   const { m } = load();
   return vm.runInNewContext(
     `(function (request) {\n${src}\nreturn updates;\n})`,
-    { StealthUpdate: m, StealthNoneOffered: m.StealthNoneOffered, LOG() {} });
+    { StealthNoneOffered: m.StealthNoneOffered, LOG() {} });
 }
 
 const answerOf = parse => ({
@@ -183,7 +200,7 @@ test('the update cadence is the release one', () => {
 function load() {
   let src = fs.readFileSync(path.join(UPDATE, 'StealthUpdate.sys.mjs'), 'utf8');
   src = src.replace(/^export /gm, '');
-  src += '\nmodule.exports = { StealthNoneOffered, refusesDownload, refusesHostTask };\n';
+  src += '\nmodule.exports = { StealthNoneOffered, stealthRefusesDownload, refusesHostTask };\n';
   const logged = [];
   const sandbox = { module: { exports: {} }, console: { info: m => logged.push(m) } };
   vm.runInNewContext(src, sandbox);
@@ -200,6 +217,6 @@ test('our functions: none offered, every download and task refused', () => {
   assert.equal(logged.length, 1);
   assert.equal(m.StealthNoneOffered([]).length, 0);
   assert.equal(logged.length, 1, 'nothing to say when nothing was offered');
-  assert.equal(m.refusesDownload(), true);
+  assert.equal(m.stealthRefusesDownload(), true);
   assert.equal(m.refusesHostTask(), true);
 });

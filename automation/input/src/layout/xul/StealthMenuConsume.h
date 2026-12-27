@@ -19,7 +19,7 @@
 #include "nsIContent.h"
 #include "nsNameSpaceManager.h"
 
-// STEALTH-MIRROR(consumeoutsideclicks-never) nsMenuPopupFrame::ConsumeOutsideClicks, nsMenuPopupFrame.cpp:1951-1962 at FIREFOX_159_0_RELEASE
+// STEALTH-MIRROR(consumeoutsideclicks-never) nsMenuPopupFrame::ConsumeOutsideClicks, nsMenuPopupFrame.cpp at FIREFOX_159_0_RELEASE
 // True when the engine is on, the build is not Windows (where Mozilla's own
 // branch answers) and the Windows branch would answer "never" for this popup's
 // parent.

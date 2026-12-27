@@ -18,22 +18,22 @@ namespace mozilla::widget {
 // screen.width x screen.height. Firefox sizes it to the HOST's monitor
 // (nsIScreen::GetRectDisplayPix), so a page read the machine's display in
 // fullscreen - innerWidth 2560 on a 1440p host behind a declared 1920x1080
-// screen, or the size of a CI desktop. The declared screen is in CSS pixels,
-// as the page reads it; the window is sized in device pixels, so it goes
-// through the window's own CSS scale (the declared device pixel ratio:
-// 1536x864 CSS at 125% is a 1920x1080 window) and then to desktop pixels.
+// screen, or the size of a CI desktop. The declared screen is in device
+// pixels (zoom.stealth.screen.device_width/height): the window is that rect, in
+// desktop pixels. It is not the CSS screen times a scale: a page lives at the
+// scale Gecko rounds to whole app units per device pixel, and at 1.75 the
+// 907x680 CSS screen of a 1600x1200 device screen times 1.75 is 1587x1190,
+// not the declared pixels (capture r14).
 Maybe<DesktopRect> StealthFullscreenRect(
-    const Maybe<CSSIntRect>& aDeclaredScreen,
-    CSSToLayoutDeviceScale aCSSToDevice,
+    const Maybe<LayoutDeviceIntRect>& aDeclaredScreen,
     DesktopToLayoutDeviceScale aDesktopToDevice,
     const DesktopPoint& aScreenOrigin) {
   if (!aDeclaredScreen || aDeclaredScreen->IsEmpty() ||
-      aCSSToDevice.scale <= 0.0f || aDesktopToDevice.scale <= 0.0f) {
+      aDesktopToDevice.scale <= 0.0f) {
     return Nothing();
   }
-  const LayoutDeviceRect device(
-      0.0f, 0.0f, float(aDeclaredScreen->Width()) * aCSSToDevice.scale,
-      float(aDeclaredScreen->Height()) * aCSSToDevice.scale);
+  const LayoutDeviceRect device(0.0f, 0.0f, float(aDeclaredScreen->Width()),
+                                float(aDeclaredScreen->Height()));
   DesktopRect rect = device / aDesktopToDevice;
   rect.MoveTo(aScreenOrigin);
   return Some(rect);
@@ -48,8 +48,7 @@ Maybe<DesktopRect> StealthDeclaredFullscreenRect(nsIWidget& aWidget) {
   if (screen) {
     origin = DesktopRect(screen->GetRectDisplayPix()).TopLeft();
   }
-  return StealthFullscreenRect(gfx::StealthDeclaredScreenRect(),
-                               aWidget.GetDefaultScale(),
+  return StealthFullscreenRect(gfx::StealthDeclaredScreenDeviceRect(),
                                aWidget.GetDesktopToDeviceScale(), origin);
 }
 

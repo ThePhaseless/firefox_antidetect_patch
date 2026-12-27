@@ -15,8 +15,7 @@ const {setTimeout} = ChromeUtils.importESModule('resource://gre/modules/Timer.sy
 const {StealthCursor} = ChromeUtils.importESModule('resource://gre/modules/juggler/StealthCursor.js');
 const {ContentMux} = ChromeUtils.importESModule('resource://gre/modules/juggler/ContentMux.js');
 const {GoneContexts} = ChromeUtils.importESModule('resource://gre/modules/juggler/GoneContexts.js');
-const {newProxyInfoFor, proxyForHost} = ChromeUtils.importESModule('resource://gre/modules/juggler/SessionRoute.js');
-const {syncTrrPrefs} = ChromeUtils.importESModule('resource://gre/modules/juggler/TrrPrefs.js');
+const {deriveRoad, newProxyInfoFor, proxyForHost} = ChromeUtils.importESModule('resource://gre/modules/juggler/SessionRoute.js');
 const {Preferences} = ChromeUtils.importESModule("resource://gre/modules/Preferences.sys.mjs");
 const {ContextualIdentityService} = ChromeUtils.importESModule("moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs");
 const {NetUtil} = ChromeUtils.importESModule('resource://gre/modules/NetUtil.sys.mjs');
@@ -25,6 +24,128 @@ const {AppConstants} = ChromeUtils.importESModule("resource://gre/modules/AppCon
 const Cr = Components.results;
 
 const helper = new Helper();
+
+// The service of the engine for the exits and the roads of the UDP of a PeerConnection, or null: a build with no WebRTC has no such
+// service, and no PeerConnection to give an address or a road to.
+function exitReflexService() {
+  try {
+    const factory = Cc['@mozilla.org/juggler/exit-reflex;1'];
+    return factory ? factory.getService(Ci.nsIJugglerExitReflex) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// The connection of a context to the DoH server, opened when the road of the context is born (nsIJugglerExitReflex.warmTheDoHOfAContext;
+// the rules, which contexts and where it runs, are in netwerk/dns/StealthTRRWarm.h). Behind a proxy every context has its own connection to
+// the DoH server, and its first lookup would open it inside the DNS phase of its first navigation: this opens it at the birth of the road.
+// The engine decides whether the lookups of the context go to the DoH of the session (it reads the roads this file has just published), and
+// does nothing for the default context and for a context with no proxy. Nothing waits for it and nothing is asked of the DNS: the call returns
+// at once, and the command that called it answers as it did. It is no failure of the command either: with no service (a build with no WebRTC)
+// nothing is done, silently, and for an error of the service the first lookup of the context opens the connection itself, as it always did;
+// the error is reported. The caller does not call it for a context that is offline (forceOffline, the same
+// state setForceOffline writes): a connection to the DoH server of a context that has no network would be one the user never opens.
+function warmTheDoH(userContextId) {
+  const service = exitReflexService();
+  if (!service)
+    return;
+  try {
+    service.warmTheDoHOfAContext(userContextId);
+  } catch (e) {
+    Components.utils.reportError(e);
+  }
+}
+
+// The confirmation of the DoH of a road, asked when the road is born, as Mozilla confirms its DoH in mode 2 before it trusts it
+// (nsIJugglerExitReflex.confirmTheDoHOfAContext; the rules, what answers and how long it waits, are the engine's, in netwerk/dns/
+// StealthTRRWarm.h: Juggler holds no timer and no number of the attempt; when one more is asked is retryTheDoHOfTheRoad below). `userContextId` 0 is the road of the default context (its own entry `0`
+// when it has a proxy, the entry `*` of the launch when it has none), N the road of the context N. The promise settles with true when the DoH is confirmed OR the confirmation does not apply (no service, a
+// context that has no DoH of the session), and with false only when the engine says the DoH did not answer. It never rejects, and
+// it is no failure of the command that asked: with no service, or for an error of the service (reported), the answer is true: on a road
+// with no outcome it writes nothing, and from a road that kept one it takes it away; either way the road is Mozilla's.
+function confirmTheDoH(userContextId) {
+  const service = exitReflexService();
+  if (!service)
+    return Promise.resolve(true);
+  let confirmed;
+  try {
+    confirmed = service.confirmTheDoHOfAContext(userContextId);
+  } catch (e) {
+    Components.utils.reportError(e);
+    return Promise.resolve(true);
+  }
+  return Promise.resolve(confirmed).then(answer => answer !== false, e => {
+    Components.utils.reportError(e);
+    return true;
+  });
+}
+
+// The first page of a context that has no proxy of its own under the proxy of the launch: the context lives by the road of the launch, and
+// its connection to the DoH server is its own. NOT when the context is created: the client creates the context and then gives it its proxy
+// (Browser.setContextProxy, which warms by its own road), and a connection opened at the creation would send the proxy of the launch a
+// CONNECT for a context that never uses it. A page is the first sign that the context will look names up by the road of the launch.
+function warmTheDoHOfTheFirstPage(registry, browserContext, isFirstPage) {
+  if (!isFirstPage || !browserContext.userContextId || browserContext._proxy || !registry._browserProxy || browserContext.forceOffline)
+    return;
+  warmTheDoH(browserContext.userContextId);
+}
+
+// The name PcUdpProxy asks the proxy filters about (netwerk/socket/StealthPcUdpProxy.cpp, DoLookup): a public https name, not the
+// address of the page. The bypass list of a proxy is judged on it, as the filter judges it for that lookup.
+const UDP_LOOKUP_HOST = 'stun.invalid';
+
+// The type of the road of the UDP of a PeerConnection (direct, a SOCKS5 proxy, or none because the proxy carries no UDP), born here, where
+// Juggler decides the road, and handed to the process that makes the ICE sockets: a PeerConnection finds it there when it is born, and
+// its gather needs no lookup of its own to know it (netwerk/socket/StealthPcUdpRoad.h, which holds the rules).
+//   `road` is the record that governs the road: the proxy of the browser for the launch (`userContextId` undefined), the proxy of a
+//   context for a context (null: the context has none of its own and takes the road of the launch).
+// The answer is the one the lookup gave: the record that applies to `stun.invalid` (its bypass list included) as an nsIProxyInfo, the
+// same object the filter gives a channel, or null when no record applies. What null means is the engine's to say, where the kind is
+// made: no proxy when the proxy type of the session is the engine's own, else a proxy that does not come as a record (the system's, a
+// PAC, the manual or the WPAD of the preferences), which is not declared: the PeerConnection asks for it, as it did.
+// The promise settles when the process that makes the sockets has the answer, and never rejects.
+function declareUdpRoad(road, userContextId) {
+  const service = exitReflexService();
+  if (!service)
+    return Promise.resolve();
+  let declared;
+  try {
+    const record = proxyForHost(road, UDP_LOOKUP_HOST);
+    const info = record ? newProxyInfoFor(record) : null;
+    declared = userContextId === undefined
+      ? service.declareLaunchUdpRoad(info)
+      : service.declareContextUdpRoad(userContextId, !!road, info);
+  } catch (e) {
+    Components.utils.reportError(e);
+    return Promise.resolve();
+  }
+  return Promise.resolve(declared).then(() => {}, e => Components.utils.reportError(e));
+}
+
+function sameCredentials(one, other) {
+  return one.username === other.username && one.password === other.password;
+}
+
+// Two records of the same proxy: the same type, host, port and credentials.
+function sameProxy(one, other) {
+  return one.type === other.type && one.host === other.host && one.port === other.port && sameCredentials(one, other);
+}
+
+// The outcome of the confirmation of the DoH a new road starts with: the outcome of the road it replaces when both go through the same
+// proxy (the exit moved, the proxy did not), and none for another proxy or for a road that had none before. The last outcome known is the
+// estimate until the new confirmation answers: with `'none'` kept the name goes on going to the proxy and no connection waits for an
+// address that does not come.
+function dohOfANewRoad(previousProxy, previousDoH, proxy) {
+  return previousProxy && proxy && sameProxy(previousProxy, proxy) ? previousDoH : undefined;
+}
+
+// The user context of the request of a channel: the one in its origin attributes, 0 when it has none. A channel always has a loadInfo
+// (netwerk/base/nsIChannel.idl) and the default OriginAttributes are context 0, Gecko's default context; so the filter (getProxyInfo)
+// and the engine (the origin attributes of the same channel) read ONE context for a request.
+function userContextIdOf(channel) {
+  const originAttributes = channel.loadInfo && channel.loadInfo.originAttributes;
+  return originAttributes ? originAttributes.userContextId : 0;
+}
 
 // A root is told apart by its page and by its browsing context.
 function rootKey(browserId, rootId) {
@@ -94,6 +215,10 @@ const IDENTITY_NAME = 'JUGGLER ';
 const PROCESS_EXIT_WAIT_MS = 3000;
 const PROCESS_KILL_WAIT_MS = 2000;
 const PROCESS_POLL_MS = 20;
+// A safety bound on the wait for a window's "activate", not a pace: the 5 s of a wait that only delays an input (PageHandler).
+// A window whose activation never comes (a window manager that refuses the focus) is not waited for again.
+const ACTIVATION_WAIT_MS = 5000;
+const windowsThatSayNoActivation = new WeakSet();
 const HUNDRED_YEARS = 60 * 60 * 24 * 365 * 100;
 
 // The name of an nsICookieValidation result, e.g. eRejectedNoneRequiresSecure.
@@ -111,15 +236,48 @@ const ALL_PERMISSIONS = [
 ];
 
 let globalTabAndWindowActivationChain = Promise.resolve();
+// The page the client brought to the front last (PageTarget), or null: see activateAndRun.
+let lastPageActivatedByClient = null;
+// What came to the front and when (ChromeUtils.now(), the clock of the births of the input), oldest first: a key let go
+// at an instant of the past reaches what was in front then. Only the last turns are kept, each as the id of its browser
+// (no element, so no closed window stays alive).
+const FRONT_TURNS_KEPT = 16;
+const frontTurns = [];
+function cameToFront(domWindow) {
+  const browserId = domWindow.gBrowser?.selectedBrowser?.browsingContext?.browserId;
+  if (!browserId || frontTurns[frontTurns.length - 1]?.browserId === browserId)
+    return;
+  frontTurns.push({at: ChromeUtils.now(), browserId});
+  if (frontTurns.length > FRONT_TURNS_KEPT)
+    frontTurns.shift();
+}
+// One function for every window: added twice to the same window it listens once.
+function onWindowActivate(event) {
+  cameToFront(event.currentTarget);
+}
 // This is a workaround for https://github.com/microsoft/playwright/issues/34586
 let didCreateFirstPage = false;
 let globalNewPageChain = Promise.resolve();
+
+// The contract id StealthDownloadIntercept (uriloader/exthandler) asks for.
+const DOWNLOAD_INTERCEPTOR_CONTRACT_ID = '@mozilla.org/juggler/download-interceptor;1';
+
+function registerDownloadInterceptor(interceptor) {
+  const factory = {
+    createInstance: iid => interceptor.QueryInterface(iid),
+    QueryInterface: ChromeUtils.generateQI([Ci.nsIFactory]),
+  };
+  const cid = Cc['@mozilla.org/uuid-generator;1'].getService(Ci.nsIUUIDGenerator).generateUUID();
+  Components.manager.QueryInterface(Ci.nsIComponentRegistrar)
+      .registerFactory(cid, 'Juggler download interceptor', DOWNLOAD_INTERCEPTOR_CONTRACT_ID, factory);
+}
 
 class DownloadInterceptor {
   constructor(registry) {
     this._registry = registry
     this._handlerToUuid = new Map();
     this._uuidToHandler = new Map();
+    this.QueryInterface = ChromeUtils.generateQI([Ci.nsIDownloadInterceptor]);
   }
 
   //
@@ -132,6 +290,12 @@ class DownloadInterceptor {
     let pageTarget = this._registry._browserIdToTarget.get(channel.loadInfo.browsingContext.top.browserId);
     if (!pageTarget)
       return false;
+
+    // The frame whose document this channel was loading. For the load of a frame `loadInfo.browsingContext` is the
+    // embedder's and `targetBrowsingContext` the frame's own (nsILoadInfo.idl, targetBrowsingContext).
+    pageTarget.emit(PageTarget.Events.DownloadStarted, {
+      frameId: helper.browsingContextToFrameId(channel.loadInfo.targetBrowsingContext),
+    });
 
     const browserContext = pageTarget.browserContext();
     const options = browserContext.downloadOptions;
@@ -273,9 +437,15 @@ export class TargetRegistry {
     // A page has one actor per fragment root: the top, and every frame whose parent is in another
     // process. The key is the page and the root together (see rootKey).
     this._rootActors = new Map();
+    // browsingContextId -> the name of its <iframe>, as the process of the embedder says it (onFrameNamed).
+    this._frameNames = new Map();
 
     this._proxiesWithClashingAuthCacheKeys = new Set();
     this._browserProxy = null;
+    // The road of the browser (the road of its proxy, or the direct line when it has none), known after the first command; null until then.
+    this._browserRoad = null;
+    // The outcome of the confirmation of the DoH of each road (see _dohRoads).
+    this._doh = { launch: undefined, contexts: new Map() };
     // Whether the first command has decided the road of the session (a proxy,
     // or none): until then the channel filter holds every channel unanswered.
     this._browserProxyDecided = false;
@@ -291,15 +461,17 @@ export class TargetRegistry {
 
     this._defaultContext = new BrowserContext(this, undefined, undefined);
 
+    // A lookup of the session got no answer from the DoH of the road of a context (netwerk/dns/StealthSessionResolver.cpp).
     Services.obs.addObserver({
-      observe: (subject, topic, data) => this._onFrameLoaderCrashed(subject, data),
-    }, 'oop-frameloader-crashed');
+      observe: (subject, topic, data) => this.confirmTheDoHOfARoadThatFailed(Number(data))
+    }, 'stealth-doh-lookup-failed');
 
     // A root whose browsing context is discarded has no process to wait for: without this its endpoint
     // would stay in the page's mux with no actor. The main root is not touched here; it changes its
     // browsing context with the top and ends with the page.
     Services.obs.addObserver({
       observe: (browsingContext, topic, data) => {
+        this._frameNames.delete(browsingContext.id);
         let browserId;
         try {
           browserId = browsingContext.browserId;
@@ -347,6 +519,12 @@ export class TargetRegistry {
         // Noopener popups from the same window have opener tab instead.
         openerTarget = this._browserToTarget.get(tab.openerTab.linkedBrowser);
       }
+      // Firefox builds a popup on later turns, so it can arrive after the client closed its context (destroy() removes
+      // the identity first). No target is made of it: it is closed, on the next turn and not inside its own TabOpen.
+      if (userContextId && !ContextualIdentityService.getPublicIdentityFromId(userContextId)) {
+        Services.tm.dispatchToMainThread(() => window.gBrowser.removeTab(tab, { skipPermitUnload: true }));
+        return;
+      }
       if (!browserContext)
         throw new Error(`Internal error: cannot find context for userContextId=${userContextId}`);
       const target = new PageTarget(this, window, tab, browserContext, openerTarget, isPopup);
@@ -375,6 +553,8 @@ export class TargetRegistry {
       }
       if (!domWindow.isChromeWindow)
         return;
+      // Before any wait: a window can be given the front while it is still loading.
+      domWindow.addEventListener('activate', onWindowActivate);
       // In persistent mode, window might be opened long ago and might be
       // already initialized.
       //
@@ -400,7 +580,16 @@ export class TargetRegistry {
       domWindowTabListeners.set(domWindow, [
         helper.addEventListener(tabContainer, 'TabOpen', event => onTabOpenListener(appWindow, domWindow, event)),
         helper.addEventListener(tabContainer, 'TabClose', onTabCloseListener),
+        helper.addEventListener(tabContainer, 'TabSelect', () => {
+          if (Services.focus.activeWindow === domWindow)
+            cameToFront(domWindow);
+        }),
       ]);
+      // Again, for a window whose first document, and the listener on it, was replaced while it loaded.
+      domWindow.addEventListener('activate', onWindowActivate);
+      // A window given the front before these listeners were here.
+      if (Services.focus.activeWindow === domWindow)
+        cameToFront(domWindow);
       for (const tab of domWindow.gBrowser.tabs)
         onTabOpenListener(appWindow, domWindow, { target: tab });
     };
@@ -443,9 +632,8 @@ export class TargetRegistry {
         onTabCloseListener({ target: tab });
     };
 
-    const extHelperAppSvc = Cc["@mozilla.org/uriloader/external-helper-app-service;1"].getService(Ci.nsIExternalHelperAppService);
     this._downloadInterceptor = new DownloadInterceptor(this);
-    extHelperAppSvc.setDownloadInterceptor(this._downloadInterceptor);
+    registerDownloadInterceptor(this._downloadInterceptor);
 
     Services.wm.addListener({ onOpenWindow, onCloseWindow });
     for (const win of Services.wm.getEnumerator(null))
@@ -480,7 +668,7 @@ export class TargetRegistry {
       const [cacheKey2, proxy2] = proxyAuthCacheKeyAndProxy[i + 1];
       if (cacheKey1 !== cacheKey2)
         continue;
-      if (proxy1.username === proxy2.username && proxy1.password === proxy2.password)
+      if (sameCredentials(proxy1, proxy2))
         continue;
       // `proxy1` and `proxy2` have the same caching key, but serve different credentials.
       // We have to bust HTTP Auth Cache everytime there's a request that will use either of the proxies.
@@ -499,56 +687,188 @@ export class TargetRegistry {
     // proxy" from "my proxy was refused", and cannot tell either from a
     // session that quietly goes out in the clear.
     newProxyInfoFor(proxy);
-    const previous = this._browserProxy;
-    this._browserProxy = proxy;
-    try {
-      // Before the hold is lifted: no channel leaves with a proxy and without DoH.
-      this._syncTrrPrefs();
-    } catch (e) {
-      this._browserProxy = previous;
-      throw e;
-    }
-    this._decideBrowserProxy();
+    // A new road of the same proxy starts with the outcome of the one it replaces, a road of another proxy with none
+    // (dohOfANewRoad). Before the hold is lifted: no channel leaves with a proxy and without DoH.
+    this._decideRoad(proxy, proxy.road, dohOfANewRoad(this._browserProxy, this._dohRoads().launch, proxy));
+    // What a refusal or a rollback does is done above, in this turn and with a throw, as it always was.
+    // The type of the road of the UDP of a PeerConnection is declared in the same turn, and the command answers after it
+    // and after the confirmation of the DoH of the road (the engine's timer, never Juggler's): a client that gets the answer opens
+    // its pages on a road whose DoH is known.
+    const declared = declareUdpRoad(proxy, undefined);
+    const confirmed = this._confirmTheDoHOfTheLaunch(proxy);
+    return Promise.all([declared, confirmed]).then(() => {});
+  }
+
+  // The outcome of the confirmation of the DoH of each road, kept apart from the proxy record (the client's text, which this file
+  // never changes): `launch` for the road of the browser, `contexts` by userContextId, each `'none'` when the DoH did not answer and
+  // absent otherwise. It belongs to the ROAD: a road of the same proxy that replaces it (setBrowserProxy, BrowserContext.setProxy) starts
+  // with it (dohOfANewRoad) and is confirmed again, a road of another proxy and no proxy (setNoBrowserProxy) start with none, and the
+  // entry of a context that ended keeps it with its proxy (GoneContexts), which is why it is not dropped with the context.
+  // Made on first use too, for a registry built without its constructor.
+  _dohRoads() {
+    return this._doh || (this._doh = { launch: undefined, contexts: new Map() });
+  }
+
+  // What is known of the attempts at the DoH of a proxy record, so of one road: a road of another record starts with none. `inFlight` is
+  // the attempt that has not answered; `interval` and `notBefore` are Mozilla's step for a DoH that did not confirm (network.trr.
+  // retry-timeout-ms, doubled at each failure up to network.trr.max-retry-timeout-ms, TRRService.cpp), measured from the last answer.
+  _dohAttemptOf(proxy) {
+    const attempts = this._dohAttempts || (this._dohAttempts = new WeakMap());
+    let attempt = attempts.get(proxy);
+    if (!attempt)
+      attempts.set(proxy, attempt = {inFlight: false, interval: 0, notBefore: 0});
+    return attempt;
+  }
+
+  // One attempt at the DoH of the road of `userContextId`, whose record is `proxy`: it settles as confirmTheDoH does. The record of the
+  // attempts keeps the last one, so that a command can wait for the one not answered yet.
+  _attemptTheDoH(userContextId, proxy) {
+    const attempt = this._dohAttemptOf(proxy);
+    attempt.inFlight = true;
+    return attempt.answer = confirmTheDoH(userContextId).then(confirmed => {
+      attempt.inFlight = false;
+      attempt.interval = confirmed ? 0 : !attempt.interval ? Services.prefs.getIntPref('network.trr.retry-timeout-ms') :
+          Math.min(attempt.interval * 2, Services.prefs.getIntPref('network.trr.max-retry-timeout-ms'));
+      attempt.notBefore = attempt.interval ? ChromeUtils.now() + attempt.interval : 0;
+      return confirmed;
+    });
+  }
+
+  // A navigation of `browserContext` starts. When the DoH of its road did not answer, one more attempt is made, unless one has not
+  // answered yet or Mozilla's step has not passed: with no navigation there is no attempt, and the navigation does not wait for it. An
+  // answer takes `doh-none` away from the road, for the connections opened from then on.
+  retryTheDoHOfTheRoad(browserContext) {
+    this._askTheDoHOfTheRoadAgain(browserContext, true);
+  }
+
+  // A lookup on a road whose DoH answered when it was born got no answer: it is confirmed again, as Mozilla does in mode 2, and a
+  // `false` writes `doh-none`, so that the connections opened from then on go by name. A DoH that is only slow to that lookup is
+  // judged by the confirmation alone, and nothing changes when it confirms.
+  confirmTheDoHOfARoadThatFailed(userContextId) {
+    const browserContext = userContextId ? this._userContextIdToBrowserContext.get(userContextId) : this._defaultContext;
+    if (browserContext)
+      this._askTheDoHOfTheRoadAgain(browserContext, false);
+  }
+
+  _askTheDoHOfTheRoadAgain(browserContext, theRoadHasNone) {
+    const proxyOfTheContext = browserContext._proxy;
+    const onTheLaunch = !proxyOfTheContext || this._onTheRoadOfTheLaunch(browserContext.userContextId, proxyOfTheContext);
+    const proxy = onTheLaunch ? this._browserProxy : proxyOfTheContext;
+    const state = this._dohRoads();
+    const outcome = onTheLaunch ? state.launch : state.contexts.get(browserContext.userContextId);
+    if (!proxy || (outcome === 'none') !== theRoadHasNone || browserContext.forceOffline)
+      return;
+    const attempt = this._dohAttemptOf(proxy);
+    if (attempt.inFlight || ChromeUtils.now() < attempt.notBefore)
+      return;
+    if (onTheLaunch)
+      this._confirmTheDoHOfTheLaunch(proxy);
+    else
+      browserContext._confirmTheDoH(proxy);
+  }
+
+  // The confirmation of the DoH of the road of the launch, started after the road is published (the engine reads the entry `*`). Its answer
+  // replaces the outcome the road started with: a `false` writes `doh-none` in the entry, so that the engine takes the road of a DoH that
+  // does not answer, a `true` takes it away; the road is published again only when the outcome changes. An answer that comes after the
+  // road changed (another record, none) is of a road that no longer exists and is dropped: the proxy record that was asked about is no
+  // longer the browser's.
+  _confirmTheDoHOfTheLaunch(proxy) {
+    return this._attemptTheDoH(0, proxy).then(confirmed => {
+      const state = this._dohRoads();
+      const outcome = confirmed ? undefined : 'none';
+      if (this._browserProxy !== proxy || state.launch === outcome)
+        return;
+      const before = state.launch;
+      state.launch = outcome;
+      try {
+        this._deriveRoad();
+      } catch (e) {
+        // The prefs are back where they were (syncTrrPrefs): the road stays as it was, and the command is no failure.
+        state.launch = before;
+        Components.utils.reportError(e);
+      }
+    });
+  }
+
+  // The default context began to ignore certificate errors, after the birth of the road of the launch: a DoH that did not answer may have
+  // been refused for its certificate. It is asked again and the command answers after it, so that no connection opens on the old outcome.
+  // Never two attempts at once: one not answered yet is waited for, and another is made only if the road still has the mark. Only for the
+  // default context on the road of the launch with that mark; for any other state the command waits for nothing and asks nothing.
+  confirmTheDoHOfTheLaunchAgain(browserContext) {
+    const proxy = this._browserProxy;
+    const onTheLaunch = !browserContext.userContextId && (!browserContext._proxy || this._onTheRoadOfTheLaunch(0, browserContext._proxy));
+    if (!proxy || !onTheLaunch || browserContext.forceOffline || this._dohRoads().launch !== 'none')
+      return;
+    const attempt = this._dohAttemptOf(proxy);
+    if (attempt.inFlight)
+      return attempt.answer.then(() => this.confirmTheDoHOfTheLaunchAgain(browserContext));
+    return this._confirmTheDoHOfTheLaunch(proxy);
   }
 
   // The session goes out with no proxy: an explicit decision, so that the
   // filter answers the channels that waited with the default road.
-  setNoBrowserProxy() {
+  setNoBrowserProxy(road) {
+    // The proxy is gone, and so is the outcome of the confirmation of its DoH: it was the outcome of that road.
+    // DoH stays on while a context still has a proxy; otherwise it goes off before the held channels are answered with
+    // the default road.
+    this._decideRoad(null, road, undefined);
+    // The direct road of this machine is the exit of the session now: the command answers when its UDP road is declared.
+    return declareUdpRoad(null, undefined).then(() => {});
+  }
+
+  // The road of the browser becomes this one, and the channels that waited are answered. If the prefs that follow it
+  // cannot be written, the road stays as it was and the command fails.
+  _decideRoad(proxy, road, doh) {
     const previous = this._browserProxy;
-    this._browserProxy = null;
+    const previousRoad = this._browserRoad;
+    const previousDoH = this._dohRoads().launch;
+    this._browserProxy = proxy;
+    this._browserRoad = road;
+    this._dohRoads().launch = doh;
     try {
-      // DoH stays on while a context still has a proxy; otherwise it goes off
-      // before the held channels are answered with the default road.
-      this._syncTrrPrefs();
+      this._deriveRoad();
     } catch (e) {
       this._browserProxy = previous;
+      this._browserRoad = previousRoad;
+      this._dohRoads().launch = previousDoH;
       throw e;
     }
     this._decideBrowserProxy();
   }
 
-  // The proxy records present: the browser-wide one and those of every live
-  // context, each with its userContextId. The DoH prefs, and the list of the
-  // contexts that have a proxy, follow this set (see TrrPrefs.js). It is the
-  // same registry that proxyRecordFor() answers the channel filter from.
+  // Whether the proxy of the default context (userContextId 0) is the proxy of the launch: the same type, host, port and credentials.
+  _onTheRoadOfTheLaunch(userContextId, proxy) {
+    return !userContextId && !!proxy && !!this._browserProxy && sameProxy(proxy, this._browserProxy);
+  }
+
+  // The proxy records present: the browser-wide one with its road, and those of every live
+  // context, each with its userContextId. The DoH prefs, and the roads pref, follow this set
+  // (SessionRoute.deriveRoad, TrrPrefs.js). It is the same registry that proxyRecordFor()
+  // answers the channel filter from.
   _proxiesPresent() {
+    const dohOf = this._dohRoads().contexts;
+    // The default context behind the proxy of the launch (a persistent context) is on the road of the launch: one road, one outcome.
     const live = [...this._browserContextIdToBrowserContext.values()]
-        .map(bc => ({ userContextId: bc.userContextId, proxy: bc._proxy }));
+        .map(bc => ({ userContextId: bc.userContextId, proxy: bc._proxy,
+          doh: this._onTheRoadOfTheLaunch(bc.userContextId, bc._proxy) ? this._dohRoads().launch : dohOf.get(bc.userContextId) }));
     // A context that ended with a proxy stays proxied for the resolver for the life of the browser: its lookups in flight (a beacon
     // sent as it closed, an OCSP request, a retry) resolve after it is gone, and the resolver decides from this list alone
     // (StealthSessionResolver). Dropped from it, they went to the host's resolver. The ids are never reused, so no live context
     // inherits the entry; nothing is dropped on a timer.
     const liveIds = new Set(live.map(context => context.userContextId));
-    const ended = GoneContexts.entries().filter(context => !liveIds.has(context.userContextId));
+    const ended = GoneContexts.entries().filter(context => !liveIds.has(context.userContextId))
+        .map(context => ({ ...context, doh: dohOf.get(context.userContextId) }));
     return {
       browserProxy: this._browserProxy,
+      browserRoad: this._browserRoad,
+      browserDoH: this._dohRoads().launch,
       contexts: live.concat(ended),
     };
   }
 
-  _syncTrrPrefs() {
-    const {browserProxy, contexts} = this._proxiesPresent();
-    syncTrrPrefs(browserProxy, contexts);
+  _deriveRoad() {
+    const {browserProxy, browserRoad, browserDoH, contexts} = this._proxiesPresent();
+    deriveRoad(browserProxy, browserRoad, contexts, undefined, browserDoH);
   }
 
   get browserProxyDecided() {
@@ -568,8 +888,7 @@ export class TargetRegistry {
   }
 
   getProxyInfo(channel) {
-    const originAttributes = channel.loadInfo && channel.loadInfo.originAttributes;
-    return this.proxyFor(channel.URI.host, originAttributes ? originAttributes.userContextId : undefined);
+    return this.proxyFor(channel.URI.host, userContextIdOf(channel));
   }
 
   /**
@@ -578,8 +897,9 @@ export class TargetRegistry {
    * `getProxyInfo`, for every request of the session, and TelemetrySend for
    * the pingsender background task it starts at exit (B266), which must leave
    * by the road the browser's own request to that host would have taken. A
-   * request with no origin attributes has no context and takes the browser's
-   * proxy, as it always did.
+   * caller that has no context to give (TelemetrySend, which passes `undefined`)
+   * takes the browser's proxy, as it always did; a channel always has one
+   * (`userContextIdOf`: 0, the default context, when it has no origin attributes).
    */
   proxyFor(host, userContextId) {
     return proxyForHost(this.proxyRecordFor(userContextId), host);
@@ -674,6 +994,8 @@ export class TargetRegistry {
       target = this._browserToTarget.get(browser);
     }
     browser.focus();
+    // The new page is the one the client brought to the front.
+    lastPageActivatedByClient = null;
     didCreateFirstPage = true;
     return target.id();
   }
@@ -682,12 +1004,12 @@ export class TargetRegistry {
     return Array.from(this._browserToTarget.values());
   }
 
-  targetForBrowser(browser) {
-    return this._browserToTarget.get(browser);
-  }
-
   targetForBrowserId(browserId) {
     return this._browserIdToTarget.get(browserId);
+  }
+
+  onFrameNamed(browsingContextId, name) {
+    this._frameNames.set(browsingContextId, name);
   }
 
   // Called by JugglerFrameParent for the actor of a CURRENT top-level document
@@ -706,45 +1028,87 @@ export class TargetRegistry {
     if (this._rootActors.get(key) === actor)
       this._rootActors.delete(key);
   }
+}
 
-  // ⛔ AN IFRAME'S PROCESS CRASHING IS NOT THE TAB CRASHING. The owner element of an out-of-process iframe's
-  // BrowserParent is the <browser> of the TAB (BrowserBridgeParent::Init, SetOwnerElement), so the notification comes
-  // with the tab's frameloader for either crash, and before the engine passed the crashed BrowsingContext's id as `data`
-  // (nsFrameLoader::MaybeNotifyCrashed) the tab branch closed the whole page for a crash of one iframe. `data` is that
-  // id, empty when the notification does not say (a frameloader that failed to build: a tab).
-  //
-  // A context that is named but already gone (the iframe was removed, or the page navigated, in the same turn as the
-  // crash) is neither: there is nothing of it to tell, and the tab is not what crashed.
-  _onFrameLoaderCrashed(frameLoader, data) {
-    const browser = frameLoader.ownerElement;
-    if (!browser) {
-      return;
-    }
-    const target = this._browserToTarget.get(browser);
-    if (!target) {
-      return;
-    }
-    if (data) {
-      const crashed = BrowsingContext.get(data);
-      if (!crashed) {
+// The change of process of a page's <browser>, so that a load of the client starts after it. A load started while
+// the change is in flight is loaded into the browsing context the change replaces, and dies in the parent with
+// NS_BINDING_ABORTED "replaced browsing context" (DocumentLoadListener::MaybeTriggerProcessSwitch).
+//
+// It begins when CanonicalBrowsingContext::ChangeRemoteness calls `prepareToChangeRemoteness` on the <browser> (every
+// change of the top, same process or not): the call goes through the XPCOM proxy of the element (getInterfaceProxy,
+// customElements.js), which reads the property from the element, so the one set on THIS element is what runs.
+// It ends on `DidChangeBrowserRemoteness`, one task later: the event is dispatched before the parent resumes the load
+// in the new process (FinishTopContent). A change that fails says no event: the navigation that asked for it ends
+// (`aborted`), and a page that is closed or whose process crashed ends it too (`dispose`).
+export class SwitchGate {
+  constructor(browser, nextTask) {
+    this._browser = browser;
+    this._nextTask = nextTask;
+    this._change = null;
+    // The navigation the parent said it moves, told just before the change it causes.
+    this._movedId = undefined;
+    this._hadOwn = Object.prototype.hasOwnProperty.call(browser, 'prepareToChangeRemoteness');
+    this._original = browser.prepareToChangeRemoteness;
+    const gate = this;
+    browser.prepareToChangeRemoteness = function(...args) {
+      gate._begin();
+      return gate._original.apply(this, args);
+    };
+    this._onDidChange = () => {
+      const change = this._change;
+      if (!change)
         return;
-      }
-      if (crashed.parent) {
-        target.frameCrashed(crashed);
-        return;
-      }
-    }
-    target.emit(PageTarget.Events.Crashed);
-    target.dispose();
-    target.closeCrashedTab();
+      const generation = change.generation;
+      this._nextTask(() => {
+        if (change.generation !== generation)
+          return;
+        this._end(change);
+      });
+    };
+    browser.addEventListener('DidChangeBrowserRemoteness', this._onDidChange);
   }
 
-  targetForId(targetId) {
-    for (const target of this._browserToTarget.values()) {
-      if (target.id() === targetId)
-        return target;
+  // The promise of the change in flight, or null: with none, the caller does not even wait a turn.
+  pending() {
+    return this._change ? this._change.promise : null;
+  }
+
+  moved(navigationId) {
+    this._movedId = navigationId;
+  }
+
+  aborted(navigationId) {
+    if (this._change && navigationId && this._change.navigationId === navigationId)
+      this._end(this._change);
+  }
+
+  dispose() {
+    this._browser.removeEventListener('DidChangeBrowserRemoteness', this._onDidChange);
+    if (this._hadOwn)
+      this._browser.prepareToChangeRemoteness = this._original;
+    else
+      delete this._browser.prepareToChangeRemoteness;
+    if (this._change)
+      this._end(this._change);
+  }
+
+  // A change that replaces one in flight is the same wait, for the newer navigation.
+  _begin() {
+    if (!this._change) {
+      const change = { generation: 0 };
+      change.promise = new Promise(resolve => change.resolve = resolve);
+      this._change = change;
     }
-    return null;
+    this._change.generation++;
+    this._change.navigationId = this._movedId;
+    this._movedId = undefined;
+  }
+
+  _end(change) {
+    if (this._change !== change)
+      return;
+    this._change = null;
+    change.resolve();
   }
 }
 
@@ -763,6 +1127,8 @@ export class PageTarget {
     this._browserId = this._linkedBrowser.browsingContext.browserId;
     this._browserContext = browserContext;
     this._viewportSize = undefined;
+    // The page resized its popup after the last viewport of the client.
+    this._resizedByPage = false;
     // A window.open popup of a page, not a tab (isPopupWindow).
     this._isPopup = isPopup;
     // { screencastId } while a screencast is running on this page, undefined
@@ -805,17 +1171,24 @@ export class PageTarget {
           this._onNavigated(aLocation);
       },
     };
+    this.switchGate = new SwitchGate(this._linkedBrowser, callback => Services.tm.dispatchToMainThread(callback));
     this._eventListeners = [
+      () => this.switchGate.dispose(),
       helper.addObserver(this._updateModalDialogs.bind(this), 'common-dialog-loaded'),
+      helper.addObserver(this._onPopupResizedByPage.bind(this), 'stealth-popup-resized-by-page'),
       helper.addProgressListener(tab.linkedBrowser, navigationListener, Ci.nsIWebProgress.NOTIFY_LOCATION),
       helper.addEventListener(this._linkedBrowser, 'DOMModalDialogClosed', event => this._updateModalDialogs()),
+      helper.addEventListener(this._linkedBrowser, 'oop-browser-crashed', event => this._onProcessCrashed(event)),
+      helper.addEventListener(this._linkedBrowser, 'oop-browser-buildid-mismatch', event => this._onProcessCrashed(event)),
       // The chrome window's "fullscreen" event, on entering and on leaving
       // (nsGlobalWindowOuter::FinishFullscreenChange): the pin follows.
       helper.addEventListener(this._window, 'fullscreen', () => this.updateViewportSize().catch(e => {})),
     ];
 
     this._disposed = false;
+    const isFirstPage = browserContext.pages.size === 0;
     browserContext.pages.add(this);
+    warmTheDoHOfTheFirstPage(registry, browserContext, isFirstPage);
     this._registry._browserToTarget.set(this._linkedBrowser, this);
     this._registry._browserIdToTarget.set(this._browserId, this);
     // The actors that were there before the target: the top first, so a root that is not the main one finds
@@ -829,14 +1202,75 @@ export class PageTarget {
     this._registry.emit(TargetRegistry.Events.TargetCreated, this);
   }
 
-  async activateAndRun(callback = () => {}, { muteNotificationsPopup = false } = {}) {
+  // Firefox's FrameCrashedEvent, dispatched on the tab's <browser> for the crash of the tab's process and for the
+  // crash of an out-of-process iframe's process alike: `isTopFrame` tells them apart.
+  _onProcessCrashed(event) {
+    if (!event.isTopFrame) {
+      // A frame already gone (removed, or the page navigated, in the same turn): there is nothing to tell.
+      const crashed = BrowsingContext.get(event.browsingContextId);
+      if (crashed)
+        this.frameCrashed(crashed);
+      return;
+    }
+    this.emit(PageTarget.Events.Crashed);
+    this.dispose();
+    // After the dispatch: Firefox's own handlers of this event, above the <browser>, still find the tab.
+    Services.tm.dispatchToMainThread(() => this.closeCrashedTab());
+  }
+
+  // Whether a person looking at the screen has this page in front: a key let go reaches that page alone.
+  isInFront() {
+    const tabBrowser = this._tab.linkedBrowser.documentGlobal.gBrowser;
+    return Services.focus.activeWindow === this._window && tabBrowser.selectedTab === this._tab;
+  }
+
+  // The page of the client that a person has in front; null when what is in front is none of them.
+  pageInFront() {
+    return [...this._registry._browserToTarget.values()].find(target => target.isInFront()) ?? null;
+  }
+
+  // The page of the client that a person had in front at `instant`; null when it was none of them (or it has closed
+  // since), undefined when the instant is before every turn that is known.
+  pageInFrontAt(instant) {
+    const turn = frontTurns.findLast(t => t.at <= instant);
+    return turn && (this._registry._browserIdToTarget.get(turn.browserId) ?? null);
+  }
+
+  // Every command brings its page to the front, except one that goes on with a gesture (`goesOn`: a release, a move
+  // with a button held) when the client has brought no other page to the front since it brought this one: what is in
+  // front then, the gesture put there (a popup the press opened), and it stays on top. When the client has, the page
+  // comes back to the front and the release reaches it. `callback` is told which of the two happened.
+  async activateAndRun(callback = () => {}, { muteNotificationsPopup = false, goesOn = false } = {}) {
     const ownerWindow = this._tab.linkedBrowser.documentGlobal;
     const tabBrowser = ownerWindow.gBrowser;
     // Serialize all tab-switching commands per tabbed browser
     // to disallow concurrent tab switching.
     const result = globalTabAndWindowActivationChain.then(async () => {
-      this._window.focus();
-      if (tabBrowser.selectedTab !== this._tab) {
+      // Decided in this command's turn, after the commands before it.
+      const activate = !goesOn || lastPageActivatedByClient !== this;
+      // Whether this command really brought the page in front: another window was, or another tab of this one was
+      // selected. A frame of another process has the focus of such a page only a round trip later.
+      let cameForward = false;
+      if (activate) {
+        lastPageActivatedByClient = this;
+        // focus() only asks: the window says "activate" once it is in front, and only from then is a key sent to it
+        // received by a focused document, as a key a person types is. Awaited when another window of ours is in front:
+        // the application holds the foreground, so the request is not refused. With no active window nothing is awaited.
+        const activeWindow = Services.focus.activeWindow;
+        cameForward = activeWindow !== this._window || tabBrowser.selectedTab !== this._tab;
+        const activated = activeWindow && activeWindow !== this._window && !windowsThatSayNoActivation.has(this._window)
+            ? helper.awaitFirst(this._window, ['activate', 'unload'], ACTIVATION_WAIT_MS)
+            : null;
+        this._window.focus();
+        if (activated && !await activated) {
+          const window = this._window;
+          windowsThatSayNoActivation.add(window);
+          // A late one, from a busy machine: the window says it after all, and its commands wait again.
+          window.addEventListener('activate', () => windowsThatSayNoActivation.delete(window), {once: true});
+          dump(`juggler: a window said no "activate" within ${ACTIVATION_WAIT_MS} ms of focus(): its commands no longer wait for it\n`);
+        }
+      }
+      if (activate && tabBrowser.selectedTab !== this._tab) {
         const promise = helper.awaitEvent(ownerWindow, 'TabSwitchDone');
         tabBrowser.selectedTab = this._tab;
         await promise;
@@ -844,13 +1278,17 @@ export class PageTarget {
       const notificationsPopup = muteNotificationsPopup ? this._linkedBrowser?.ownerDocument.getElementById('notification-popup') : null;
       notificationsPopup?.style.setProperty('pointer-events', 'none');
       try {
-        await callback();
+        await callback(activate, cameForward);
       } finally {
         notificationsPopup?.style.removeProperty('pointer-events');
       }
     });
     globalTabAndWindowActivationChain = result.catch(error => { /* swallow errors to keep chain running */ });
     return result;
+  }
+
+  nameSaidByTheEmbedder(browsingContextId) {
+    return this._registry._frameNames.get(browsingContextId) || '';
   }
 
   frameIdToBrowsingContext(frameId) {
@@ -909,7 +1347,6 @@ export class PageTarget {
   }
 
   updateOverridesForBrowsingContext(browsingContext = undefined) {
-    this.updateTouchOverride(browsingContext);
     this.updateUserAgent(browsingContext);
     this.updateDPPXOverride(browsingContext);
     this.updateEmulatedMedia(browsingContext);
@@ -990,10 +1427,6 @@ export class PageTarget {
     browsingContext.defaultLoadFlags = (this._browserContext.disableCache || this.disableCache) ? disableFlags : enableFlags;
   }
 
-  updateTouchOverride(browsingContext = undefined) {
-    (browsingContext || this._linkedBrowser.browsingContext).touchEventsOverride = this._browserContext.touchOverride ? 'enabled' : 'none';
-  }
-
   updateUserAgent(browsingContext = undefined) {
     (browsingContext || this._linkedBrowser.browsingContext).customUserAgent = this._browserContext.defaultUserAgent;
   }
@@ -1005,6 +1438,9 @@ export class PageTarget {
   // which made set_viewport_size wait forever on a zoomed page.
   updateDPPXOverride(browsingContext = undefined) {
     browsingContext ||= this._linkedBrowser.browsingContext;
+    // A tab that has been closed has no browsing context left.
+    if (!browsingContext)
+      return;
     browsingContext.overrideDPPX = this._browserContext.deviceScaleFactor || this._initialDPPX;
   }
 
@@ -1028,6 +1464,9 @@ export class PageTarget {
 
   async updateViewportSize() {
     await waitForWindowReady(this._window);
+    // Closed while the window was loading: there is no viewport to set.
+    if (!this._linkedBrowser.browsingContext)
+      return;
     this.updateDPPXOverride();
 
     // Viewport size is defined by three arguments:
@@ -1039,8 +1478,9 @@ export class PageTarget {
     // The "default size" (1) is only respected when the page is opened.
     // Otherwise, explicitly set page viewport prevales over browser context
     // default viewport.
-    const viewportSize = pinnedViewportSize(this._window.fullScreen, this._viewportSize, this._browserContext.defaultViewportSize,
-        this._isPopup && this._browserContext.defaultViewportIsDeclared);
+    const viewportSize = this._resizedByPage ? undefined :
+        pinnedViewportSize(this._window.fullScreen, this._viewportSize, this._browserContext.defaultViewportSize,
+            this._isPopup && this._browserContext.defaultViewportIsDeclared);
     if (viewportSize) {
       const {width, height} = viewportSize;
       this._linkedBrowser.style.setProperty('width', width + 'px');
@@ -1057,26 +1497,62 @@ export class PageTarget {
         this._linkedBrowser.browsingContext.inRDMPane = true;
       }
 
+      // The declared window follows the client the resize below gives it: a popup's outer size, and a browser
+      // window the client chose a viewport for is a restored one from now on.
+      this._linkedBrowser.browsingContext.stealthWindowFollowsViewport(
+          !!this._viewportSize || !this._browserContext.defaultViewportIsDeclared,
+          this._window.document.documentElement.getAttribute('uidensity') === 'compact');
       const stackRect = this._linkedBrowser.closest('.browserStack').getBoundingClientRect();
       const toolbarTop = stackRect.y;
-      this._window.resizeBy(width - this._window.innerWidth, height + toolbarTop - this._window.innerHeight);
+      // A resize of nothing is not nothing: it leaves the maximized mode, and a window of the maximized size in
+      // the normal mode has another declared frame (juggler/tests/a_viewport_of_the_window_size_keeps_it_maximized.test.mjs).
+      const dw = Math.trunc(width - this._window.innerWidth);
+      const dh = Math.trunc(height + toolbarTop - this._window.innerHeight);
+      let resized = false;
+      if (dw || dh) {
+        this._window.resizeBy(dw, dh);
+        resized = true;
+      }
 
       await this._awaitContentSize(width, height);
-      // The restore that the size-only resize made is over: the real window goes onto the declared origin.
-      if (stealthW > 0)
+      // Firefox picks the UI density from the window's height (browser.js gUIDensity), so the bar above the
+      // content may have changed with the resize: the window is sized again around the same content.
+      const barChange = Math.trunc(height + this._linkedBrowser.closest('.browserStack').getBoundingClientRect().y -
+          this._window.innerHeight);
+      if (barChange) {
+        this._window.resizeBy(0, barChange);
+        resized = true;
+      }
+      // The restore that the size-only resize made is over: the real window goes onto the declared origin. Only a
+      // maximized window that nothing resized is there already, and a move would restore it. After a resize the
+      // state can still read maximized for a while (an X11 window manager answers later), so it moves.
+      if (stealthW > 0 && (resized || this._window.windowState !== this._window.STATE_MAXIMIZED))
         this._moveOntoDeclaredOrigin();
     } else {
-      this._linkedBrowser.style.removeProperty('width');
-      this._linkedBrowser.style.removeProperty('height');
-      this._linkedBrowser.style.removeProperty('box-sizing');
-      this._linkedBrowser.closest('.browserStack').style.removeProperty('overflow');
-      this._linkedBrowser.closest('.browserStack').style.removeProperty('contain');
-      this._linkedBrowser.closest('.browserStack').style.removeProperty('scrollbar-width');
-      this._linkedBrowser.browsingContext.inRDMPane = false;
+      this._releaseViewport();
 
       const actualSize = this._linkedBrowser.getBoundingClientRect();
       await this._awaitContentSize(actualSize.width, actualSize.height);
     }
+  }
+
+  _releaseViewport() {
+    this._linkedBrowser.style.removeProperty('width');
+    this._linkedBrowser.style.removeProperty('height');
+    this._linkedBrowser.style.removeProperty('box-sizing');
+    this._linkedBrowser.closest('.browserStack').style.removeProperty('overflow');
+    this._linkedBrowser.closest('.browserStack').style.removeProperty('contain');
+    this._linkedBrowser.closest('.browserStack').style.removeProperty('scrollbar-width');
+    this._linkedBrowser.browsingContext.inRDMPane = false;
+  }
+
+  // The page resized its popup (StealthWindowOrigin.h says it before the window is resized): the content follows
+  // the window again, as on a machine nobody drives, until the client sets a viewport.
+  _onPopupResizedByPage(subject, topic, browserId) {
+    if (browserId !== String(this._browserId))
+      return;
+    this._resizedByPage = true;
+    this._releaseViewport();
   }
 
   // The declared screen is on and the viewport has been set: d is read now, after the
@@ -1144,6 +1620,7 @@ export class PageTarget {
 
   async setViewportSize(viewportSize) {
     this._viewportSize = viewportSize;
+    this._resizedByPage = false;
     await this.updateViewportSize();
   }
 
@@ -1332,6 +1809,8 @@ export class PageTarget {
 
   dispose() {
     this._disposed = true;
+    if (lastPageActivatedByClient === this)
+      lastPageActivatedByClient = null;
     // ⛔ Before anything else touches the window: the overlay holds
     // listeners on it and a pref observer, and a listener left on a window
     // that is going away is a leak nobody will look for here.
@@ -1376,12 +1855,15 @@ export class PageTarget {
 }
 
 PageTarget.Events = {
+  DownloadStarted: Symbol('PageTarget.DownloadStarted'),
   ContentDetached: Symbol('PageTarget.ContentDetached'),
   Crashed: Symbol('PageTarget.Crashed'),
   DialogOpened: Symbol('PageTarget.DialogOpened'),
   FrameCrashed: Symbol('PageTarget.FrameCrashed'),
   ScreencastFrame: Symbol('PageTarget.ScreencastFrame'),
 };
+// The bound of the waits on a window coming forward, for the ones the page's handler holds in the same chain.
+PageTarget.ACTIVATION_WAIT_MS = ACTIVATION_WAIT_MS;
 
 function fromProtocolColorScheme(colorScheme) {
   if (colorScheme === 'light' || colorScheme === 'dark')
@@ -1396,7 +1878,7 @@ function fromProtocolColorScheme(colorScheme) {
 // while ICU's own lookup, the one a realm's override goes through, is exact:
 // "america/phoenix" passes Intl and fails there. An offset ("+05:00") is a
 // valid Intl time zone but not a zone ICU opens by name, so it is refused too.
-function ianaZone(timezoneId) {
+export function ianaZone(timezoneId) {
   let zone;
   try {
     zone = new Intl.DateTimeFormat('en-US', { timeZone: timezoneId }).resolvedOptions().timeZone;
@@ -1406,6 +1888,54 @@ function ianaZone(timezoneId) {
   if (zone.startsWith('+') || zone.startsWith('-'))
     return undefined;
   return zone;
+}
+
+// The zones the live contexts declare, by container, as the engine reads them
+// (intl/locale/StealthSessionPrefs.h, ContainerTimezone): "<userContextId>=<zone>"
+// entries separated by ";", in the order of the ids; a context with no zone of
+// its own has no entry. The default context is the container 0.
+function containerTimezones(registry) {
+  const entries = [];
+  for (const context of registry._browserContextIdToBrowserContext.values()) {
+    if (context.timezoneOverride)
+      entries.push([context.userContextId, context.timezoneOverride]);
+  }
+  entries.sort((a, b) => a[0] - b[0]);
+  return entries.map(([userContextId, zone]) => userContextId + '=' + zone).join(';');
+}
+
+// The pref `stealthfox.timezone.containers` is what the engine reads for a context with no field of its own (the first
+// realm of a popup, a worker born while no page of its container is open) and what its callback follows to update the
+// service workers already alive. Written after the pages are updated, and only when the value changes. Written as the
+// DEFAULT value, which is not saved in prefs.js: a persistent profile would read the previous session's zones.
+function writeContainerTimezones(registry) {
+  const value = containerTimezones(registry);
+  if (Services.prefs.getStringPref('stealthfox.timezone.containers', '') !== value)
+    Services.prefs.getDefaultBranch('').setStringPref('stealthfox.timezone.containers', value);
+}
+
+// The language each live context declares, for the pref `stealthfox.language.containers`: "<userContextId>=<list>"
+// entries separated by "|" (a list holds "," and ";" itself), in the order of the ids; a context that never asked has no
+// entry. The default context is the container 0.
+function containerLanguages(registry) {
+  const entries = [];
+  for (const context of registry._browserContextIdToBrowserContext.values()) {
+    if (context.languageOverride)
+      entries.push([context.userContextId, context.languageOverride]);
+  }
+  entries.sort((a, b) => a[0] - b[0]);
+  return entries.map(([userContextId, list]) => userContextId + '=' + list).join('|');
+}
+
+// The pref `stealthfox.language.containers` is what the engine reads for a service worker, whose process holds no
+// BrowsingContext of its container and so never sees the field: born with no page of its container open, it takes the
+// container's entry (StealthSessionPrefs.h, OrContainerLanguage); alive, its callback moves it when the entry changes
+// (dom/workers/StealthContainerTimezone.cpp). Written after the pages are updated, and only when the value changes, as
+// the zones are. Written as the DEFAULT value, which is not saved in prefs.js.
+function writeContainerLanguages(registry) {
+  const value = containerLanguages(registry);
+  if (Services.prefs.getStringPref('stealthfox.language.containers', '') !== value)
+    Services.prefs.getDefaultBranch('').setStringPref('stealthfox.language.containers', value);
 }
 
 class BrowserContext {
@@ -1440,7 +1970,6 @@ class BrowserContext {
     this._serviceWorkerListener = null;
     this._serviceWorkerUnregistrations = new Set();
     this._serviceWorkerError = null;
-    this.touchOverride = false;
     this.forceOffline = false;
     this.disableCache = false;
     this.colorScheme = 'none';
@@ -1538,8 +2067,8 @@ class BrowserContext {
       Services.ppmm.sharedData.flush();
     }
     this._registry._updateProxiesWithSameAuthCacheAndDifferentCredentials();
-    // The context leaves the registry but not the resolver's list: GoneContexts keeps its proxy, and _proxiesPresent lists it.
-    this._registry._syncTrrPrefs();
+    // The context leaves the registry but not the roads pref: GoneContexts keeps its proxy, and _proxiesPresent lists it.
+    this._registry._deriveRoad();
     await this.setServiceWorkersBlocked(false);
   }
 
@@ -1602,18 +2131,68 @@ class BrowserContext {
     newProxyInfoFor(proxy);
     // Clear AuthCache.
     Services.obs.notifyObservers(null, "net:clear-active-logins");
+    // The record is kept whole, its `road` with it: SessionRoute.deriveRoad takes the proxy info and the entry of the roads pref from
+    // that road, and GoneContexts keeps it when the context ends.
     const previous = this._proxy;
+    const dohOfTheContexts = this._registry._dohRoads().contexts;
+    const previousDoH = dohOfTheContexts.get(this.userContextId);
     this._proxy = proxy;
+    // The new road of the same proxy starts with the outcome of the one it replaces, a road of another proxy with none (dohOfANewRoad).
+    const kept = dohOfANewRoad(previous, previousDoH, proxy);
+    if (kept === undefined)
+      dohOfTheContexts.delete(this.userContextId);
+    else
+      dohOfTheContexts.set(this.userContextId, kept);
     try {
       // In the same turn as the store: no channel is filtered between the two.
       // The names of this proxy are excluded from DoH, the other names go over it.
-      this._registry._syncTrrPrefs();
+      this._registry._deriveRoad();
     } catch (e) {
       // A proxy with no DoH behind it would leak the names to the host's resolver.
       this._proxy = previous;
+      if (previousDoH !== undefined)
+        dohOfTheContexts.set(this.userContextId, previousDoH);
       throw e;
     }
     this._registry._updateProxiesWithSameAuthCacheAndDifferentCredentials();
+    // The road of the context is born, and so is the connection of its lookups to the DoH server: opened now, with no wait, again for a
+    // proxy that replaces another (a context that has pages looks up with the new one at its next navigation). Not for a context that is
+    // offline (forceOffline): it opens no connection.
+    if (!this.forceOffline)
+      warmTheDoH(this.userContextId);
+    // The road of the UDP of the PeerConnections of this context is declared: the command answers after it.
+    const declared = declareUdpRoad(proxy, this.userContextId);
+    // The command answers when the DoH of the context is known too.
+    const confirmed = this._confirmTheDoH(proxy);
+    return Promise.all([declared, confirmed]).then(() => {});
+  }
+
+  // The confirmation of the DoH of the road of this context (see confirmTheDoH), started after the road is published. Its answer replaces
+  // the outcome the road started with: a `false` writes `doh-none` in the entry of the context, a `true` takes it away, and the road is
+  // published again only when the outcome changes. The default context (userContextId 0) asks only for a proxy that is not the launch's:
+  // behind the proxy of the launch it is on that road, confirmed by setBrowserProxy. Nothing for a context that is offline
+  // (forceOffline): it opens no connection to the DoH server, as warmTheDoH does not, and keeps the outcome it has. An answer that comes
+  // after the context took another record is of a road that no longer exists and is dropped; one that comes after the context ended is
+  // kept: the entry of an ended context stays (GoneContexts), and so does its outcome.
+  _confirmTheDoH(proxy) {
+    if (this.forceOffline || this._registry._onTheRoadOfTheLaunch(this.userContextId, proxy))
+      return Promise.resolve();
+    return this._registry._attemptTheDoH(this.userContextId, proxy).then(confirmed => {
+      const dohOfTheContexts = this._registry._dohRoads().contexts;
+      const before = dohOfTheContexts.get(this.userContextId);
+      const outcome = confirmed ? undefined : 'none';
+      if (this._proxy !== proxy || before === outcome)
+        return;
+      const write = value => value === undefined ? dohOfTheContexts.delete(this.userContextId) : dohOfTheContexts.set(this.userContextId, value);
+      write(outcome);
+      try {
+        this._registry._deriveRoad();
+      } catch (e) {
+        // The prefs are back where they were (syncTrrPrefs): the road stays as it was, and the command is no failure.
+        write(before);
+        Components.utils.reportError(e);
+      }
+    });
   }
 
   setIgnoreHTTPSErrors(ignoreHTTPSErrors) {
@@ -1637,6 +2216,7 @@ class BrowserContext {
       // And it is also more correct this way: ignoring CERTIFICATE errors is not
       // the same thing as turning HSTS off.
       certOverrideService.setDisableAllSecurityChecksAndLetAttackersInterceptMyDataForUserContext(this.userContextId, true);
+      return this._registry.confirmTheDoHOfTheLaunchAgain(this);
     } else {
       certOverrideService.setDisableAllSecurityChecksAndLetAttackersInterceptMyDataForUserContext(this.userContextId, false);
     }
@@ -1658,6 +2238,7 @@ class BrowserContext {
       : locale;
     for (const page of this.pages)
       page.updateLanguageOverride();
+    writeContainerLanguages(this._registry);
   }
 
   // An IANA zone ("America/Phoenix"). Clearing goes back to the session's
@@ -1684,12 +2265,7 @@ class BrowserContext {
     }
     for (const page of this.pages)
       page.updateTimezoneOverride();
-  }
-
-  setTouchOverride(touchOverride) {
-    this.touchOverride = touchOverride;
-    for (const page of this.pages)
-      page.updateTouchOverride();
+    writeContainerTimezones(this._registry);
   }
 
   setForceOffline(forceOffline) {
@@ -1708,7 +2284,10 @@ class BrowserContext {
     this.defaultViewportSize = viewport ? viewport.viewportSize : undefined;
     this.defaultViewportIsDeclared = !!(viewport && viewport.isDeclaredDefault);
     this.deviceScaleFactor = viewport ? viewport.deviceScaleFactor : undefined;
-    await Promise.all(Array.from(this.pages).map(page => page.updateViewportSize()));
+    await Promise.all(Array.from(this.pages).map(page => {
+      page._resizedByPage = false;
+      return page.updateViewportSize();
+    }));
   }
 
   async setInitScripts(scripts) {

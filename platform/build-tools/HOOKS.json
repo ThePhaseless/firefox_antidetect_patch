@@ -5,7 +5,8 @@
   "kind": "add",
   "form": "registration",
   "line": "from mozbuild.stealth_build_tools import stealth_absolute_object_path  # STEALTH-HOOK(platform/build-tools)",
-  "test": "py:scripts/ci/test_stealth_build_tools.py::test_the_link_rule_lists_the_absolute_path_not_the_relative_one"
+  "test": "py:scripts/ci/test_stealth_build_tools.py::test_the_link_rule_mozbuild_writes_names_the_absolute_objects",
+  "why": "the old test called only our function"
  },
  {
   "file": "python/mozbuild/mozbuild/backend/recursivemake.py",
@@ -14,7 +15,8 @@
   "form": "wrap-expression",
   "line": "        objs_ref = \" \\\\\\n    \".join(stealth_absolute_object_path(o, os.path.relpath(o, obj.objdir)) for o in objs)  # STEALTH-HOOK(platform/build-tools)",
   "removed": "        objs_ref = \" \\\\\\n    \".join(os.path.relpath(o, obj.objdir) for o in objs)",
-  "test": "py:scripts/ci/test_stealth_build_tools.py::test_the_link_rule_lists_the_absolute_path_not_the_relative_one"
+  "test": "py:scripts/ci/test_stealth_build_tools.py::test_the_link_rule_mozbuild_writes_names_the_absolute_objects",
+  "why": "the old test called only our function"
  },
  {
   "file": "python/mozbuild/mozbuild/frontend/data.py",
@@ -24,7 +26,7 @@
   "line": "            if len(unified_prefix) > 30:  # STEALTH-HOOK(platform/build-tools)",
   "removed": "            if len(unified_prefix) > 20:",
   "test": "py:scripts/ci/test_stealth_build_tools.py::test_two_directories_that_collided_at_20_characters_get_two_names",
-  "exception": "a declared value (20 -> 30) that Mozilla writes on two adjacent lines: no wrap or guard expresses it; it concerns only the build (G35, approved by the pm: platform/build-tools)",
+  "exception": "a declared value (20 -> 30) that Mozilla writes on two adjacent lines: no wrap or guard expresses it; it concerns only the build (G35)",
   "reason_kind": "expression",
   "pm": "approvato"
  },
@@ -36,7 +38,7 @@
   "line": "                unified_prefix = unified_prefix[-30:].split(\"/\", 1)[-1]  # STEALTH-HOOK(platform/build-tools)",
   "removed": "                unified_prefix = unified_prefix[-20:].split(\"/\", 1)[-1]",
   "test": "py:scripts/ci/test_stealth_build_tools.py::test_two_directories_that_collided_at_20_characters_get_two_names",
-  "exception": "a declared value (20 -> 30) that Mozilla writes on two adjacent lines: no wrap or guard expresses it; it concerns only the build (G35, approved by the pm: platform/build-tools)",
+  "exception": "a declared value (20 -> 30) that Mozilla writes on two adjacent lines: no wrap or guard expresses it; it concerns only the build (G35)",
   "reason_kind": "expression",
   "pm": "approvato"
  },
@@ -62,7 +64,8 @@
   "kind": "add",
   "form": "registration",
   "line": "from stealth_download_watchdog import stealth_urlretrieve  # STEALTH-HOOK(platform/build-tools)",
-  "test": "py:scripts/ci/test_stealth_download_watchdog.py::test_the_call_passed_as_download_is_the_one_guarded"
+  "test": "py:scripts/ci/test_stealth_download_watchdog.py::test_the_only_download_of_vsdownload_is_the_hooked_one",
+  "why": "the named test passed without the hook; this one now asserts the import and the call"
  },
  {
   "file": "third_party/python/vsdownload/vsdownload.py",

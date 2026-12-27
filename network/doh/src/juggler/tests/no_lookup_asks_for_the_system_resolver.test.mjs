@@ -89,12 +89,11 @@ test('the resolver hook: two calls at the top of the functions that build the re
   const text = read('netwerk/dns/nsHostResolver.cpp');
   assert.match(text, /\n#include "DNSLogging\.h"\n\n#include "StealthSessionResolver\.h"  \/\/ STEALTH-HOOK\(network\/doh\)\n\n/);
   const resolve = body(text, 'nsresult nsHostResolver::ResolveHost(', 'nsAutoCString host(aHost);');
-  assert.match(resolve, /nsResolveHostCallback\* aCallback\) \{\n  StealthApplySessionFlags\(aHost, aOriginAttributes, &flags\);  \/\/ STEALTH-HOOK\(network\/doh\)\n  $/);
+  assert.match(resolve, /nsResolveHostCallback\* aCallback\) \{\n  flags = StealthFlagsFollowSession\(aHost, aOriginAttributes, flags\);  \/\/ STEALTH-HOOK\(network\/doh\)\n  $/);
   const detach = body(text, 'void nsHostResolver::DetachCallback(', 'RefPtr<nsHostRecord> rec;');
-  assert.match(detach, /nsresult status\) \{\n  StealthApplySessionFlags\(host, aOriginAttributes, &flags\);  \/\/ STEALTH-HOOK\(network\/doh\)\n  $/);
+  assert.match(detach, /nsresult status\) \{\n  flags = StealthFlagsFollowSession\(host, aOriginAttributes, flags\);  \/\/ STEALTH-HOOK\(network\/doh\)\n  $/);
   // These two are the only entries: a lookup and its cancellation build the key from the same function.
-  assert.equal((text.match(/StealthApplySessionFlags\(/g) || []).length, 2);
-  assert.doesNotMatch(text, /StealthFlagsFollowSession\(/);
+  assert.equal((text.match(/= StealthFlagsFollowSession\(/g) || []).length, 2);
   // The Mozilla function that computes the effective mode is untouched.
   const compute = body(text, 'void nsHostResolver::ComputeEffectiveTRRMode', '// Kick-off a name resolve operation');
   assert.doesNotMatch(compute, /Stealth/);
@@ -111,17 +110,32 @@ test('the resolver hook: only the two mode bits, per context, never the name of 
   // The DoH server's name is read from the TRR service only for a request for
   // "TRR disabled", the one the DoH request itself makes, and compared
   // case-insensitively with the host of its URI.
-  const wrapper = body(cpp, 'nsIDNSService::DNSFlags StealthFlagsFollowSession(', 'bool StealthProxyIsMandatory(');
+  // The decision is one internal function (RouteOfLookup) that the hook of the resolver and the function that says whether a
+  // lookup goes to the session's DoH both call: the reading of the pref and of the server's name is there and nowhere else.
+  const wrapper = body(cpp, 'static StealthLookupRoute RouteOfLookup(', 'nsIDNSService::DNSFlags StealthFlagsFollowSession(');
   assert.match(wrapper, /TRRService::Get\(\)/);
   assert.match(wrapper, /\(aFlags & nsIDNSService::RESOLVE_TRR_MODE_MASK\) ==\s*nsIDNSService::RESOLVE_TRR_DISABLED_MODE &&\s*HostIsTRRServer\(service, aHost\)/);
   assert.match(cpp, /GetAsciiHost\(serverHost\)/);
   assert.match(cpp, /nsCaseInsensitiveCStringComparator/);
   assert.match(h, /StealthFlagsFollowSession\(\s*const nsACString& aHost, const OriginAttributes& aAttrs,\s*nsIDNSService::DNSFlags aFlags\)/);
-  // The function the two hooks call applies it to the flags they hold, from the address.
-  assert.match(cpp, /void StealthApplySessionFlags\(const nsACString& aHost,\s+const OriginAttributes& aAttrs,\s+nsIDNSService::DNSFlags\* aFlags\) \{\n  \*aFlags = StealthFlagsFollowSession\(aHost, aAttrs, \*aFlags\);\n\}/);
+  assert.equal((cpp.match(/RouteOfLookup\(aHost, aAttrs, aFlags\)/g) || []).length, 2, 'the hook and StealthLookupGoesToSessionDoH call the one decision');
+  assert.equal((cpp.match(/TRRService::Get\(\)/g) || []).length, 1, 'one reading of the TRR service');
+  // The resolver answers nothing to the filter of Juggler any more: the function that said whether the DoH server's name goes to the exit
+  // (StealthTrrServerNameGoesToTheExit) is gone, with its own reading of the family of the exit. Juggler asks the one rule of the road
+  // (StealthNameGoesToTheProxy, netwerk/base/StealthRoute.cpp), a pure function of the entry of the road: it reads no pref and no TRR
+  // service, and it answers for the DoH server by the destination `kTheDoHServer` of StealthRouteFor.
+  assert.doesNotMatch(cpp, /StealthTrrServerNameGoesToTheExit/);
+  assert.doesNotMatch(h, /StealthTrrServerNameGoesToTheExit/);
+  const goes = body(read('netwerk/base/StealthRoute.cpp'), 'bool StealthNameGoesToTheProxy(', '}  // namespace mozilla::net');
+  assert.match(goes, /StealthRouteFor\(/);
+  assert.match(goes, /StealthRouteDestination::kTheDoHServer/);
+  assert.doesNotMatch(goes, /TRRService::Get\(\)|StaticPrefs/);
+  assert.equal((cpp.match(/StealthDeclaredRoads\(\)/g) || []).length, 3, 'RouteOfLookup, the retry hook and the mandatory proxy: no copy of the condition');
+  assert.doesNotMatch(cpp, /network_trr_stealth_roads/, 'the pref is read by StealthDeclaredRoads only');
+  assert.match(h, /bool StealthLookupGoesToSessionDoH\(const nsACString& aHost,\s+const OriginAttributes& aAttrs,\s+nsIDNSService::DNSFlags aFlags\);/);
   // Built in the DNS library, and with its gtest.
-  assert.match(read('netwerk/dns/moz.build'), /\]\nUNIFIED_SOURCES \+= \["StealthSessionResolver\.cpp", "StealthTRRRequest\.cpp"\]  # STEALTH-HOOK\(network\/doh\)\n/);
-  assert.match(read('netwerk/test/gtest/moz.build'), /include\("stealth\.build"\)  # STEALTH-HOOK\(network\/socks\)/);
+  assert.match(read('netwerk/dns/moz.build'), /\]\nUNIFIED_SOURCES \+= \["StealthRequestTRRMode\.cpp", "StealthSessionResolver\.cpp", "StealthTRRRequest\.cpp"\]  # STEALTH-HOOK\(network\/doh\)\n/);
+  assert.match(read('netwerk/test/gtest/moz.build'), /include\("stealth\.build"\)  # STEALTH-HOOK\(network\/proxy-udp\)/);
   assert.match(read('netwerk/test/gtest/stealth.build'), /SOURCES \+= \[[^\]]*"TestStealthSessionResolver\.cpp",/);
   const gtest = read('netwerk/test/gtest/TestStealthSessionResolver.cpp');
   for (const name of ['ListParsing', 'ContextAgainstList', 'ProxiedLookupIsDoHOnly', 'UnproxiedLookupIsNative',
@@ -142,13 +156,11 @@ test('the DoH request is the one "TRR disabled" request that must stay one', () 
 
 test('the records and the callbacks agree: a lookup and its cancellation build the same key', () => {
   // nsDNSAsyncRequest keeps the flags it was given and hands them to
-  // DetachCallback; both entries of the resolver apply the same function.
+  // DetachCallback; both entries of the resolver call the same function.
   const dns = read('netwerk/dns/nsDNSService2.cpp');
   assert.match(dns, /mResolver->DetachCallback\(mHost, mTrrServer, mType, mOriginAttributes, mFlags,/);
   const text = read('netwerk/dns/nsHostResolver.cpp');
-  assert.equal((text.match(/StealthApplySessionFlags\(/g) || []).length, 2);
-  const cpp = read('netwerk/dns/StealthSessionResolver.cpp');
-  assert.equal((cpp.match(/StealthFlagsFollowSession\(aHost, aAttrs, \*aFlags\)/g) || []).length, 1, 'the one function both entries call');
+  assert.equal((text.match(/= StealthFlagsFollowSession\(/g) || []).length, 2);
 });
 
 // ---- premises the "leave" verdicts rest on ---------------------------------
@@ -231,6 +243,7 @@ const ALLOWED = {
   'toolkit/components/extensions/parent/ext-dns.js': [1, 'dns.resolve flag an extension asks for: fails closed for a proxied lookup'],
   // DoH itself
   'netwerk/dns/TRR.cpp': [1, 'the DoH request is not itself resolved through TRR; its proxy is the session proxy'],
+  'netwerk/dns/StealthTRRWarm.cpp': [1, 'the DoH connection opened ahead for a context: the channel of the warm has the mode of TRR.cpp (the DoH server is not itself resolved through TRR), makes no request, and takes the context and its proxy from the hook'],
   'netwerk/protocol/http/ObliviousHttpService.cpp': [1, 'TRR over OHTTP only: network.trr.use_ohttp is false'],
   // PAC only: network.proxy.type 2 or a PAC from the system settings
   'netwerk/base/ProxyAutoConfig.cpp': [1, 'dnsResolve() of a PAC script'],

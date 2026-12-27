@@ -6,7 +6,10 @@
 
 # The measured declarations the engine's gtests share (a test that turns the
 # engine on and reaches graphics code includes it, from any gtest directory).
-EXPORTS += ["StealthTestDeclarations.h"]
+EXPORTS += [
+    "StealthTestDeclarations.h",
+    "StealthTestWholeDeclaration.h",
+]
 
 UNIFIED_SOURCES += [
     "TestStealthCoreOwnedDisplay.cpp",

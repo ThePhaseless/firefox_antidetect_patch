@@ -1,22 +1,22 @@
-diff --git a/netwerk/protocol/http/nsHttpHandler.cpp b/netwerk/protocol/http/nsHttpHandler.cpp
-index c35867b90d600ce2259456663894b640453591e0..ba205451294f40e4c77c69ed6e4e61c27d676bec 100644
---- a/netwerk/protocol/http/nsHttpHandler.cpp
-+++ b/netwerk/protocol/http/nsHttpHandler.cpp
-@@ -112,6 +112,8 @@
- //-----------------------------------------------------------------------------
- #include "mozilla/net/HttpChannelChild.h"
+diff --git a/netwerk/protocol/http/HttpBaseChannel.cpp b/netwerk/protocol/http/HttpBaseChannel.cpp
+index d59eb3c5cfeecf0e515737bdaa79d82575fbe93a..cbc7cda11719b2e61e6c0729f22df04d896278e1 100644
+--- a/netwerk/protocol/http/HttpBaseChannel.cpp
++++ b/netwerk/protocol/http/HttpBaseChannel.cpp
+@@ -111,6 +111,8 @@
+ #include "nsThreadUtils.h"
+ #include "nsURLHelper.h"
  
-+#include "StealthAcceptLanguage.h"  // STEALTH-HOOK(fingerprint/locale-time/accept-language)
++#include "StealthLoadLanguage.h"  // STEALTH-HOOK(fingerprint/locale-time/accept-language)
 +
- #define UA_PREF_PREFIX "general.useragent."
- #ifdef XP_WIN
- #  define UA_SPARE_PLATFORM
-@@ -785,7 +787,7 @@ nsresult nsHttpHandler::AddStandardRequestHeaders(
+ using mozilla::dom::ForceMediaDocument;
+ using mozilla::dom::RequestMode;
  
-   if (!aLanguageOverride.IsEmpty()) {
-     nsAutoCString acceptLanguage;
--    acceptLanguage.Assign(aLanguageOverride.get());
-+    acceptLanguage.Assign(StealthPrepareAcceptLanguages(aLanguageOverride.get()));  // STEALTH-HOOK(fingerprint/locale-time/accept-language)
-     rv = request->SetHeader(nsHttp::Accept_Language, acceptLanguage, false,
-                             nsHttpHeaderArray::eVarietyRequestOverride);
-     if (NS_FAILED(rv)) return rv;
+@@ -409,7 +411,7 @@ nsresult HttpBaseChannel::Init(nsIURI* aURI, uint32_t aCaps,
+       &mRequestHead, aURI, isHTTPS, contentPolicyType,
+       nsContentUtils::ShouldResistFingerprinting(this,
+                                                  RFPTarget::HttpUserAgent),
+-      languageOverride);
++      StealthAcceptLanguageOfALoad(mLoadInfo, languageOverride));  // STEALTH-HOOK(fingerprint/locale-time/accept-language)
+   if (NS_FAILED(rv)) return rv;
+ 
+   nsAutoCString type;

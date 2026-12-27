@@ -1,61 +1,36 @@
 {
  "modified": [
-  "dom/media/webspeech/synth/SpeechSynthesis.cpp",
-  "dom/media/webspeech/synth/SpeechSynthesisVoice.cpp",
-  "dom/media/webspeech/synth/moz.build"
+  "dom/base/test/gtest/moz.build",
+  "dom/media/webspeech/synth/moz.build",
+  "dom/media/webspeech/synth/nsSynthVoiceRegistry.cpp"
  ],
  "added": {
-  "dom/media/webspeech/synth/StealthSpeechVoice.cpp": "100644",
-  "dom/media/webspeech/synth/StealthSpeechVoice.h": "100644",
-  "dom/media/webspeech/synth/StealthSpeechVoices.cpp": "100644",
-  "dom/media/webspeech/synth/StealthSpeechVoices.h": "100644"
+  "dom/base/test/gtest/TestStealthSpeechVoices.cpp": "100644",
+  "dom/media/webspeech/synth/stealth/StealthSpeechService.cpp": "100644",
+  "dom/media/webspeech/synth/stealth/StealthSpeechService.h": "100644",
+  "dom/media/webspeech/synth/stealth/components.conf": "100644",
+  "dom/media/webspeech/synth/stealth/moz.build": "100644"
  },
  "sha256": {
-  "dom/media/webspeech/synth/StealthSpeechVoice.cpp": "812a3edb359facfdc2e29bfe5dc3fbe28cd8415405d3e0d50d69c5ae963d9f82",
-  "dom/media/webspeech/synth/StealthSpeechVoice.h": "52f21de1197d42f6ca17df5ad66b1ef3c50234e8c58a64040ba42f64d882395d",
-  "dom/media/webspeech/synth/StealthSpeechVoices.cpp": "adaf5e5ccf0f64f2d1f3748ddebe96f2129e8688a7e88d243136422a03fe2c1d",
-  "dom/media/webspeech/synth/StealthSpeechVoices.h": "3c301926e2765aa0e4f2f1619d1975f02899477131571abc2124c4035612a919"
+  "dom/base/test/gtest/TestStealthSpeechVoices.cpp": "6a40d63cfa555fc561073d6d51c772b88d994d9b3637039b6f6e61e5d0668f60",
+  "dom/media/webspeech/synth/stealth/StealthSpeechService.cpp": "13fbe8d38e87295d655f114cda34c7eb388be8dccf3ddd149d704e3e36434499",
+  "dom/media/webspeech/synth/stealth/StealthSpeechService.h": "56bf3be4266951f0feb8e8871169e68f183f90cb435af8d2e135202e0c2c30f9",
+  "dom/media/webspeech/synth/stealth/components.conf": "5aec9378f3546365aabfb5324b552f04844f75d9db652c1ba25362a6ecb5f2f5",
+  "dom/media/webspeech/synth/stealth/moz.build": "1fa3ce8570656bb00b6036189533c3d260e4ab95e3787c3aaab6513725263a8a"
  },
  "inventory": [
   {
-   "file": "dom/media/webspeech/synth/SpeechSynthesis.cpp",
-   "category": "spoof",
-   "feature": "speech-voices-declared",
-   "prefs": [
-    "zoom.stealth.voices.list"
-   ],
-   "added": 3,
-   "removed": 0,
-   "hunks": 2,
-   "inline_logic_lines": 0,
-   "hookable": "movable",
-   "anchor": "SpeechSynthesis::GetVoices (block before nsSynthVoiceRegistry::GetVoiceCount)",
-   "notes": "When the pref is non-empty the OS voice registry is never consulted, so the list replaces the real voices instead of overriding them. The NAME|LANG|D|L parsing and the stealth-voice: URI construction live in Mozilla code; move them to our file behind one call. Synthetic voices are never registered with the OS. [verified: CONFIRMED functional gap, not a crash: SpeakUtterance passes voice->GetVoiceURI() (nsSynthVoiceRegistry.cpp:633) to FindBestMatch, which looks it up in mUriVoiceMap (:574-580) and, finding nothing, falls back to a voice chosen by language or default (:582-622). The utterance is spoken with an OS voice other than the one the page selected.]",
-   "verifier": {
-    "changed": [
-     "notes"
-    ],
-    "why": "Voice-resolution risk checked in nsSynthVoiceRegistry.cpp: speaking with a stealth voice does not fail but silently falls back to a language/default voice."
-   }
-  },
-  {
-   "file": "dom/media/webspeech/synth/SpeechSynthesisVoice.cpp",
-   "category": "spoof",
+   "file": "dom/base/test/gtest/moz.build",
+   "category": "build",
    "feature": "speech-voices-declared",
    "prefs": [],
-   "added": 7,
+   "added": 1,
    "removed": 0,
-   "hunks": 5,
+   "hunks": 1,
    "inline_logic_lines": 0,
-   "hookable": "movable",
-   "anchor": "file-scope IsStealthVoiceURI and GetStealthVoiceField (new, top of file); SpeechSynthesisVoice::GetVoiceURI, GetName, GetLang, LocalService, Default",
-   "notes": "The accessors each have a 2-4 line prefix that is already a hook. The parser (about 25 lines) and the GetVoiceURI rewrite (about 8 lines) should move to our file. GetVoiceURI now returns the urn:moz-tts:sapi: scheme on every platform, including Linux and macOS builds, by design (per the comment). The GetVoiceURI comment is a long Italian narrative with measurement dates; translate and trim it, or move it out of the Mozilla file. The comment also names a voice ('Microsoft David') and a product. [verified: the rewritten urn:moz-tts:sapi: string is what SpeakUtterance sends to the parent (nsSynthVoiceRegistry.cpp:633), where FindBestMatch cannot match it in mUriVoiceMap (:574-580) and falls back to a language/default voice.]",
-   "verifier": {
-    "changed": [
-     "notes"
-    ],
-    "why": "Added the verified consequence of the GetVoiceURI rewrite for the speak path."
-   }
+   "hookable": "already-hook",
+   "anchor": "UNIFIED_SOURCES of dom/base/test/gtest (TestStealthSpeechVoices.cpp, after the other Stealth tests) and LOCAL_INCLUDES of /dom/media/webspeech/synth",
+   "notes": "Registers the gtest TestStealthSpeechVoices.cpp (voiceschanged is said once per change of the declared voices) and the include path of the header of StealthSpeechVoices."
   },
   {
    "file": "dom/media/webspeech/synth/moz.build",
@@ -73,6 +48,21 @@
     "changed": [],
     "why": "Added with the 2026-10-29 hook move."
    }
+  },
+  {
+   "file": "dom/media/webspeech/synth/nsSynthVoiceRegistry.cpp",
+   "category": "spoof",
+   "feature": "speech-voices-declared",
+   "prefs": [
+    "zoom.stealth.voices.list"
+   ],
+   "added": 3,
+   "removed": 0,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "the include of stealth/StealthSpeechService.h; nsSynthVoiceRegistry::AddVoice (first statement); nsSynthVoiceRegistry::NotifyVoicesChanged (first statement)",
+   "notes": "With a declared voice list, the voices of the host's speech services (SAPI, speech-dispatcher) are not published in the registry: AddVoice of a service other than ours puts the voice in the table of our service (StealthDivertHostVoice) and the notify of a host service does not go out (StealthHostNotifySuppressed); both predicates are false outside the main process and with no list declared, so with none the engine is stock Firefox. The voices a page reads are the ones our service adds in the main process (stealth/StealthSpeechService.cpp), through Mozilla's own registry, IPC and events."
   }
  ]
 }

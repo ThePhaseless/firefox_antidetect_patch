@@ -45,14 +45,19 @@ const { Helper } = load('Helper.js', {
   ChromeUtils: { importESModule: () => ({ EventEmitter }) },
 }, ['Helper']);
 
-const proxy = (host, extra = {}) => ({ type: 'socks', host, port: 1080, bypass: [], ...extra });
+// The road of a proxy, as the commands carry it: the forms all accepted, the exit with IPv4 and no IPv6, no UDP.
+const ROAD = {
+  forms: { name: 'accepted', address: 'accepted', port_80: 'accepted' },
+  exit: { v4: true, v6: null, udp: 'none' },
+};
+const proxy = (host, extra = {}) => ({ type: 'socks', host, port: 1080, bypass: [], road: ROAD, ...extra });
 
 // A registry as its constructor leaves it, on the real GoneContexts of its own (the module is one per browser).
 function session() {
   let nextUserContextId = 10;
   const modules = {
     Helper,
-    syncTrrPrefs() {},
+    deriveRoad() {},
     GoneContexts: load('GoneContexts.js', {}, ['GoneContexts']).GoneContexts,
     ContextualIdentityService: {
       create: () => ({ userContextId: nextUserContextId++ }),
@@ -83,7 +88,7 @@ function session() {
   registry._browserContextIdToBrowserContext = new Map();
   registry._userContextIdToBrowserContext = new Map();
   registry._updateProxiesWithSameAuthCacheAndDifferentCredentials = () => {};
-  registry._syncTrrPrefs = () => {};
+  registry._deriveRoad = () => {};
   const newContext = withProxy => {
     const context = new BrowserContext(registry, 'ctx-' + nextUserContextId, false);
     if (withProxy)

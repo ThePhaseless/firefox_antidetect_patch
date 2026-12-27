@@ -24,10 +24,12 @@ deciding again from the event and the inputs.
              `stop_after` given to it is refused, and so is any other branch. The plan records the commit of the series it built
              (`series_commit`) and the filter in release-plan.json, which a registry tool reads with the run's gtest reports.
 
-A candidate can stop early (`stop_after=objects`): the compile-only run. It builds the objects of every
-directory the series touches (scripts/ci/objects_first.py) and stops there: no link, no package, no gtest
-run, no gate. Only a candidate by hand, on a `latitude/*` branch (the branches the proofs run on); the
-plan refuses it anywhere else, and it turns the gtests off, as a run that does not link has none to run. Every other run, a candidate or a release, runs its gtests: no input
+A candidate can stop early (`stop_after`). `objects`, the compile-only run: it builds the objects of every
+directory the series touches (scripts/ci/objects_first.py) and stops there, with no link. `link`: the same, then
+the browser's build up to the link of its binaries and libraries (`Build - the link`), configured as a whole run,
+so that a missing symbol or a bad relocation shows; the gtests' libxul is not linked. Neither packages, runs
+gtests or gates. Only a candidate by hand, on a `latitude/*` branch (the branches the proofs run on); the
+plan refuses it anywhere else, and it turns the gtests off, as a run that stops early builds no gtest binary. Every other run, a candidate or a release, runs its gtests: no input
 asks for them or turns them off (the binary a release ships is the binary whose gtests ran).
 
 The compile cache (`compile_cache`) is decided here too, for the same reason.
@@ -38,8 +40,8 @@ since 2026-11-03: the cache's keys are the hash of the
 preprocessed source, the arguments and the compiler. `--compile-cache off` asks
 for a cold build.
 
-Who compiles is no choice: the two legs, Linux and Windows x86_64, on a build node,
-every run, candidates and releases alike (scripts/ci/latitude_node.py); gates and tests
+Who compiles is no choice: the two legs, Linux and Windows x86_64, each on a managed
+Ubicloud runner, every run, candidates and releases alike (scripts/ci/legs.py); gates and tests
 always on GitHub. No linux-arm64 from firefox-56 on, and which
 legs a run builds is no choice either: always both. So the plan has no say.
 
@@ -147,8 +149,8 @@ CORE_VERSION_SEAL_READ = 'pathlib.Path(__file__).with_name("seal.json")'
 CORE_REVISION_LINE = re.compile(r"^CORE_REVISION = ([0-9]+)[ \t]*$", re.MULTILINE)
 CORE_REVISION_ANY = re.compile(r"^\s*CORE_REVISION\s*[:=]", re.MULTILINE)
 SEAL_TAG = re.compile(r"firefox-([0-9]+)")
-# What `stop_after` can say: nothing (the whole run), or the objects of the touched directories.
-STOP_AFTERS = ("", "objects")
+# What `stop_after` can say: nothing (the whole run), the objects of the touched directories, or the link of the browser's binaries and libraries.
+STOP_AFTERS = ("", "objects", "link")
 # The only branches a compile-only run starts from: the ones the proofs run on.
 STOP_AFTER_BRANCH_PREFIX = "latitude/"
 
@@ -251,7 +253,7 @@ def core_version_at(ref: str, read_core_file: Callable[[str, str], str]) -> str:
 
 
 def resolve_core_ref(wrapper_ref: str, core_ref: str, read_pyproject: Callable[[str], str], tag_exists: Callable[[str], bool],
-                     read_core_file: Callable[[str, str], str], oldest_engine: int = 0) -> str:
+                     read_core_file: Callable[[str, str], str], oldest_engine: int = 0, engines: list | None = None) -> str:
     """The core a run uses: `v<pin>` when core_ref is empty (the tag must exist in the core), the given core_ref when it builds the version the
     wrapper at wrapper_ref pins; PlanError otherwise, naming both versions. Never `main` by default. oldest_engine (a candidate's: the last
     published N) refuses a pin of an older engine (the top of this file says why)."""
@@ -259,6 +261,8 @@ def resolve_core_ref(wrapper_ref: str, core_ref: str, read_pyproject: Callable[[
     check_ref("core_ref", core_ref)
     pin = core_pin(read_pyproject(wrapper_ref))
     engine = int(pin.split(".")[0])
+    if engines is not None:
+        engines.append(engine)
     if engine < oldest_engine:
         raise PlanError(f"the wrapper at {wrapper_ref} pins invisible_core {pin}, the core of firefox-{engine}, and firefox-{oldest_engine} is "
                         f"already published: an engine from firefox-{oldest_engine} on refuses every launch through the core of an older one, "
@@ -330,44 +334,9 @@ def github_wrapper_commit(ref: str) -> str:
     return done.stdout
 
 
-def github_resolve(wrapper_ref: str, core_ref: str, oldest_engine: int = 0) -> str:
+def github_resolve(wrapper_ref: str, core_ref: str, oldest_engine: int = 0, engines: list | None = None) -> str:
     """resolve_core_ref with the real readers (the API and the tags)."""
-    return resolve_core_ref(wrapper_ref, core_ref, github_pyproject, github_tag_exists, github_core_file, oldest_engine=oldest_engine)
-
-
-def red_on_old_branch(ref_name: str) -> bool:
-    """Whether `ref_name` is a `latitude/<name>-red-on-old` branch."""
-    return fnmatch.fnmatchcase(ref_name, RED_ON_OLD_BRANCH) and len(ref_name) > len(RED_ON_OLD_BRANCH) - 1
-
-
-def red_on_old(ref_name: str, ref_type: str, release_tag: str, publish: str, stop_after: str, gtest_filter: str,
-               compile_cache: str, common: dict[str, str], refs: Callable[[], dict[str, str]], default_filter: str) -> dict[str, str]:
-    """The plan of kind=red-on-old (only a run by hand gets here): the branch, the inputs it refuses, the gtests it must name."""
-    if ref_type != "branch" or not red_on_old_branch(ref_name):
-        raise PlanError(f"kind={RED_ON_OLD} runs from a {RED_ON_OLD_BRANCH} branch, never from {ref_name!r} ({ref_type or 'no ref type'})")
-    if release_tag:
-        raise PlanError(f"kind={RED_ON_OLD} publishes nothing, so it takes no release tag (got {release_tag!r})")
-    if publish and publish != "false":
-        raise PlanError(f"kind={RED_ON_OLD} publishes nothing and has no release step (publish={publish!r})")
-    if stop_after:
-        raise PlanError(f"kind={RED_ON_OLD} runs the gtests, which need the link: it takes no stop_after (got {stop_after!r})")
-    if not gtest_filter or gtest_filter == default_filter:
-        raise PlanError(f"kind={RED_ON_OLD} runs only the gtests a regression row names: gtest_filter is required, and the default list is not a row")
-    if compile_cache in OLD_COMPILE_CACHE:
-        raise PlanError(f"compile_cache {compile_cache!r} is now called {OLD_COMPILE_CACHE[compile_cache]!r}: ask for {OLD_COMPILE_CACHE[compile_cache]!r} or 'off'")
-    if compile_cache and compile_cache not in COMPILE_CACHES:
-        raise PlanError(f"compile_cache must be one of {', '.join(COMPILE_CACHES)}, got {compile_cache!r}")
-    return {"kind": RED_ON_OLD, "tag": "", "num": "", "prevtag": "", "seal_tag": "", "compile_cache": compile_cache or "disk", "stop_after": "",
-            **common, "gtests": "true", **refs()}
-
-
-def plan_document(outputs: dict[str, str], series_commit: str, run_id: str = "") -> dict:
-    """release-plan.json: every output of the plan (the kind, core_ref, wrapper_commit among them), the commit of the series the run builds and, when the
-    run gives it, the id of the run: the artifact `release-plan` of every run."""
-    document: dict = {**outputs, "series_commit": series_commit}
-    if run_id:
-        document["run_id"] = int(run_id)
-    return document
+    return resolve_core_ref(wrapper_ref, core_ref, github_pyproject, github_tag_exists, github_core_file, oldest_engine=oldest_engine, engines=engines)
 
 
 def red_on_old_branch(ref_name: str) -> bool:
@@ -419,10 +388,10 @@ def plan(event: str, kind: str, release_tag: str, ref_name: str,
     run started from; republish.yml builds nothing, passes none and is not asked.
     gtest_filter, core_ref and wrapper_ref are the run's inputs, empty on an
     automatic run: it is a candidate from main with the defaults. The gtests are no input: a candidate or a release that links runs them (gtests=true),
-    a candidate that stops after the objects does not (gtests=false); only stop_after decides.
+    a candidate that stops early does not (gtests=false); only stop_after decides.
     last_release is the number N of the last published `firefox-N` (the workflow reads
-    it from the tags): a candidate is the engine after it. stop_after is "" or "objects":
-    only a candidate by hand on a `latitude/*` branch may stop after the objects. publish is a request to publish ("true"): kind=red-on-old refuses it
+    it from the tags): a candidate is the engine after it. stop_after is "", "objects" or "link":
+    only a candidate by hand on a `latitude/*` branch may stop early. publish is a request to publish ("true"): kind=red-on-old refuses it
     (release.yml has no such input, so nothing passes one today).
     core_ref_resolver(wrapper_ref, core_ref) is the core the run uses (`resolve_core_ref`, see the top of this file): `v<pin>` for an empty core_ref,
     the given one when it builds the pinned version, else PlanError. Every event and kind asks it, once the inputs are valid; without it the plan is
@@ -453,13 +422,13 @@ def plan(event: str, kind: str, release_tag: str, ref_name: str,
     wrapper_ref = wrapper_ref or DEFAULT_REF
     check_ref("wrapper_ref", wrapper_ref, ref_lister)
     check_ref("core_ref", core_ref, ref_lister)
-    def refs(oldest_engine: int | None = None) -> dict[str, str]:
+    def refs(oldest_engine: int | None = None, engines: list | None = None) -> dict[str, str]:
         if wrapper_commit_resolver is None:
             raise PlanError("a run records the commit of its wrapper, and no way to resolve it was given")
         commit = resolve_wrapper_commit(wrapper_ref, wrapper_commit_resolver)
         if core_ref_resolver is None:
             raise PlanError("a run uses the core its wrapper pins, and no way to read the pin was given")
-        core = core_ref_resolver(commit, core_ref) if oldest_engine is None else core_ref_resolver(commit, core_ref, oldest_engine=oldest_engine)
+        core = core_ref_resolver(commit, core_ref) if oldest_engine is None else core_ref_resolver(commit, core_ref, oldest_engine=oldest_engine, engines=engines)
         return {"core_ref": core, "wrapper_commit": commit}
 
     common = {"gtest_filter": gtest_filter or default_filter,
@@ -476,7 +445,7 @@ def plan(event: str, kind: str, release_tag: str, ref_name: str,
         if ref_type != "branch" or not ref_name.startswith(STOP_AFTER_BRANCH_PREFIX):
             raise PlanError(f"stop_after={stop_after} runs from a {STOP_AFTER_BRANCH_PREFIX}* branch, "
                             f"not from {ref_name!r} ({ref_type or 'no ref type'})")
-    # The gtests: every run that links runs them, a release as a candidate, with no input to say otherwise. Nothing links after the objects, so no gtest binary exists to run.
+    # The gtests: every whole run runs them, a release as a candidate, with no input to say otherwise. A run that stops early builds no gtest binary to run.
     common["gtests"] = "false" if stop_after else "true"
     if compile_cache in OLD_COMPILE_CACHE:
         raise PlanError(f"compile_cache {compile_cache!r} is now called {OLD_COMPILE_CACHE[compile_cache]!r} (sccache over a disk folder that actions/cache saves and "
@@ -500,9 +469,18 @@ def plan(event: str, kind: str, release_tag: str, ref_name: str,
         if not re.fullmatch(r"[0-9]+", last_release):
             raise PlanError(f"a candidate is sealed firefox-N-candidate, N being the engine after the last published "
                             f"release: the number of the last release is needed (got {last_release!r})")
-        common.update(refs(int(last_release)))
-        return {"kind": "candidate", "tag": "", "num": "", "prevtag": "",
-                "seal_tag": CANDIDATE_SEAL_TAG.format(n=int(last_release) + 1),
+        # The archives of a run started by hand are the ones promote.yml publishes, so they are sealed with the release's own tag when the
+        # core under test is the core of that engine. A core of the engine before (the next engine's candidates, before its core exists), and a
+        # run by itself, seal `-candidate`, which promote.yml refuses. A core of a LATER engine means the number is wrong (a tag of a published release gone).
+        number, engines = int(last_release) + 1, []
+        common.update(refs(int(last_release), engines))
+        engine = engines[0]
+        if engine > number or (core_ref and engine != number):
+            raise PlanError(f"this run builds firefox-{number} (the last firefox-N tag is firefox-{last_release}), and core_ref "
+                            f"{core_ref or common['core_ref']} is the core of firefox-{engine}: one run is one number")
+        real = engine == number and event == "workflow_dispatch"
+        return {"kind": "candidate", "tag": "", "num": "", "prevtag": f"firefox-{int(last_release)}",
+                "seal_tag": f"firefox-{number}" if real else CANDIDATE_SEAL_TAG.format(n=number),
                 "compile_cache": compile_cache or "disk", "stop_after": stop_after, **common}
     try:
         n = check_release_tag(release_tag)

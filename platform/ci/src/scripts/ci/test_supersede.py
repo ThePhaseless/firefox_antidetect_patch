@@ -116,7 +116,8 @@ def cases() -> list:
     add("release.yml: no `concurrency` (a group would cancel the whole older run, a run whose legs are compiling would lose their cache)", "concurrency" not in doc)
     add("release.yml: the job `supersede` runs for a candidate only (not a release, not a red-on-old run), with `actions: write` and nothing else, needs nothing and nothing needs it, and its step carries the run, the ref and the token",
         job["if"] == "inputs.kind != 'release' && inputs.kind != 'red-on-old'" and job["permissions"] == {"actions": "write", "contents": "read"} and "needs" not in job
-        and not any("supersede" in str(j.get("needs", "")) for j in jobs_of.values())
+        # `verdict` needs every job of the run (it judges them all, and runs always()): it waits for no result of `supersede` to start the others.
+        and not any("supersede" in str(j.get("needs", "")) for n, j in jobs_of.items() if n != "verdict")
         and '--run-id "$GITHUB_RUN_ID" --ref "$REF"' in step["run"] and step["env"]["REF"] == "${{ github.ref }}" and step["env"]["GH_TOKEN"] == "${{ github.token }}"
         and "continue-on-error" not in step and "|| true" not in step["run"])
     title = doc["run-name"]

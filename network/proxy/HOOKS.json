@@ -6,6 +6,6 @@
   "form": "declared-value",
   "line": "  value: 0  # STEALTH-HOOK(network/proxy)",
   "removed": "  value: 5",
-  "test": "node:juggler/tests/system_proxy_is_off_by_default.test.mjs#network.proxy.type defaults to 0 and the hook is on the value line"
+  "test": "xpcshell:netwerk/test/unit/test_stealth_system_proxy_is_off.js#test_the_default_reads_no_system_proxy_settings"
  }
 ]

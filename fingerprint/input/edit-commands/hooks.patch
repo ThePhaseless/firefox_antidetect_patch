@@ -1,0 +1,47 @@
+diff --git a/dom/events/GlobalKeyListener.cpp b/dom/events/GlobalKeyListener.cpp
+index f601a3421f458913aff51fc25c37400f75881814..b686a3be978212cfa355203abd63b887b4320c0c 100644
+--- a/dom/events/GlobalKeyListener.cpp
++++ b/dom/events/GlobalKeyListener.cpp
+@@ -429,7 +429,7 @@ GlobalKeyListener::WalkHandlersResult GlobalKeyListener::WalkHandlersAndExecute(
+     }
+   }
+ 
+-#ifdef XP_WIN
++#if defined(XP_WIN) || defined(MOZ_WIDGET_GTK)  // STEALTH-HOOK(fingerprint/input/edit-commands)
+   // Windows native applications ignore Windows-Logo key state when checking
+   // shortcut keys even if the key is pressed.  Therefore, if there is no
+   // shortcut key which exactly matches current modifier state, we should
+diff --git a/dom/events/moz.build b/dom/events/moz.build
+index 4e07da95a46e0e56efa98d8cae558a2e269d15cf..a00c34332cbad5e453e85a7bb6c27e906fbd5e05 100644
+--- a/dom/events/moz.build
++++ b/dom/events/moz.build
+@@ -167,6 +167,8 @@ UNIFIED_SOURCES += [
+     "XULCommandEvent.cpp",
+ ]
+ 
++include("StealthShortcutKeyDefinitions.mozbuild")  # STEALTH-HOOK(fingerprint/input/edit-commands)
++
+ # nsEventStateManager.cpp should be built separately because of Mac OS X headers.
+ SOURCES += [
+     "EventStateManager.cpp",
+diff --git a/widget/WidgetEventImpl.cpp b/widget/WidgetEventImpl.cpp
+index 185f692b7b14124b413419129c3a4ad671d12e3d..12a6a1cf0749b09b7d41ac11de1b26db9c8d4d44 100644
+--- a/widget/WidgetEventImpl.cpp
++++ b/widget/WidgetEventImpl.cpp
+@@ -32,6 +32,8 @@
+ #include "nsMathUtils.h"
+ #include "nsPrintfCString.h"
+ 
++#include "StealthDeclarationGate.h"  // STEALTH-HOOK(fingerprint/input/edit-commands)
++
+ #if defined(XP_WIN)
+ #  include "WinUtils.h"
+ #  include "npapi.h"
+@@ -1298,6 +1300,7 @@ void WidgetKeyboardEvent::InitAllEditCommands(
+ 
+ bool WidgetKeyboardEvent::InitEditCommandsFor(
+     NativeKeyBindingsType aType, const Maybe<WritingMode>& aWritingMode) {
++  if (gfx::StealthEngineActive()) return IsEditCommandsInitializedRef(aType) = true;  // STEALTH-HOOK(fingerprint/input/edit-commands)
+   bool& initialized = IsEditCommandsInitializedRef(aType);
+   if (initialized) {
+     return true;

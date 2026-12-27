@@ -15,23 +15,20 @@ namespace mozilla::gl {
 // device and the one every Windows machine without a GPU renders on, it is
 // dropped (bug 978966, a Windows 8 blending bug), and a page read
 // antialias:false and SAMPLES 0, a fact about the host. The decision is taken
-// back where it is born: when the core declares samples and the driver can
-// draw them, the context has them. Today's device blends into a multisampled
+// back where it is born: on that renderer, the only one Mozilla drops it for,
+// the context has samples when the core declares them. Today's device blends into a multisampled
 // target as a GPU does (TestStealthGLMultisample, on the Windows CI host, which
 // has no GPU). A declared 0 needs nothing here: Mozilla then turns antialias
-// off for every context (ClientWebGLContext). Never more than the driver
-// reports.
-bool StealthDeclaredMultisample(bool aDriverSupports) {
-  return aDriverSupports && StaticPrefs::webgl_msaa_samples() > 0;
-}
-
-void StealthNoteReportedMultisample(const GLContext* aGl, bool& aReported) {
-  aReported = aGl->IsSupported(GLFeature::framebuffer_multisample);
+// off for every context (ClientWebGLContext). Another renderer keeps what the
+// driver reports: Mozilla drops the feature nowhere else.
+bool StealthDeclaredMultisample(GLRenderer aRenderer) {
+  return aRenderer == GLRenderer::MicrosoftBasicRenderDriver &&
+         StaticPrefs::webgl_msaa_samples() > 0;
 }
 
 void StealthRestoreMultisample(
-    std::bitset<size_t(GLFeature::EnumMax)>& aFeatures, bool aReported) {
-  if (StealthDeclaredMultisample(aReported)) {
+    std::bitset<size_t(GLFeature::EnumMax)>& aFeatures, GLRenderer aRenderer) {
+  if (StealthDeclaredMultisample(aRenderer)) {
     aFeatures[size_t(GLFeature::framebuffer_multisample)] = true;
   }
 }

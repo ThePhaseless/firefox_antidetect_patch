@@ -27,11 +27,12 @@ of the source tree, never shipped. This script is the part of Mozilla's runner (
          the baseline already holds, is red; so is a removed row whose name the baseline holds in no branch (stale) or the candidate still holds in
          any branch (not removed); a preference of the baseline that the candidate lacks is accepted only through a removed row (see the declared
          changes below)
+         A row of either kind may hold "os" (linux or windows) with "why_os": it applies, and can be stale, on that system only (the dump's meta.os).
   prefs-summary  the verdicts and every difference of a prefs-out folder, as Markdown for the job's summary
   verify-asset  the published engine (`gh release download <tag>`, seal.json and the leg's archive) is the one the seal says: sha256 of the archive
   lock   (a person, on a machine that has the Mozilla tag in git) rewrite the lock: the files every test needs, and for each declared test the manifest of
-         Mozilla's folder and its head files, or, when a manifest of OURS lists the test (xpcshell-stealth.toml beside it in the series), the head files that
-         manifest names and that are not ours; each with its sha256, computed from the blobs of the tag
+         Mozilla's folder and its head files, or, when a manifest of OURS lists the test (xpcshell-stealth.toml in its folder of the tree, in any feature), the head files and the
+         support-files (`do_get_file` reads them beside the test) that manifest names and that are not ours; each with its sha256, computed from the blobs of the tag
 
 The files of OURS (the tests) come from the series checkout: `<series>/<group>/<folder>/src/<path of the test in the tree>`. Mozilla's come from the
 lock. The layout the shell sees is the one of an objdir's `_tests/xpcshell/<folder>`: the test and the head files side by side, the working directory
@@ -74,6 +75,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # the sibling modules, however this file is loaded (tools/tests loads it by its path)
+
+from git_network import WAITS_S  # noqa: E402  the one rule of this repository for a server that refuses: how long to wait before each new try
 
 HERE = Path(__file__).resolve().parent
 LIST = HERE / "xpcshell_tests.json"
@@ -154,6 +159,20 @@ def locate_test(series: Path, rel: str) -> Path:
     return found[0]
 
 
+def ours_folders(series: Path, folder: str) -> list:
+    """The folders of ours that are `folder` (a path in the tree): `<src>/<folder>` of every feature. One folder of the tree is spread over the series
+    (a test in one feature, the manifest that lists it in another), and the export puts them back together."""
+    return [src / folder for src in series_srcs(series)]
+
+
+def ours_file(series: Path, rel: str):
+    """The file of ours at `rel` (a path in the tree) in whichever feature has it, or None when none does; two features with it is an error."""
+    found = [p for p in (src / rel for src in series_srcs(series)) if p.is_file()]
+    if len(found) > 1:
+        raise ValueError("%s: %d files in the series (%s), at most one is needed" % (rel, len(found), ", ".join(str(p) for p in found)))
+    return found[0] if found else None
+
+
 XPCSHELL_DIRS = ("unit", "xpcshell")
 
 
@@ -165,7 +184,7 @@ def is_xpcshell_dir(parts) -> bool:
 
 def discover(series: Path) -> list:
     """The xpcshell tests of OURS in the series, computed from the checkout: every `test_*.js` / `test_*.mjs` of `<group>/<folder>/src/` that is in an
-    xpcshell folder (see is_xpcshell_dir), or whose folder holds an `xpcshell*.toml` of ours. The series' src holds only the files a feature ADDS (what
+    xpcshell folder (see is_xpcshell_dir), or whose folder holds an `xpcshell*.toml` of ours (in any feature). The series' src holds only the files a feature ADDS (what
     it modifies is in hooks.patch), so each one is ours. Paths in the tree, sorted."""
     found = set()
     for src in series_srcs(series):
@@ -175,7 +194,7 @@ def discover(series: Path) -> list:
             if path.suffix not in (".js", ".mjs") or path.name.endswith(".sys.mjs") or not path.is_file():
                 continue
             rel = path.relative_to(src)
-            if is_xpcshell_dir(rel.parts[:-1]) or any(path.parent.glob("xpcshell*.toml")):
+            if is_xpcshell_dir(rel.parts[:-1]) or any(any(f.glob("xpcshell*.toml")) for f in ours_folders(series, rel.parent.as_posix())):
                 found.add(rel.as_posix())
     return sorted(found)
 
@@ -211,16 +230,17 @@ def check_cmd(series: Path, list_path: Path) -> int:
 # ----------------------------------------------------------------------------------------------------------------------------------------------
 # fetch
 # ----------------------------------------------------------------------------------------------------------------------------------------------
-def _download(url: str, attempts: int = 4, opener=urllib.request.urlopen, sleep=time.sleep) -> bytes:
-    last = None
-    for i in range(attempts):
+def _download(url: str, opener=urllib.request.urlopen, sleep=time.sleep) -> bytes:
+    """The bytes of `url`, with as many tries as `WAITS_S` has waits, and one more. A 404 is not tried again: waiting does not change it."""
+    for n, wait in enumerate((*WAITS_S, None), start=1):
         try:
             with opener(urllib.request.Request(url, headers={"User-Agent": "ci"}), timeout=60) as response:
                 return response.read()
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
-            last = exc
-            sleep(2 * (i + 1))
-    raise RuntimeError("%s: %s" % (url, last))
+            if wait is None or (isinstance(exc, urllib.error.HTTPError) and exc.code == 404):
+                raise RuntimeError("%s: %s" % (url, exc)) from exc
+            print("%s: %s, try %d of %d: again in %d s" % (url, exc, n, len(WAITS_S) + 1, wait), flush=True)
+            sleep(wait)
 
 
 def fetch(series: Path, lock_path: Path, into: Path, opener=urllib.request.urlopen, sleep=time.sleep) -> int:
@@ -403,6 +423,9 @@ def prefs_diff(a: dict, b: dict) -> list:
 DECLARED = ("name", "branch", "type", "value", "reason", "decided_by")  # the fields of a VALUE row of tools/prefs-declared.json, all of them required, no "kind"
 REMOVED = ("kind", "name", "reason", "decided_by")  # the fields of a REMOVED row, all of them required and no other: kind is "removed"
 DECLARED_TYPES = ("string", "int", "bool")
+# a row of either kind may hold BOTH os and why_os, for a difference that only one system has: it applies (and can be stale) on that system alone
+SYSTEM_FIELDS = ("os", "why_os")
+SYSTEMS = ("linux", "windows")  # the values of a dump's meta.os (prefs_dump)
 
 
 def _is_removed(row: dict) -> bool:
@@ -418,11 +441,20 @@ def declared_problems(rows) -> list:
     a name, a branch that is default or user, a type that is string, int or bool, a value that has that type, a reason and a decided_by that are text.
     A REMOVED row is an object with exactly REMOVED ("kind": "removed", a name, a reason and a decided_by that are text). A row with another "kind", or
     any other set of fields, is not usable. A (branch, name) twice among the value rows, a name twice among the removed rows, and a name that is both
-    removed and the name of a value row (any branch) are not usable."""
+    removed and the name of a value row (any branch) are not usable. A row of either kind may also have "os" (linux or windows) with "why_os" (text): one
+    without the other, or another system, is not usable."""
     if not isinstance(rows, list):
         return ["not a JSON list of rows"]
     found, seen, gone = [], set(), set()
     for number, row in enumerate(rows, 1):
+        if isinstance(row, dict) and any(field in row for field in SYSTEM_FIELDS):
+            if not all(field in row for field in SYSTEM_FIELDS):
+                found.append("row %d has os or why_os without the other: a row of one system says which and why: %r" % (number, row))
+                continue
+            if row["os"] not in SYSTEMS or not _text(row["why_os"]):
+                found.append("row %d is malformed (os is %s, and why_os is text): %r" % (number, " or ".join(SYSTEMS), row))
+                continue
+            row = {field: value for field, value in row.items() if field not in SYSTEM_FIELDS}
         if isinstance(row, dict) and "kind" in row:
             if row["kind"] != "removed" or sorted(row) != sorted(REMOVED):
                 found.append("row %d is not a removed row (exactly the fields %s, kind \"removed\"; a value row has no kind): %r" % (number, ", ".join(REMOVED), row))
@@ -450,6 +482,15 @@ def declared_problems(rows) -> list:
     for name in sorted(gone & {name for _, name in seen}):
         found.append("%s is declared both removed and with a value: one or the other" % name)
     return found
+
+
+def rows_of_system(rows: list, dump: dict):
+    """(the rows that hold on the system `dump` was taken on, None), or (None, why not): a row without os holds on every system, a row with os only on it.
+    A row with os against a dump that does not say its system cannot be judged."""
+    system = (dump.get("meta") or {}).get("os")
+    if system not in SYSTEMS and any("os" in row for row in rows):
+        return None, "a row has os and the dump does not say which system it was taken on (meta.os is %r)" % (system,)
+    return [row for row in rows if row.get("os", system) == system], None
 
 
 def _declared_entry(row: dict) -> dict:
@@ -519,14 +560,20 @@ def prefs_stale(published: Path, declared: Path) -> int:
     if row_problems:
         print("RED prefs-stale: the declared changes %s are not usable: %s" % (Path(declared).name, "; ".join(row_problems[:10])))
         return 1
-    stale = [problem for problem in (stale_row_problem(row, dump) for row in rows) if problem]
+    here, problem = rows_of_system(rows, dump)
+    if problem:
+        print("RED prefs-stale: %s" % problem)
+        return 1
+    stale = [problem for problem in (stale_row_problem(row, dump) for row in here) if problem]
     for problem in stale:
         print("RED prefs-stale: declared %s" % problem)
     if stale:
         print("FAIL release closed: tools/prefs-declared.json on main still holds %d row(s) that the published engine already has: empty the rows on main "
               "(a pull request that removes them from the file; the next candidate is red until it is merged)" % len(stale))
         return 1
-    print("prefs-stale: %d row(s) in %s, none that the published engine holds: the release is closed" % (len(rows), Path(declared).name))
+    other = len(rows) - len(here)
+    print("prefs-stale: %d row(s) in %s, none that the published engine holds%s: the release is closed"
+          % (len(rows), Path(declared).name, " (%d of the other system not judged here)" % other if other else ""))
     return 0
 
 
@@ -572,6 +619,13 @@ def prefs_compare(path_a: Path, path_b: Path, out: Path | None = None, control: 
         if row_problems:
             print("%s prefs-compare: the declared changes %s are not usable: %s" % (label, Path(declared).name, "; ".join(row_problems[:10])))
             return red
+        here, problem = rows_of_system(rows, dumps[1])
+        if problem:
+            print("%s prefs-compare: %s" % (label, problem))
+            return red
+        if len(here) < len(rows):
+            print("prefs-compare: %d row(s) of the other system not applied" % (len(rows) - len(here)))
+        rows = here
         row_problems = declared_row_problems(rows, dumps[0], dumps[1])
         dumps[0] = apply_declared(dumps[0], rows)
     diff = prefs_diff(*dumps)
@@ -643,21 +697,38 @@ def manifest_entry(manifest_text: str, name: str) -> dict:
     return entry
 
 
-def our_manifest_entry(source: Path, name: str):
-    """The entry of `name` in an `xpcshell*.toml` of OURS beside the test in the series (xpcshell-stealth.toml: a feature's own manifest, registered by its
-    moz.build), as manifest_entry reads it; None when none of ours lists the test (then the folder's manifest is Mozilla's, from the lock)."""
-    for manifest in sorted(Path(source).parent.glob("xpcshell*.toml")):
-        data = tomllib.loads(manifest.read_text(encoding="utf-8"))
-        if name in data:
-            entry = dict(data.get("DEFAULT", {}))
-            entry.update(data[name])
-            return entry
-    return None
+def our_manifest_entry(series: Path, rel: str):
+    """The entry of the test `rel` (a path in the tree) in an `xpcshell*.toml` of OURS in its folder of the tree, whichever feature of the series has the
+    manifest (xpcshell-stealth.toml: a manifest of ours, registered by its moz.build), as manifest_entry reads it; None when none of ours lists the test
+    (then the folder's manifest is Mozilla's, from the lock). Two manifests of ours that list it is an error."""
+    folder, name = Path(rel).parent.as_posix(), Path(rel).name
+    listing = []
+    for ours in ours_folders(series, folder):
+        for manifest in sorted(ours.glob("xpcshell*.toml")):
+            data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+            if name in data:
+                entry = dict(data.get("DEFAULT", {}))
+                entry.update(data[name])
+                listing.append((manifest, entry))
+    if len(listing) > 1:
+        raise ValueError("%s is listed by %d manifests of ours (%s), one is needed" % (rel, len(listing), ", ".join(str(m) for m, _ in listing)))
+    return listing[0][1] if listing else None
 
 
 def head_files(entry: dict) -> list:
     value = entry.get("head", "")
     return [f for f in (value.split() if isinstance(value, str) else list(value)) if f]
+
+
+def support_files(entry: dict) -> list:
+    """`support-files = ["client-cert.p12"]` of a manifest of OURS: the files the test reads from its folder (`do_get_file`), as plain names beside the
+    test. A name that Mozilla's harness would read differently (a glob, a path outside the folder, `!/` from the objdir) is refused, never staged half."""
+    value = entry.get("support-files", [])
+    names = [f for f in (value.split() if isinstance(value, str) else list(value)) if f]
+    for name in names:
+        if name.startswith(("!", "/")) or any(c in name for c in "*?[") or ".." in Path(name).parts or "\\" in name:
+            raise ValueError("support-files %r of a manifest of ours is not a plain file name beside the test (no glob, no .., no !/)" % name)
+    return names
 
 
 def prefs_lines(entry: dict) -> list:
@@ -990,8 +1061,9 @@ def run_file(binary, series: Path, support: Path, work: Path, modules: Path, rel
         source = locate_test(series, rel)
         folder = Path(rel).parent.as_posix()
         name = Path(rel).name
-        # The manifest that lists the test: one of ours beside it in the series (xpcshell-stealth.toml), else Mozilla's xpcshell.toml of the folder (the lock).
-        entry = our_manifest_entry(source, name)
+        # The manifest that lists the test: one of ours in its folder of the tree, in any feature (xpcshell-stealth.toml), else Mozilla's xpcshell.toml of the folder (the lock).
+        entry = our_manifest_entry(series, rel)
+        ours = entry is not None
         if entry is None:
             manifest = support / folder / "xpcshell.toml"
             if not manifest.is_file():
@@ -1002,14 +1074,25 @@ def run_file(binary, series: Path, support: Path, work: Path, modules: Path, rel
         stage.mkdir(parents=True, exist_ok=True)
         heads = []
         for head in head_files(entry):
-            # a head file of ours is beside the test in the series; Mozilla's is in the support folder
-            origin = source.parent / head
-            if not origin.is_file():
+            # a head file of ours is in the test's folder of the tree, in any feature of the series; Mozilla's is in the support folder
+            origin = ours_file(series, folder + "/" + head)
+            if origin is None:
                 origin = support / folder / head
             if not origin.is_file():
                 raise FileNotFoundError("head file %s/%s of the manifest is in neither the series nor the support folder: the lock lacks it (run `lock`)" % (folder, head))
             shutil.copyfile(origin, stage / head)
             heads.append(stage / head)
+        if ours:
+            # the support files of a manifest of ours sit beside the test as in the objdir's _tests/xpcshell/<folder> (do_get_file reads them there): ours from the
+            # series, Mozilla's (locked, sha256 from the tag) from the support folder
+            for support_name in support_files(entry):
+                origin = ours_file(series, folder + "/" + support_name)
+                if origin is None:
+                    origin = support / folder / support_name
+                if not origin.is_file():
+                    raise FileNotFoundError("support file %s/%s of the manifest is in neither the series nor the support folder: the lock lacks it (run `lock`)" % (folder, support_name))
+                (stage / support_name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(origin, stage / support_name)
         shutil.copyfile(source, stage / name)
         prefs = run_dir / "user.js"
         write_lf(prefs, base_prefs(support) + "\n".join(prefs_lines(entry)) + "\n")
@@ -1202,7 +1285,7 @@ def _git(repo: str, *args: str) -> bytes:
 
 def lock_files(repo: str, tag: str, items: list) -> dict:
     """{path: sha256} of the blobs of `tag` that the declared tests need. `items` is [(folder, name, our_entry, our_dir)] per declared test: with an entry of
-    ours (a manifest of ours lists it) the heads come from that entry, and a head that sits in our_dir (the series) is ours and is not locked; without one the
+    ours (a manifest of ours lists it) the heads and the support files come from that entry, and a head that sits in our_dir (the series) is ours and is not locked; without one the
     folder's xpcshell.toml of the tag is read and locked, with the heads of the test's entry."""
     def blob(path: str) -> bytes:
         return _git(repo, "cat-file", "blob", "%s:%s" % (tag, path))
@@ -1212,14 +1295,15 @@ def lock_files(repo: str, tag: str, items: list) -> dict:
     wanted += [MODULES_DIR + "/" + n for n in listing if n not in MODULES_SKIP and _git(repo, "cat-file", "-t", "%s:%s/%s" % (tag, MODULES_DIR, n)).strip() == b"blob"]
     for name in json.loads(blob(PROFILES_DIR + "/profiles.json"))[PROFILE_NAME]:
         wanted.append("%s/%s/user.js" % (PROFILES_DIR, name))
-    for folder, name, ours, our_dir in items:
+    for folder, name, ours, our_dirs in items:
         if ours is None:
             manifest = folder + "/xpcshell.toml"
             wanted.append(manifest)
             entry = manifest_entry(blob(manifest).decode("utf-8"), name)
             wanted += ["%s/%s" % (folder, h) for h in head_files(entry)]
         else:
-            wanted += ["%s/%s" % (folder, h) for h in head_files(ours) if not (our_dir and (Path(our_dir) / h).is_file())]
+            # the heads and the support files of a manifest of ours: the ones the series has in the test's folder are ours and are not locked
+            wanted += ["%s/%s" % (folder, h) for h in head_files(ours) + support_files(ours) if not any((Path(d) / h).is_file() for d in our_dirs or ())]
     return {path: hashlib.sha256(blob(path)).hexdigest() for path in sorted(set(wanted))}
 
 
@@ -1228,8 +1312,9 @@ def lock_cmd(repo: str, series: Path, list_path: Path, out: Path) -> int:
     tag = upstream(series)["mozilla_tag"]
     items = []
     for rel in declared["files"]:
-        source = locate_test(series, rel)
-        items.append((Path(rel).parent.as_posix(), Path(rel).name, our_manifest_entry(source, Path(rel).name), source.parent))
+        locate_test(series, rel)
+        folder = Path(rel).parent.as_posix()
+        items.append((folder, Path(rel).name, our_manifest_entry(series, rel), ours_folders(series, folder)))
     files = lock_files(repo, tag, items)
     write_lf(Path(out), json.dumps({"mozilla_tag": tag, "files": files}, indent=1) + "\n")
     print("lock: %d files at %s -> %s" % (len(files), tag, out))

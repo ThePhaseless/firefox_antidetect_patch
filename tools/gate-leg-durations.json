@@ -1,0 +1,125 @@
+{
+ "what": "The longest each leg of the job wrapper-e2e of gate.yml was measured to need (job started_at to completed_at, GitHub API), for the legs that took 15 minutes or more on the candidates 12 to 16 and on the gate-only 50946422098. tools/tests/test_every_gate_leg_has_the_time_it_was_measured_to_need.py holds the `timeout:` of each leg (25 minutes when it has none) to ceil(longest_s x factor / 60 / round_up_to_minutes) x round_up_to_minutes. A leg cancelled by its own timeout has no end: its longest_s is that cancelled time as a lower bound, or the estimate of its basis when one is given. When a leg is measured longer, the row is raised here and in gate.yml in the same change. The wrapper's list splits wrapper.e2e.suite into six parts per system, and that gate-only is the first run that measured them: three parts of Windows took 15 minutes or more and are in the table, the other nine took from 8 to 13. In the candidate 51628333771 and the gate-only runs 51636258306 and 51637599038 all six parts of Windows took 15 minutes or more (the sixth was cancelled twice by the 25 minutes of the default): all six are in the table.",
+ "factor": 1.3,
+ "round_up_to_minutes": 5,
+ "default_timeout_minutes": 25,
+ "github_limit_minutes": 360,
+ "first_run": 50684236931,
+ "runs_read": [
+  50688382454,
+  50691081411,
+  50707890255,
+  50727996117,
+  50946422098,
+  51636258306,
+  51637599038
+ ],
+ "legs": {
+  "wrapper.e2e.ab_host/linux-x86_64": {
+   "longest_s": 1131,
+   "kind": "finished",
+   "run": 50707890255,
+   "job": 156495042487
+  },
+  "wrapper.e2e.ab_host/win-x86_64": {
+   "longest_s": 961,
+   "kind": "finished",
+   "run": 50727996117,
+   "job": 156549853453
+  },
+  "wrapper.e2e.ab_network/linux-x86_64": {
+   "longest_s": 1556,
+   "kind": "finished",
+   "run": 50727996117,
+   "job": 156549853497
+  },
+  "wrapper.e2e.ab_network/win-x86_64": {
+   "longest_s": 2385,
+   "kind": "finished",
+   "run": 50727996117,
+   "job": 156549853438
+  },
+  "wrapper.e2e.doh/linux-x86_64": {
+   "longest_s": 1521,
+   "kind": "cancelled-by-its-timeout (at least)",
+   "run": 50707890255,
+   "job": 156495042174
+  },
+  "wrapper.e2e.doh/win-x86_64": {
+   "longest_s": 2560,
+   "kind": "estimated",
+   "run": 50727996117,
+   "job": 156549853358,
+   "estimated_longest_s": 2560,
+   "basis": "run 50727996117 job 156549853358 was cancelled by its timeout with 58 results of 124 (the Linux leg of the same run, job 156549853123, has 124 tests in 1193 s of pytest and had 58 results after about 700 s): the Windows leg is 1451 s / 700 s = 2.07 times slower, 1193 s x 2.07 = 2470 s of pytest + 68 s of setup + 20 s of teardown ~ 2560 s (43 min)"
+  },
+  "wrapper.e2e.fakeweb/linux-x86_64": {
+   "longest_s": 1105,
+   "kind": "finished",
+   "run": 50727996117,
+   "job": 156549853444
+  },
+  "wrapper.e2e.fakeweb/win-x86_64": {
+   "longest_s": 1289,
+   "kind": "finished",
+   "run": 50727996117,
+   "job": 156549853502
+  },
+  "wrapper.e2e.page/linux-x86_64": {
+   "longest_s": 937,
+   "kind": "finished",
+   "run": 50727996117,
+   "job": 156549853132
+  },
+  "wrapper.e2e.suite.windows.1/win-x86_64": {
+   "longest_s": 1007,
+   "kind": "finished",
+   "run": 51636258306,
+   "job": 159608359075
+  },
+  "wrapper.e2e.suite.windows.2/win-x86_64": {
+   "longest_s": 986,
+   "kind": "finished",
+   "run": 51636258306,
+   "job": 159608359103
+  },
+  "wrapper.e2e.suite.windows.3/win-x86_64": {
+   "longest_s": 1206,
+   "kind": "finished",
+   "run": 51636258306,
+   "job": 159608359064
+  },
+  "wrapper.e2e.suite.windows.4/win-x86_64": {
+   "longest_s": 1438,
+   "kind": "finished",
+   "run": 51636258306,
+   "job": 159608359123
+  },
+  "wrapper.e2e.suite.windows.5/win-x86_64": {
+   "longest_s": 1288,
+   "kind": "finished",
+   "run": 51637599038,
+   "job": 159612905991
+  },
+  "wrapper.e2e.suite.windows.6/win-x86_64": {
+   "longest_s": 1531,
+   "kind": "cancelled-by-its-timeout (at least)",
+   "run": 51637599038,
+   "job": 159612906017
+  },
+  "wrapper.unit.all.linux/linux-x86_64": {
+   "longest_s": 1580,
+   "kind": "estimated",
+   "run": 50727996117,
+   "job": 156549853100,
+   "estimated_longest_s": 1580,
+   "basis": "run 50727996117 job 156549853100 was cancelled by its timeout at 96% of its tests (pytest started 05:07:34, 96% at 05:31:12); the last 4% ran at about 20 s per 4% in the same log, and the job ends 30 s after pytest (run 50707890255 job 156495042154): 25m12 + 1m + 0m30 ~ 26m20"
+  },
+  "wrapper.unit.all.windows/win-x86_64": {
+   "longest_s": 1804,
+   "kind": "finished",
+   "run": 50946422098,
+   "job": 157275622008
+  }
+ }
+}

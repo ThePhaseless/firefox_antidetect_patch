@@ -31,10 +31,11 @@
 // isFallbackAdapter is what the page asked for: true only with
 // forceFallbackAdapter, as retail's WARP adapter answers.
 //
-// What reaches wgpu stays real. RequestDevice reports the limits and features
-// the page asked for, as Firefox does, but the descriptor sent to wgpu is
-// clamped to what the host adapter supports (StealthWebGPUClampToReal), so a
-// page asking for a declared maximum the host lacks still gets a device.
+// What reaches wgpu stays real. The page's request is checked against the
+// declared values; the server cuts what wgpu gets to what the host adapter
+// supports and answers with what was asked for
+// (gfx/wgpu_bindings/src/stealth_webgpu_adapter.rs), so a page asking for a
+// declared maximum the host lacks gets a device that reports it.
 
 #include "mozilla/Maybe.h"
 #include "mozilla/RefPtr.h"
@@ -51,7 +52,6 @@ namespace webgpu {
 
 class Adapter;
 class Instance;
-class SupportedFeatures;
 enum class Limit : uint8_t;
 namespace ffi {
 struct WGPUAdapterInformation;
@@ -78,13 +78,17 @@ auto StealthAdaptLimitKey(const Limit aLimit) {
 // Linux: maps Firefox's own Vulkan driver, <libxul's dir>/lavapipe/
 // libvulkan_lvp.so (scripts/ci/lavapipe_build.py), under the Vulkan loader's
 // name, so that wgpu's dlopen("libvulkan.so.1") is answered by it and never by
-// the host's loader or drivers. False when the file is missing, when the host's
-// libvulkan.so.1 is already mapped, or when the name does not lead to ours:
-// fail closed, never a host driver. True on other OSes (nothing to do).
+// the host's loader or drivers. Called by the first WebGPU server, right before
+// wgpu opens that name, from any thread (it takes a lock). False when the file
+// is missing, when the host's libvulkan.so.1 is already mapped, or when the
+// name does not lead to ours: fail closed, never a host driver. True on other
+// OSes (nothing to do).
 bool StealthWebGPUPreloadBundledVulkan();
 
-// gfxPlatform::InitWebGPUConfig, parent process: with the engine on, the
-// bundled Vulkan driver is mapped, and WebGPU is off when it cannot be.
+// gfxPlatform::InitWebGPUConfig, parent process: with the engine on, only
+// decides, and maps nothing. WebGPU is off when the bundled Vulkan driver
+// cannot be used: the host's libvulkan.so.1 is already mapped, or the file is
+// missing or unreadable. The first server maps the driver.
 void StealthWebGPUPlatformInit();
 
 // Instance::RequestAdapter, right after the power preference is computed
@@ -99,12 +103,35 @@ bool StealthWebGPUNoAdapter(RefPtr<dom::Promise>& aPromise);
 void StealthWebGPUNoteRequest(const Instance* aInstance, RawId aAdapter,
                               bool aForceFallback);
 
-// Adapter::Adapter, after Firefox has built features and limits from the
-// host's adapter: both are replaced with the declaration. False, and nothing
-// touched, when the engine is off.
+// Adapter::Adapter, after Firefox has built the limits from the host's
+// adapter: they are replaced with the declaration. False, and nothing touched,
+// when the engine is off.
 bool StealthWebGPUDeclareAdapter(Adapter* aAdapter, const Instance* aInstance,
-                                 RawId aId, RefPtr<SupportedFeatures>& aFeatures,
-                                 ffi::WGPULimits& aLimits, StealthLimitKey aKey);
+                                 RawId aId, ffi::WGPULimits& aLimits,
+                                 StealthLimitKey aKey);
+
+// The features zoom.stealth.webgpu.features names; a name this Firefox does not
+// have is refused.
+nsTArray<dom::GPUFeatureName> StealthDeclaredWebGPUFeatures();
+
+// A declared feature this Firefox does not implement: refused.
+[[noreturn]] void StealthRefuseWebGPUFeature();
+
+// Adapter::Adapter: the wgpu bits of the declared features, for the loop of the
+// constructor, which inserts into the page's setlike in the order of the bits.
+// Status is Adapter.cpp's FeatureImplementationStatus, which names each bit.
+template <class Status, class Names>
+uint64_t StealthWebGPUBitsOf(const Names& aNames) {
+  uint64_t bits = 0;
+  for (const auto name : aNames) {
+    const auto status = Status::fromDomFeature(name);
+    if (status.tag != decltype(status.tag)::Implemented) {
+      StealthRefuseWebGPUFeature();
+    }
+    bits |= status.value.implemented.wgpuBit;
+  }
+  return bits;
+}
 
 // AdapterInfo::IsFallbackAdapter: true when the answer is the declared one
 // (the engine is on).
@@ -123,13 +150,6 @@ template <class T>
 void StealthWebGPUZeroLuid(T* aOut) {
   *aOut = {};
 }
-
-// Adapter::RequestDevice, just before the descriptor goes to wgpu: every
-// "max" limit lowered to the host's, every "min" raised to it, and the
-// features cut to those the host has. No-op when the engine is off.
-void StealthWebGPUClampToReal(ffi::WGPUFfiDeviceDescriptor& aDesc,
-                              const ffi::WGPUAdapterInformation& aReal,
-                              StealthLimitKey aKey);
 
 // The parsers, exposed for the gtest. Nothing() on any malformed line.
 Maybe<nsTArray<dom::GPUFeatureName>> StealthParseWebGPUFeatures(

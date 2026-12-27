@@ -1,0 +1,295 @@
+diff --git a/accessible/windows/msaa/CompatibilityUIA.cpp b/accessible/windows/msaa/CompatibilityUIA.cpp
+index 2c130b1f483e9df4365e6b600d573c60b6d6bdfd..4476f53f4f79810f9b77f3cf0000f224482281a6 100644
+--- a/accessible/windows/msaa/CompatibilityUIA.cpp
++++ b/accessible/windows/msaa/CompatibilityUIA.cpp
+@@ -404,7 +404,7 @@ void Compatibility::GetUiaClientPids(nsTArray<DWORD>& aPids) {
+     // UIAutomationCore isn't loaded, so there is no UIA client.
+     return;
+   }
+-  if (IsWin11OrLater()) {
++  if (StealthIsWin11OrLater()) {  // STEALTH-HOOK(platform/windows-version)
+     GetUiaClientPidsWin11::Run(aPids);
+   } else {
+     if (DWORD pid = GetUiaClientPidWin10()) {
+diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
+index a804e7154b7182fe73a37a94b186b50275971f5e..fd3071ffec3e8e8ac80a4a319737f0cb5bed53f2 100644
+--- a/gfx/thebes/gfxDWriteFontList.cpp
++++ b/gfx/thebes/gfxDWriteFontList.cpp
+@@ -849,7 +849,7 @@ nsresult gfxDWriteFontEntry::CreateFontFace(
+       if (mFontFace) {
+         mFontFace->QueryInterface(__uuidof(IDWriteFontFace5),
+                                   (void**)getter_AddRefs(mFontFace5));
+-        if (!mVariationSettings.IsEmpty()) {
++        if (StealthWithFontFace5(mFontFace5, !mVariationSettings.IsEmpty())) {  // STEALTH-HOOK(platform/windows-version)
+           // If the font entry has variations specified, mFontFace5 will
+           // be a distinct face that has the variations applied.
+           RefPtr<IDWriteFontResource> resource;
+diff --git a/gfx/thebes/gfxPlatform.cpp b/gfx/thebes/gfxPlatform.cpp
+index 9385c82abed17b64c4dd7a45f15d1d0a26cc791c..80029336589bb0a71f1edbcac2cebd0dca21e8d0 100644
+--- a/gfx/thebes/gfxPlatform.cpp
++++ b/gfx/thebes/gfxPlatform.cpp
+@@ -2541,7 +2541,7 @@ void gfxPlatform::InitWebRenderConfig() {
+   }
+ 
+   const bool overlaySupported =
+-      IsWin10AnniversaryUpdateOrLater() &&
++      StealthIsWin10AnniversaryUpdateOrLater() &&  // STEALTH-HOOK(platform/windows-version)
+       gfxConfig::IsEnabled(Feature::WEBRENDER_COMPOSITOR);
+   MOZ_ASSERT_IF(overlaySupported,
+                 gfxConfig::IsEnabled(Feature::WEBRENDER_DCOMP_PRESENT));
+@@ -3222,7 +3222,7 @@ void gfxPlatform::InitWebGPUConfig() {
+ 
+   if (StaticPrefs::dom_webgpu_allow_present_without_readback()
+ #if XP_WIN
+-      && IsWin10CreatorsUpdateOrLater()
++      && StealthIsWin10CreatorsUpdateOrLater()  // STEALTH-HOOK(platform/windows-version)
+ #endif
+   ) {
+     gfxVars::SetAllowWebGPUPresentWithoutReadback(true);
+diff --git a/mfbt/WindowsVersion.h b/mfbt/WindowsVersion.h
+index 28c5e782c4b6bc0cbe8686e5da84c7e81ddfdde6..bfda56b69b3246f0f67a5cfae8f3bacc666473fd 100644
+--- a/mfbt/WindowsVersion.h
++++ b/mfbt/WindowsVersion.h
+@@ -11,6 +11,7 @@
+ #include "mozilla/Atomics.h"
+ #include "mozilla/Attributes.h"
+ 
++#include "mozilla/StealthWindowsVersion.h"  // STEALTH-HOOK(platform/windows-version)
+ namespace mozilla {
+ 
+ inline bool IsWindows10BuildOrLater(uint32_t aBuild) {
+diff --git a/mfbt/moz.build b/mfbt/moz.build
+index 7f84ca782f69decd21b5e4473c8e881acbba71c0..51f981acef8cb82fbc9a8f2eed3c909c73ec55d1 100644
+--- a/mfbt/moz.build
++++ b/mfbt/moz.build
+@@ -151,6 +151,7 @@ if CONFIG["OS_ARCH"] == "WINNT":
+     EXPORTS.mozilla += [
+         "WindowsVersion.h",
+     ]
++    EXPORTS.mozilla += ["../toolkit/xre/StealthWindowsVersion.h"]  # STEALTH-HOOK(platform/windows-version)
+ 
+ if CONFIG["OS_ARCH"] == "WASI":
+     EXPORTS.mozilla += [
+diff --git a/mozglue/misc/WindowsDpiInitialization.cpp b/mozglue/misc/WindowsDpiInitialization.cpp
+index 972d577651c34ee2a15c6421fe2092a523263a4d..29fc77be39ec67e4bf0f0cbaa64e36b0832fa13f 100644
+--- a/mozglue/misc/WindowsDpiInitialization.cpp
++++ b/mozglue/misc/WindowsDpiInitialization.cpp
+@@ -31,7 +31,7 @@ WindowsDpiInitializationResult WindowsDpiInitialization() {
+   //  DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 wasn't added later until
+   //  the Creators Update, so if it fails we just fall back to
+   //  DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE
+-  if (IsWin10AnniversaryUpdateOrLater()) {
++  if (StealthIsWin10AnniversaryUpdateOrLater()) {  // STEALTH-HOOK(platform/windows-version)
+     DynamicallyLinkedFunctionPtr<SetProcessDpiAwarenessContextType>
+         setProcessDpiAwarenessContext(L"user32.dll",
+                                       "SetProcessDpiAwarenessContext");
+diff --git a/netwerk/dns/nsHostResolver.cpp b/netwerk/dns/nsHostResolver.cpp
+index 6ce08c2b016e757f30402b325dd615c332abd76f..bebd64f2de3af64cd42eb0007d58efe6006ceeff 100644
+--- a/netwerk/dns/nsHostResolver.cpp
++++ b/netwerk/dns/nsHostResolver.cpp
+@@ -172,7 +172,7 @@ nsresult nsHostResolver::Init() MOZ_NO_THREAD_SAFETY_ANALYSIS {
+   // For some reason, the DNSQuery_A API doesn't work on Windows 10.
+   // It returns a success code, but no records. We only allow
+   // native HTTPS records on Win 11 for now.
+-  sNativeHTTPSSupported = mozilla::IsWin11OrLater();
++  sNativeHTTPSSupported = StealthIsWin11OrLater();  // STEALTH-HOOK(platform/windows-version)
+ #elif defined(MOZ_WIDGET_ANDROID)
+   // android_res_nquery only got added in API level 29
+   sNativeHTTPSSupported = jni::GetAPIVersion() >= 29;
+diff --git a/security/sandbox/chromium/base/win/windows_version.cc b/security/sandbox/chromium/base/win/windows_version.cc
+index bd5b80383741d7403a60bc646833170abd2c2647..9ea80903855ce3312acaf9f44479c20d63ace341 100644
+--- a/security/sandbox/chromium/base/win/windows_version.cc
++++ b/security/sandbox/chromium/base/win/windows_version.cc
+@@ -23,6 +23,8 @@
+ #include "base/win/registry.h"
+ #include "build/build_config.h"
+ 
++#include "../../../../../toolkit/xre/StealthWindowsVersion.h"  // STEALTH-HOOK(platform/windows-version)
++
+ #if !defined(__clang__) && _MSC_FULL_VER < 191125507
+ #error VS 2017 Update 3.2 or higher is required
+ #endif
+@@ -94,6 +96,7 @@ OSInfo** OSInfo::GetInstanceStorage() {
+     // - There is no IsWindows11OrGreater() function yet.
+     ::GetVersionEx(reinterpret_cast<_OSVERSIONINFOW*>(&version_info));
+ #pragma clang diagnostic pop
++    version_info.dwBuildNumber = StealthHostKernelBuildFor(version_info.dwBuildNumber);  // STEALTH-HOOK(platform/windows-version)
+ 
+     DWORD os_type = 0;
+     ::GetProductInfo(version_info.dwMajorVersion, version_info.dwMinorVersion,
+diff --git a/security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp b/security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp
+index 74c0e5486b855849ca9298ae08ab0f32d0d61cb6..99269fb32824e8a32929aab960baeeb46bdcbfcf 100644
+--- a/security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp
++++ b/security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp
+@@ -734,12 +734,12 @@ static sandbox::ResultCode AddCigToConfig(
+ static sandbox::MitigationFlags DynamicCodeFlagForSystemMediaLibraries() {
+   static auto dynamicCodeFlag = []() {
+ #ifdef _M_X64
+-    if (IsWin10CreatorsUpdateOrLater()) {
++    if (StealthIsWin10CreatorsUpdateOrLater()) {  // STEALTH-HOOK(platform/windows-version)
+       return sandbox::MITIGATION_DYNAMIC_CODE_DISABLE;
+     }
+ #endif  // _M_X64
+ 
+-    if (IsWin10AnniversaryUpdateOrLater()) {
++    if (StealthIsWin10AnniversaryUpdateOrLater()) {  // STEALTH-HOOK(platform/windows-version)
+       return sandbox::MITIGATION_DYNAMIC_CODE_DISABLE_WITH_OPT_OUT;
+     }
+ 
+@@ -879,7 +879,7 @@ void SandboxBroker::EnsureLpacPermsissionsOnDir(const nsString& aDir) {
+ static bool IsLowPrivilegedAppContainerSupported() {
+   // Chromium doesn't support adding an LPAC before this version due to
+   // incompatibility with some process mitigations.
+-  return IsWin10Sep2018UpdateOrLater();
++  return StealthIsWin10Sep2018UpdateOrLater();  // STEALTH-HOOK(platform/windows-version)
+ }
+ 
+ // AddAndConfigureAppContainerProfile deliberately fails if it is called on an
+@@ -1812,7 +1812,7 @@ bool BuildUtilitySandbox(sandbox::TargetConfig* config,
+ 
+   // Win32k lockdown might not work on earlier versions
+   // Bug 1719212, 1769992
+-  if (us.mUseWin32kLockdown && IsWin10FallCreatorsUpdateOrLater()) {
++  if (us.mUseWin32kLockdown && StealthIsWin10FallCreatorsUpdateOrLater()) {  // STEALTH-HOOK(platform/windows-version)
+     result = AddWin32kLockdownConfig(config);
+     SANDBOX_ENSURE_SUCCESS(result, "Failed to add the win32k lockdown config");
+   }
+diff --git a/third_party/libwebrtc/rtc_base/win/windows_version.cc b/third_party/libwebrtc/rtc_base/win/windows_version.cc
+index 5c1c5581f1bb9504e6faf62e0d8d6ca5c9efbf06..256bce1217a2b64b782188ac5e4cd7be06a87222 100644
+--- a/third_party/libwebrtc/rtc_base/win/windows_version.cc
++++ b/third_party/libwebrtc/rtc_base/win/windows_version.cc
+@@ -18,6 +18,8 @@
+ #include "rtc_base/checks.h"
+ #include "rtc_base/string_utils.h"
+ 
++#include "../../../../toolkit/xre/StealthWindowsVersion.h"  // STEALTH-HOOK(platform/windows-version)
++
+ #if !defined(__clang__) && _MSC_FULL_VER < 191125507
+ #error VS 2017 Update 3.2 or higher is required
+ #endif
+@@ -305,6 +307,7 @@ OSInfo::OSInfo()
+ #pragma warning(disable : 4996)
+   ::GetVersionExW(reinterpret_cast<OSVERSIONINFOW*>(&version_info));
+ #pragma warning(pop)
++  version_info.dwBuildNumber = StealthHostKernelBuildFor(version_info.dwBuildNumber);  // STEALTH-HOOK(platform/windows-version)
+   version_number_.major = version_info.dwMajorVersion;
+   version_number_.minor = version_info.dwMinorVersion;
+   version_number_.build = version_info.dwBuildNumber;
+diff --git a/toolkit/modules/WindowsRegistry.sys.mjs b/toolkit/modules/WindowsRegistry.sys.mjs
+index 2fec66202c860edbb15d1c3a7162ff7c210b4927..2521f8bb1b801d4f414b32a7a24e474413a355d4 100644
+--- a/toolkit/modules/WindowsRegistry.sys.mjs
++++ b/toolkit/modules/WindowsRegistry.sys.mjs
+@@ -2,6 +2,7 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+ 
++import { stealthDeclaresWindowsVersionValue, stealthWindowsVersionValue } from "resource://gre/modules/StealthWindowsVersion.sys.mjs";  // STEALTH-HOOK(platform/windows-version)
+ export var WindowsRegistry = {
+   /**
+    * Safely reads a value from the registry.
+@@ -19,6 +20,7 @@ export var WindowsRegistry = {
+    *         a REG_MULTI_SZ, an array is returned.
+    */
+   readRegKey(aRoot, aPath, aKey, aRegistryNode = 0) {
++    if (stealthDeclaresWindowsVersionValue(aRoot, aPath, aKey)) { return stealthWindowsVersionValue(aKey); }  // STEALTH-HOOK(platform/windows-version)
+     const kRegMultiSz = 7;
+     const kMode = Ci.nsIWindowsRegKey.ACCESS_READ | aRegistryNode;
+     let registry = Cc["@mozilla.org/windows-registry-key;1"].createInstance(
+diff --git a/toolkit/modules/moz.build b/toolkit/modules/moz.build
+index 852e9b0bb590e8376ebda3fd6b49d5c3fa374994..abdcf62c0b12f2d6f9970dce21c62a997fd8e605 100644
+--- a/toolkit/modules/moz.build
++++ b/toolkit/modules/moz.build
+@@ -217,6 +217,7 @@ EXTRA_JS_MODULES += [
+     "UrlUtils.sys.mjs",
+     "WebChannel.sys.mjs",
+ ]
++EXTRA_JS_MODULES += ["StealthWindowsVersion.sys.mjs"]  # STEALTH-HOOK(platform/windows-version)
+ 
+ MOZ_SRC_FILES += [
+     "ColorPickerPanel.sys.mjs",
+diff --git a/toolkit/xre/dllservices/mozglue/WindowsMsctfInitialization.cpp b/toolkit/xre/dllservices/mozglue/WindowsMsctfInitialization.cpp
+index 117d60adeb75f0210bc0c19fba1d46f119543b6c..87cec3acec01563e73ca3ce0fbc11c6e4d333d55 100644
+--- a/toolkit/xre/dllservices/mozglue/WindowsMsctfInitialization.cpp
++++ b/toolkit/xre/dllservices/mozglue/WindowsMsctfInitialization.cpp
+@@ -58,7 +58,7 @@ bool WindowsMsctfInitialization() {
+   }
+ 
+   // Only proceed if msctf.dll uses the new lParam convention
+-  if (!IsWin1122H2OrLater()) {
++  if (!StealthIsWin1122H2OrLater()) {  // STEALTH-HOOK(platform/windows-version)
+     return true;
+   }
+ 
+diff --git a/toolkit/xre/nsAppRunner.cpp b/toolkit/xre/nsAppRunner.cpp
+index 7662b1d4babd89a66dff0e19e7cf3cfc4a6b0163..7fd72b3fc8597edefb500616f46a227ab807d32a 100644
+--- a/toolkit/xre/nsAppRunner.cpp
++++ b/toolkit/xre/nsAppRunner.cpp
+@@ -767,7 +767,7 @@ nsIXULRuntime::ContentWin32kLockdownState GetLiveWin32kLockdownState() {
+   // Win32k lockdown is available on Win8+, but we are initially limiting it to
+   // Windows 10 v1709 (build 16299) or later. Before this COM initialization
+   // currently fails if user32.dll has loaded before it is called.
+-  if (!IsWin10FallCreatorsUpdateOrLater()) {
++  if (!StealthIsWin10FallCreatorsUpdateOrLater()) {  // STEALTH-HOOK(platform/windows-version)
+     return nsIXULRuntime::ContentWin32kLockdownState::
+         OperatingSystemNotSupported;
+   }
+diff --git a/toolkit/xre/nsWindowsWMain.cpp b/toolkit/xre/nsWindowsWMain.cpp
+index b7c376eadc1460b0f4e378ca3047eb82a079c19c..d0e7edffdf59fc21f5d1fa28df8f5d8b3d10a40b 100644
+--- a/toolkit/xre/nsWindowsWMain.cpp
++++ b/toolkit/xre/nsWindowsWMain.cpp
+@@ -18,6 +18,8 @@
+ 
+ #include <windows.h>
+ 
++#include "StealthWindowsVersion.h"  // STEALTH-HOOK(platform/windows-version)
++
+ #ifdef __MINGW32__
+ 
+ /* MingW currently does not implement a wide version of the
+@@ -112,6 +114,7 @@ static void FreeAllocStrings(int argc, char** argv) {
+ }
+ 
+ int wmain(int argc, WCHAR** argv) {
++  StealthDeclareWindowsVersion();  // STEALTH-HOOK(platform/windows-version)
+   SanitizeEnvironmentVariables();
+   SetDllDirectoryW(L"");
+ 
+diff --git a/toolkit/xre/test/gtest/moz.build b/toolkit/xre/test/gtest/moz.build
+index dc33bca3c9c4be17b6b2410140db46a2f4cda777..eb3bda863b179a290737b88229d5501d6948d90b 100644
+--- a/toolkit/xre/test/gtest/moz.build
++++ b/toolkit/xre/test/gtest/moz.build
+@@ -20,6 +20,8 @@ if CONFIG["OS_TARGET"] == "WINNT":
+     UNIFIED_SOURCES += [
+         "TestAssembleCommandLineWin.cpp",
+     ]
++    UNIFIED_SOURCES += ["TestStealthWindowsVersion.cpp"]  # STEALTH-HOOK(platform/windows-version)
++    UNIFIED_SOURCES += ["TestStealthWindowsVersionGrammar.cpp"]  # STEALTH-HOOK(platform/windows-version)
+ 
+ if CONFIG["MOZ_BLOCK_PROFILE_DOWNGRADE"]:
+     UNIFIED_SOURCES += [
+diff --git a/widget/windows/WinUtils.cpp b/widget/windows/WinUtils.cpp
+index 27b422c0dda1cbbc2bd1414ee9b05db7cac9cc40..adcbdb0ac16436bcc76d59ada23b751d784d9bd3 100644
+--- a/widget/windows/WinUtils.cpp
++++ b/widget/windows/WinUtils.cpp
+@@ -2015,7 +2015,7 @@ void WinUtils::UpdateMicaInAllWindows() {
+ 
+ bool WinUtils::MicaAvailable() {
+   static bool sAvailable = [] {
+-    if (!IsWin1122H2OrLater()) {
++    if (!StealthIsWin1122H2OrLater()) {  // STEALTH-HOOK(platform/windows-version)
+       return false;
+     }
+     for (const auto& pref : kMicaPrefs) {
+diff --git a/xpcom/base/nsSystemInfo.cpp b/xpcom/base/nsSystemInfo.cpp
+index 64a42ed18f68ef42ef9206d9458a351e52426c53..b8f8b438d78eb070717b1a88a7395233dcb7a368 100644
+--- a/xpcom/base/nsSystemInfo.cpp
++++ b/xpcom/base/nsSystemInfo.cpp
+@@ -699,7 +699,7 @@ nsresult CollectProcessInfo(ProcessInfo& info) {
+   // on earlier versions. We know GetActivationFactory crashes on
+   // Windows 7 when trying to retrieve this class, and may also
+   // crash on very old versions of Windows 10.
+-  if (IsWin10Sep2018UpdateOrLater()) {
++  if (StealthIsWin10Sep2018UpdateOrLater()) {  // STEALTH-HOOK(platform/windows-version)
+     ComPtr<IWindowsIntegrityPolicyStatics> wip;
+     HRESULT hr = GetActivationFactory(
+         HStringReference(

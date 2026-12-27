@@ -55,22 +55,6 @@
  },
  {
   "file": "uriloader/exthandler/nsExternalHelperAppService.h",
-  "function": "class nsExternalHelperAppService : public nsIExternalHelperAppService,",
-  "kind": "add",
-  "form": "member",
-  "line": "  nsCOMPtr<nsIDownloadInterceptor> mInterceptor;  // STEALTH-HOOK(automation/downloads)",
-  "test": "wrapper:tests/test_download_is_intercepted_e2e.py::test_a_clicked_download_is_reported_and_saved"
- },
- {
-  "file": "uriloader/exthandler/nsExternalHelperAppService.h",
-  "function": "class nsExternalHelperAppService : public nsIExternalHelperAppService,",
-  "kind": "add",
-  "form": "member",
-  "line": "  friend class StealthDownloadIntercept;  // STEALTH-HOOK(automation/downloads)",
-  "test": "wrapper:tests/test_download_is_intercepted_e2e.py::test_a_clicked_download_is_reported_and_saved"
- },
- {
-  "file": "uriloader/exthandler/nsExternalHelperAppService.h",
   "function": "class nsExternalAppHandler final : public nsIStreamListener,",
   "kind": "add",
   "form": "member",
@@ -83,22 +67,6 @@
   "kind": "add",
   "form": "member",
   "line": "  friend class StealthDownloadIntercept;  // STEALTH-HOOK(automation/downloads)",
-  "test": "wrapper:tests/test_download_is_intercepted_e2e.py::test_a_clicked_download_is_reported_and_saved"
- },
- {
-  "file": "uriloader/exthandler/nsIExternalHelperAppService.idl",
-  "function": "",
-  "kind": "add",
-  "form": "registration",
-  "line": "#include \"StealthDownloadInterceptor.idl\" // STEALTH-HOOK(automation/downloads)",
-  "test": "node:juggler/tests/download_complete_follows_the_idl.test.mjs#onDownloadComplete takes as many arguments as the IDL gives"
- },
- {
-  "file": "uriloader/exthandler/nsIExternalHelperAppService.idl",
-  "function": "interface nsIExternalHelperAppService : nsISupports",
-  "kind": "add",
-  "form": "member",
-  "line": "  void setDownloadInterceptor(in nsIDownloadInterceptor interceptor); // STEALTH-HOOK(automation/downloads)",
   "test": "wrapper:tests/test_download_is_intercepted_e2e.py::test_a_clicked_download_is_reported_and_saved"
  }
 ]

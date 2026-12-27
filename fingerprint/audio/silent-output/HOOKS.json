@@ -1,0 +1,36 @@
+[
+ {
+  "file": "dom/media/CubebUtils.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthSilentCubeb.h\"  // STEALTH-HOOK(fingerprint/audio/silent-output)",
+  "test": "wrapper:tests/test_audio_plays_without_a_device_e2e.py::test_audio_runs_and_the_browser_closes_where_the_host_has_no_device"
+ },
+ {
+  "file": "dom/media/CubebUtils.cpp",
+  "function": "RefPtr<CubebHandle> GetCubebUnlocked() {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  StealthSilentCubeb(sCubebHandle, sCubebState, CubebState::Initialized);  // STEALTH-HOOK(fingerprint/audio/silent-output)",
+  "test": "wrapper:tests/test_audio_plays_without_a_device_e2e.py::test_audio_runs_and_the_browser_closes_where_the_host_has_no_device",
+  "anchor": "sCubebState =\n      (rv == CUBEB_OK) ? CubebState::Initialized : CubebState::Uninitialized;",
+  "why": "The handle and the state are complete only after cubeb_init: a guard at the head of GetCubebUnlocked would run before the context exists, and the output device can be asked only on an initialized context."
+ },
+ {
+  "file": "dom/media/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"TestStealthSilentCubeb.cpp\"]  # STEALTH-HOOK(fingerprint/audio/silent-output)",
+  "test": "gtest:StealthSilentCubeb.TheStreamAsksAndPlaysAsWasapi"
+ },
+ {
+  "file": "dom/media/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"StealthSilentCubeb.cpp\"]  # STEALTH-HOOK(fingerprint/audio/silent-output)",
+  "test": "gtest:StealthSilentCubeb.TheStreamAsksAndPlaysAsWasapi"
+ }
+]

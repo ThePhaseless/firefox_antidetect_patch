@@ -5,12 +5,27 @@
   "linux_only": false
  },
  {
+  "suite": "IdwrLibm",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "IdwrLibmXul",
+  "windows_only": false,
+  "linux_only": true
+ },
+ {
   "suite": "Intl_Locale_StealthSystemLocales",
   "windows_only": false,
   "linux_only": false
  },
  {
-  "suite": "StealthAudioNoise",
+  "suite": "StealthAcceptLanguageOfALoadWithNoContext",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthAudioOutput",
   "windows_only": false,
   "linux_only": false
  },
@@ -22,7 +37,12 @@
  {
   "suite": "StealthBranding",
   "windows_only": false,
-  "linux_only": false
+  "linux_only": false,
+  "linux_only_tests": [
+   "SandboxPolicyAddsNothingForAnUnusableDeclaration",
+   "SandboxPolicyAllowsTheDeclaredArchive",
+   "TheContentPolicyOfTheFactoryAllowsTheDeclaredArchive"
+  ]
  },
  {
   "suite": "StealthBundleDWrite",
@@ -45,6 +65,11 @@
   "linux_only": false
  },
  {
+  "suite": "StealthBundledCodecs",
+  "windows_only": false,
+  "linux_only": true
+ },
+ {
   "suite": "StealthBundledCollection",
   "windows_only": true,
   "linux_only": false
@@ -55,22 +80,12 @@
   "linux_only": false
  },
  {
-  "suite": "StealthCanvasPageSnapshot",
-  "windows_only": false,
-  "linux_only": false
- },
- {
-  "suite": "StealthCanvasProjection",
-  "windows_only": false,
-  "linux_only": false
- },
- {
-  "suite": "StealthCanvasUtils",
-  "windows_only": false,
-  "linux_only": false
- },
- {
   "suite": "StealthChromeOffset",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthClickCount",
   "windows_only": false,
   "linux_only": false
  },
@@ -80,9 +95,51 @@
   "linux_only": false
  },
  {
+  "suite": "StealthCoalescing",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthColorProfile",
+  "windows_only": false,
+  "linux_only": false,
+  "windows_only_tests": [
+   "TheValuesAreTheOnesOfTheSystemsFile",
+   "TheWindowsPlatformDoesNotReadTheHostOrThePref",
+   "WithTheEngineOffTheWindowsPrefStillWins"
+  ],
+  "linux_only_tests": [
+   "TheEngineIgnoresTheDisplayProfilePref",
+   "TheEngineLeavesForceSRGBToFirefox",
+   "TheEngineOnWithNothingSetDeclaresTheProfile",
+   "WithTheEngineOffForceSRGBStillWins",
+   "WithTheEngineOffThePrefStillWins"
+  ]
+ },
+ {
+  "suite": "StealthConnectTarget",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthContainerLanguage",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthContainerTimezone",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
   "suite": "StealthCoreOwnedDisplay",
   "windows_only": false,
   "linux_only": false
+ },
+ {
+  "suite": "StealthDWriteVerticalRule",
+  "windows_only": false,
+  "linux_only": true
  },
  {
   "suite": "StealthDebugger",
@@ -110,6 +167,11 @@
   "linux_only": false
  },
  {
+  "suite": "StealthDiskCapacity",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
   "suite": "StealthDocumentLanguage",
   "windows_only": false,
   "linux_only": false
@@ -122,6 +184,11 @@
  {
   "suite": "StealthExclusivePort",
   "windows_only": true,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthExitReflex",
+  "windows_only": false,
   "linux_only": false
  },
  {
@@ -175,11 +242,6 @@
   "linux_only": true
  },
  {
-  "suite": "StealthFrameCrash",
-  "windows_only": false,
-  "linux_only": false
- },
- {
   "suite": "StealthFullscreen",
   "windows_only": false,
   "linux_only": false
@@ -187,12 +249,28 @@
  {
   "suite": "StealthGLMultisample",
   "windows_only": false,
+  "linux_only": false,
+  "windows_only_tests": [
+   "BasicRenderDriverBlendsIntoAMultisampledTarget",
+   "BasicRenderDriverDropsMultisampleWhenNothingIsDeclared"
+  ]
+ },
+ {
+  "suite": "StealthGLSampleCounts",
+  "windows_only": false,
   "linux_only": false
  },
  {
   "suite": "StealthGfxFeatureStatus",
   "windows_only": false,
-  "linux_only": false
+  "linux_only": false,
+  "linux_only_tests": [
+   "NothingProbesTheHostBeforeTheProfilePrefsAreRead",
+   "TheHostIsNotProbedWhileDeclared",
+   "TheHostIsProbedAsStockWhenNothingIsDeclared",
+   "TheHostProbeIsLaunchedAsSoonAsThePrefsAreReadWithTheEngineOff",
+   "TheHostProbeIsNotLaunchedWithTheEngineOnOrBeforeThePrefsAreRead"
+  ]
  },
  {
   "suite": "StealthGlyphCoverage",
@@ -205,9 +283,19 @@
   "linux_only": false
  },
  {
+  "suite": "StealthHandshakeDonePriority",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
   "suite": "StealthHardwareConcurrency",
   "windows_only": false,
   "linux_only": false
+ },
+ {
+  "suite": "StealthHtmlClipboard",
+  "windows_only": false,
+  "linux_only": true
  },
  {
   "suite": "StealthHttp3Socks",
@@ -225,6 +313,16 @@
   "linux_only": false
  },
  {
+  "suite": "StealthInterpolatorNoise",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthJugglerBodyTee",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
   "suite": "StealthJugglerCoalesce",
   "windows_only": false,
   "linux_only": false
@@ -235,7 +333,17 @@
   "linux_only": false
  },
  {
+  "suite": "StealthJugglerFrameName",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
   "suite": "StealthJugglerMouseAck",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthJugglerPoint",
   "windows_only": false,
   "linux_only": false
  },
@@ -245,7 +353,22 @@
   "linux_only": false
  },
  {
+  "suite": "StealthKeyBirthDoor",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
   "suite": "StealthKeyBirthScope",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthLanguageChange",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthLastMouseMove",
   "windows_only": false,
   "linux_only": false
  },
@@ -280,12 +403,17 @@
   "linux_only": false
  },
  {
+  "suite": "StealthOrientationLock",
+  "windows_only": true,
+  "linux_only": false
+ },
+ {
   "suite": "StealthOwnBinaries",
   "windows_only": true,
   "linux_only": false
  },
  {
-  "suite": "StealthPasswordCharacterCore",
+  "suite": "StealthPasswordCharacter",
   "windows_only": false,
   "linux_only": true
  },
@@ -300,6 +428,16 @@
   "linux_only": false
  },
  {
+  "suite": "StealthPcUdpRoadDeclared",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthPlayReadyNames",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
   "suite": "StealthPopupSizing",
   "windows_only": false,
   "linux_only": false
@@ -310,7 +448,25 @@
   "linux_only": false
  },
  {
-  "suite": "StealthQuotaEstimate",
+  "suite": "StealthPresentationTimes",
+  "windows_only": false,
+  "linux_only": false,
+  "linux_only_tests": [
+   "AFlushOfTheDecoderForgetsTheHeldTimes"
+  ]
+ },
+ {
+  "suite": "StealthProxyAuthRetry",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthProxyName",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthRoute",
   "windows_only": false,
   "linux_only": false
  },
@@ -325,7 +481,22 @@
   "linux_only": false
  },
  {
+  "suite": "StealthScreencastPace",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthScriptCache",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
   "suite": "StealthSessionUdpProxy",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthSilentCubeb",
   "windows_only": false,
   "linux_only": false
  },
@@ -340,18 +511,38 @@
   "linux_only": false
  },
  {
+  "suite": "StealthSoftwareVsync",
+  "windows_only": false,
+  "linux_only": true
+ },
+ {
+  "suite": "StealthSpeechVoices",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
   "suite": "StealthStackFrames",
   "windows_only": false,
   "linux_only": false
  },
  {
-  "suite": "StealthStartupCache",
+  "suite": "StealthSyntheticBoldFont",
+  "windows_only": false,
+  "linux_only": true
+ },
+ {
+  "suite": "StealthSyntheticBoldRule",
+  "windows_only": false,
+  "linux_only": true
+ },
+ {
+  "suite": "StealthTRRWarm",
   "windows_only": false,
   "linux_only": false
  },
  {
-  "suite": "StealthSurfaceFlags",
-  "windows_only": false,
+  "suite": "StealthTabletMode",
+  "windows_only": true,
   "linux_only": false
  },
  {
@@ -375,12 +566,37 @@
   "linux_only": false
  },
  {
+  "suite": "StealthTunnelCost",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthTunnelSpeculation",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
   "suite": "StealthUdpProxyBirth",
   "windows_only": false,
   "linux_only": false
  },
  {
+  "suite": "StealthVsyncGrid",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthWebGLLimits",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
   "suite": "StealthWebGLParams",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthWebGLPersona",
   "windows_only": false,
   "linux_only": false
  },
@@ -405,17 +621,30 @@
   "linux_only": false
  },
  {
-  "suite": "StealthWebGPUInstanceEnv",
+  "suite": "StealthWholeMillisecondDelay",
   "windows_only": false,
   "linux_only": false
  },
  {
   "suite": "StealthWindowGeometry",
   "windows_only": false,
-  "linux_only": false
+  "linux_only": false,
+  "windows_only_tests": [
+   "ARealWindowsDesktopPixelIsItsDevicePixelAndTheRealPopupPositionIsTheConversion"
+  ]
  },
  {
   "suite": "StealthWindowInputDesktop",
+  "windows_only": true,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthWindowsVersion",
+  "windows_only": true,
+  "linux_only": false
+ },
+ {
+  "suite": "StealthWindowsVersionGrammar",
   "windows_only": true,
   "linux_only": false
  },
@@ -425,12 +654,22 @@
   "linux_only": false
  },
  {
+  "suite": "TestStealthFileDriveURL",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "TestStealthLateRequest",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
   "suite": "TestStealthLinkClickAfter",
   "windows_only": false,
   "linux_only": false
  },
  {
-  "suite": "TestStealthLoadInfo",
+  "suite": "TestStealthLoadIdentifier",
   "windows_only": false,
   "linux_only": false
  },
@@ -440,12 +679,17 @@
   "linux_only": false
  },
  {
-  "suite": "TestStealthSessionResolver",
+  "suite": "TestStealthRequestTRRMode",
   "windows_only": false,
   "linux_only": false
  },
  {
-  "suite": "TestStealthSocksCredentials",
+  "suite": "TestStealthSessionClosed",
+  "windows_only": false,
+  "linux_only": false
+ },
+ {
+  "suite": "TestStealthSessionResolver",
   "windows_only": false,
   "linux_only": false
  },

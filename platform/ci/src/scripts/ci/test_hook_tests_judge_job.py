@@ -52,7 +52,7 @@ def cases() -> list:
         pub_if.startswith("!cancelled()") and all(("needs.%s.result == 'success'" % n) in pub_if for n in jobs["publish"]["needs"] if n != "plan")
         and "needs.plan.result == 'success'" in pub_if)
     add("hook-tests-judge: it runs whatever the gate and the gtests said (always()), never on a compile-only run or a failed build",
-        str(call.get("if", "")).startswith("always()") and "stop_after != 'objects'" in str(call.get("if", "")) and "needs.build.result == 'success'" in str(call.get("if", "")))
+        str(call.get("if", "")).startswith("always()") and "stop_after == ''" in str(call.get("if", "")) and "needs.build.result == 'success'" in str(call.get("if", "")))
     add("hook-tests-judge: the publish needs it, and the reuse gate is NOT among its needs (a skipped ancestor would skip the publish: actions/runner#2205)",
         "hook-tests-judge" in jobs["publish"]["needs"] and "gate-reuse" not in call["needs"] and "hook-tests-judge-reuse" not in jobs["publish"]["needs"])
     add("hook-tests-judge: a run that reused a green build is judged too, after the reuse gate, on the gtest reports of the run it found",
@@ -71,7 +71,7 @@ def cases() -> list:
         "wrapper-refs" in jobs and refs.get("needs") == "plan" and order.index("wrapper-refs") == order.index("plan") + 1
         and "build" not in str(refs.get("needs")) and str(refs.get("runs-on")) == "ubuntu-24.04" and refs.get("permissions") == {"contents": "read"})
     ref_checkouts = [s["with"] for s in ref_steps if str(s.get("uses", "")).startswith("actions/checkout")]
-    ref_main = [w for w in ref_checkouts if w.get("ref") == "main"]
+    ref_main = [w for w in ref_checkouts if w.get("ref") == "${{ needs.plan.outputs.series_main }}"]
     add("wrapper-refs: the checker is main's (a checkout of this repository at main into .series-main, sparse: tools and the decisions its messages cite), the list is the candidate's "
         "(.series, this commit), and the run calls main's tools/hooks_list.py wrapper-refs on the candidate's list, never the candidate's copy",
         len(ref_checkouts) == 3 and len(ref_main) == 1 and ref_main[0].get("repository") == "${{ github.repository }}" and ref_main[0].get("path") == ".series-main"
@@ -80,9 +80,9 @@ def cases() -> list:
         and "TOOL=.series-main/tools/hooks_list.py" in ref_run and 'python3 "$TOOL" wrapper-refs' in ref_run and "--root .series" in ref_run
         and ".series/tools/hooks_list.py" not in ref_run.replace(".series-main/tools", ""))
     wrapper = [w for w in ref_checkouts if w.get("path") == ".wrapper"]
-    add("wrapper-refs: the wrapper is oss-invisible/playwright at the plan's wrapper_commit (the commit the gate uses), sparse: tests and scripts, read with the job's token and not anonymously",
+    add("wrapper-refs: the wrapper is oss-invisible/playwright at the plan's wrapper_commit (the commit the gate uses), sparse: tests and scripts, and ci and .github/workflows (what its rounds run), read with the job's token and not anonymously",
         len(wrapper) == 1 and wrapper[0].get("repository") == "oss-invisible/playwright" and wrapper[0].get("ref") == "${{ needs.plan.outputs.wrapper_commit }}"
-        and str(wrapper[0].get("sparse-checkout")).split() == ["tests", "scripts"] and wrapper[0].get("token") == "${{ github.token }}"
+        and str(wrapper[0].get("sparse-checkout")).split() == ["tests", "scripts", "ci", ".github/workflows"] and wrapper[0].get("token") == "${{ github.token }}"
         and "--wrapper .wrapper" in ref_run)
     add("wrapper-refs: a main without the command fails closed (an error and exit 1 before the call, for a missing tool and for a tool that does not know wrapper-refs), and the job is a check that kind=red-on-old does not run",
         '[ ! -f "$TOOL" ]' in ref_run and "grep -q -e 'wrapper-refs' \"$TOOL\"" in ref_run and "::error::" in ref_run and 0 <= ref_run.find("exit 1") < ref_run.find("python3 ")
@@ -90,18 +90,25 @@ def cases() -> list:
         and refs.get("if") == "needs.plan.outputs.kind != 'red-on-old'")
     add("wrapper-refs: the publish needs it and names its result in its `if` (every verdict the run lists it among the jobs the publish waits for), and it is not among the reuse judge's needs",
         "wrapper-refs" in jobs["publish"]["needs"] and "needs.wrapper-refs.result == 'success'" in pub_if and "wrapper-refs" not in reuse.get("needs", []))
-    checkouts = [s["with"] for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout")]
-    main = [w for w in checkouts if w.get("ref") == "main" and w.get("repository") == "${{ github.repository }}"]
+    # (the published mode, series_ref set, has a twin of each of the two checkouts of the series at that commit; the twins are checked here too, and left out of the count of the rest)
+    twins = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout") and s.get("if") == "inputs.series_ref != ''"]
+    checkouts = [s["with"] for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout") and s.get("if") != "inputs.series_ref != ''"]
+    PINS = {"${{ inputs.series_main }}": ".series-main", "${{ inputs.core_main }}": ".core-main", "${{ inputs.wrapper_main }}": ".wrapper-main"}
+    main = [w for w in checkouts if w.get("ref") == "${{ inputs.series_main }}" and w.get("repository") == "${{ github.repository }}"]
     add("hook-tests-judge: the judge is main's (a checkout of this repository at main), the list is the candidate's; the others are the core's and the wrapper's main and the three histories the rows are due in "
         "(the checker of the regression registries and their registries: ci-14)",
-        len(checkouts) == 7 and len(main) == 1 and sorted(w.get("path") for w in checkouts if w.get("ref") == "main") == [".core-main", ".series-main", ".wrapper-main"]
+        len(checkouts) == 7 and len(main) == 1 and sorted(w.get("path") for w in checkouts if w.get("ref") in PINS) == [".core-main", ".series-main", ".wrapper-main"]
+        and all(PINS[w["ref"]] == w["path"] for w in checkouts if w.get("ref") in PINS) and not any(w.get("ref") == "main" for w in checkouts)
         and main[0].get("repository") == "${{ github.repository }}" and main[0].get("path") == ".series-main" and main[0].get("sparse-checkout") == "tools"
-        and ".series-main/tools/hook_tests_judge.py" in run and "--series .series " in run)
+        and ".series-main/tools/hook_tests_judge.py" in run and "--series .series " in run
+        and sorted((s["with"].get("path"), s["with"].get("ref")) for s in twins) == [(".due/series", "${{ inputs.series_ref }}"), (".series", "${{ inputs.series_ref }}")]
+        and all(s["with"].get("fetch-depth") == (0 if s["with"]["path"] == ".due/series" else 1) for s in twins))
     add("hook-tests-judge: a main without the judge fails closed (an error and exit 1), and the candidate's copy never runs in its place",
         '[ ! -f "$JUDGE" ]' in run and "::error::" in run and 0 <= run.find("exit 1") < run.find("python3 ")
         and ".series/tools/hook_tests_judge.py" not in run.replace(".series-main/tools", ""))
     add("hook-tests-judge: it binds (no continue-on-error, no `|| true`, no `if` on its steps)",
-        "continue-on-error" not in str(job) and "|| true" not in run and not any("if" in s for s in job["steps"]))
+        "continue-on-error" not in str(job) and "|| true" not in run
+        and all(s.get("if") in (None, "inputs.series_ref == ''", "inputs.series_ref != ''") for s in job["steps"]))
     dl = [s["with"] for s in job["steps"] if str(s.get("uses", "")).startswith("actions/download-artifact")]
     sys.path.insert(0, str(HERE))
     import legs
@@ -126,10 +133,15 @@ def cases() -> list:
     keep = next((s for s in tree if s.get("name") == "Keep the junit of Juggler's tests"), {})
     add("checks: Juggler's tests run one file at a time with a junit each at junit-node/<tree path>.xml, and a red file is a red step",
         "juggler/tests/*.test.mjs" in node.get("run", "") and "--test-reporter=junit" in node["run"] and 'junit-node/$f.xml' in node["run"]
-        and "|| rc=1" in node["run"] and node["run"].rstrip().endswith('exit "$rc"') and "if" not in node and "continue-on-error" not in node)
-    add("checks: the junit is kept whatever the tests said (always) as junit-node, after the tests, and the last step of the job `tree` of checks.yml",
+        and "|| rc=1" in node["run"] and node["run"].rstrip().endswith('exit "$rc"') and node.get("if") == "${{ !cancelled() && steps.materialize.outcome == 'success' }}"
+        and "continue-on-error" not in node)
+    import test_every_upload_is_tried_a_second_time as upload_rule
+
+    add("checks: the junit is kept whatever the tests said (always) as junit-node, after the tests, the first attempt the last but one step of the job `tree` of checks.yml "
+        "and its second attempt (every upload has one: test_every_upload_is_tried_a_second_time.py) the last step",
         keep.get("if") == "always()" and keep.get("with", {}).get("name") == "junit-node" and keep["with"].get("path") == "junit-node"
-        and names.index("Keep the junit of Juggler's tests") > names.index("Juggler's tests without a browser") and names[-1] == "Keep the junit of Juggler's tests")
+        and names.index("Keep the junit of Juggler's tests") > names.index("Juggler's tests without a browser")
+        and names[-2:] == ["Keep the junit of Juggler's tests", "Keep the junit of Juggler's tests" + upload_rule.SECOND] and not upload_rule.pair_problems_of(tree, keep))
     return out
 
 

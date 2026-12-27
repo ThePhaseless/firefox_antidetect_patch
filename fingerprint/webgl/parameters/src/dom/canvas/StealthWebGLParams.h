@@ -15,6 +15,7 @@
 // The prefs are the contract with the core: zoom.stealth.webgl.* and
 // zoom.stealth.webgl2.*.
 
+#include <array>
 #include <string>
 
 #include "WebGLTypes.h"
@@ -27,14 +28,60 @@
 
 namespace mozilla {
 
+namespace webgl {
+
+// The sampler types of Mozilla's table below; its values are in WebGLTypes.h or
+// WebGLProgram.h of the file that reads them.
+enum class TextureBaseType : uint8_t;
+
+// The declared limits a context enforces from its birth: one entry per limit,
+// 0 = not declared. The content process reads them from the GPU declaration and
+// sends them with the request that creates the context (InitContextDesc), so
+// the process that creates it never reads the declaration a second time. A
+// plain array: it travels as InitContextDesc's other fields do. The two texel
+// offsets are signed values stored in their 32 bits.
+enum class StealthLimit : uint8_t {
+  MaxTex2dSize,
+  MaxTexCubeSize,
+  MaxRenderbufferSize,
+  MaxTex3dSize,
+  MaxTexArrayLayers,
+  MaxCombinedTextureImageUnits,
+  MaxFragmentTextureImageUnits,
+  MaxVertexTextureImageUnits,
+  MaxVertexAttribs,
+  MaxVertexUniformVectors,
+  MaxFragmentUniformVectors,
+  MaxVertexOutputComponents,
+  MaxFragmentInputComponents,
+  MaxDrawBuffers,
+  MaxUniformBufferBindings,
+  UniformBufferOffsetAlignment,
+  MaxVertexUniformBlocks,
+  MaxFragmentUniformBlocks,
+  MinProgramTexelOffset,
+  MaxProgramTexelOffset,
+  MaxTransformFeedbackInterleavedComponents,
+  MaxTransformFeedbackSeparateComponents,
+  Count,
+};
+
+using StealthDeclaredLimits =
+    std::array<uint32_t, size_t(StealthLimit::Count)>;
+
+}  // namespace webgl
+
 class ClientWebGLContext;
 class WebGLShaderPrecisionFormatJS;
 class ErrorResult;
 class WebGLContext;
+class WebGLShader;
 
-// getParameter(pname) from one of three prefs, each a comma-separated list of
+// getParameter(pname) from one of three tables, each a comma-separated list of
 // "ENUM|VALUE" entries (ENUM in decimal):
-//   zoom.stealth.webgl.int_params    VALUE an integer; the page reads a number;
+//   int_params, the third line of the pref zoom.stealth.webgl.persona (the GPU a
+//   page reads: renderer, vendor and these, one value, StealthReadWebGLPersona)
+//                                    VALUE an integer; the page reads a number;
 //   zoom.stealth.webgl.float_params  VALUE "x" (a number) or "x:y" (a
 //                                    Float32Array of two);
 //   zoom.stealth.webgl.int2_params   VALUE "x:y" (an Int32Array of two).
@@ -98,9 +145,9 @@ bool StealthWebGLParameter(ClientWebGLContext& aCtx, JSContext* aCx,
 bool StealthWebGLParameterString(GLenum aPname, bool aDebugRendererInfoEnabled,
                                  Maybe<std::string>& aAnswer);
 
-// gl.RENDERER when zoom.stealth.webgl.renderer is set: the pref, through
+// gl.RENDERER when the `renderer` line of zoom.stealth.webgl.persona is set: the line, through
 // SanitizeRenderer, as a retail browser does with the real renderer. True and
-// aRet set when the pref is set.
+// aRet set when the line is set.
 //
 // Measured on 2026-08-24 against a retail Firefox 151.0 signed by Mozilla
 // Corporation, updater off, throwaway profile, on WebGL 1 and 2:
@@ -113,12 +160,12 @@ bool StealthWebGLParameterString(GLenum aPname, bool aDebugRendererInfoEnabled,
 // what would be the tell.
 bool StealthWebGLRendererOverride(Maybe<std::string>& aRet);
 
-// UNMASKED_RENDERER_WEBGL when zoom.stealth.webgl.renderer is set: sanitized
+// UNMASKED_RENDERER_WEBGL when the `renderer` line is set: sanitized
 // like gl.RENDERER while webgl.sanitize-unmasked-renderer is true (the
 // default), the pref as it is otherwise.
 bool StealthWebGLUnmaskedRendererOverride(Maybe<std::string>& aRet);
 
-// UNMASKED_VENDOR_WEBGL when zoom.stealth.webgl.vendor is set. The pref is
+// UNMASKED_VENDOR_WEBGL when the `vendor` line is set. The pref is
 // read through StaticPrefs (a DataMutexString mirrored "always"): it reaches
 // content processes and is thread-safe, so workers (OffscreenCanvas with
 // WebGL) read the same declared value.
@@ -172,7 +219,12 @@ void StealthDeclareExtensions(const bool aIsWebGL2, Bits& aBits) {
   }
 }
 
+// The declared extension list and the declared narrowing of the limits that
+// size the context's own state (texture units, attributes, draw and uniform
+// buffer bindings) or bound its textures: done on what MakeLimits returns, so
+// Mozilla sizes everything from the narrowed numbers itself.
 void StealthDeclareLimits(const WebGLContext& aWebGL, webgl::Limits* aLimits);
+
 
 // IsExtensionSupported, in the case of WEBGL_provoking_vertex, after Mozilla's
 // check that the GL has the feature: the host serves the extension when the
@@ -211,6 +263,70 @@ bool StealthWebGLClipControlMissing(const WebGLContext* aCtx);
 // first only because the call replaces Mozilla's gl->GetUIntegerv: it is never
 // used.
 void StealthGetUIntegerv(const gl::GLContext* aGL, GLenum aPname, GLuint* aOut);
+
+// THE LIMITS A CONTEXT ENFORCES. A limit a page reads
+// is a limit the context refuses calls with: the declared number is taken with
+// the request that creates the context and replaces the host's in the Limits and
+// in the mGLMax* constants, so the checks of the calls, the shader translator
+// (and its gl_Max* built-ins) and the content process's own checks all read it.
+// A limit is only ever narrowed: where the host gives less than the declared
+// number (Linux llvmpipe: interleaved transform feedback components 64 against
+// 120) the host's stays, because the driver cannot do more.
+
+// The declared limits out of the int_params line of the declaration
+// ("ENUM|VALUE" entries). Pure.
+webgl::StealthDeclaredLimits StealthParseDeclaredLimits(
+    const nsACString& aIntParams);
+
+// The same, from the declaration as it is now: what a context is born with.
+webgl::StealthDeclaredLimits StealthReadDeclaredLimits();
+
+// The request that creates a context, with the limits declared at that moment:
+// the content process adds them as it sends it.
+webgl::InitContextDesc StealthWithDeclaredLimits(webgl::InitContextDesc aDesc);
+
+// First statement of the context's constructor: the limits it keeps.
+void StealthAdoptDeclaredLimits(webgl::StealthDeclaredLimits& aContext,
+                                const webgl::InitContextDesc& aDesc);
+
+// The number a context enforces for one limit: aHost when nothing is declared,
+// else the narrower of the two. For an alignment and for the minimum texel
+// offset the narrower one is the larger. Pure.
+uint32_t StealthEnforcedLimit(const webgl::StealthDeclaredLimits& aDeclared,
+                              webgl::StealthLimit aLimit, uint32_t aHost);
+
+// Narrows aValue, the host's number, as StealthEnforcedLimit does. A declared
+// entry that narrowed nothing is dropped from aDeclared: the host already
+// refuses at that number, with its own checks in its own order, and none of ours
+// runs before them. Pure.
+void StealthNarrowLimit(webgl::StealthDeclaredLimits& aDeclared,
+                        webgl::StealthLimit aLimit, uint32_t& aValue);
+
+// InitAndValidateGL, once the context holds the host's limits: the mGLMax*
+// constants that are not part of those limits.
+void StealthDeclareContextLimits(WebGLContext& aWebGL);
+
+// ValidateAfterTentativeLink: the transform feedback components of one buffer.
+void StealthDeclareTfComponents(const WebGLContext& aWebGL, GLenum aBufferMode,
+                                GLuint& aComponents);
+
+// The check below on the sampler counts of the two shaders. Pure.
+bool StealthSamplerUnitsExceeded(const webgl::StealthDeclaredLimits& aDeclared,
+                                 size_t aVertSamplers, size_t aFragSamplers,
+                                 std::string& aLog);
+
+// Mozilla's table of the sampler uniform types, handed in by the hook in
+// WebGLProgram.cpp, where it is private to the file.
+using StealthSamplerType = Maybe<webgl::TextureBaseType> (*)(GLenum);
+
+// ValidateForLink: ANGLE's linker refuses a shader with more samplers than the
+// declared units; a Linux driver with more units would link it. True when the
+// link fails, with aLog set to ANGLE's own line.
+bool StealthWebGLSamplerLimitExceeded(const WebGLContext& aWebGL,
+                                      const WebGLShader& aVert,
+                                      const WebGLShader& aFrag,
+                                      std::string& aLog,
+                                      StealthSamplerType aSamplerType);
 
 }  // namespace mozilla
 

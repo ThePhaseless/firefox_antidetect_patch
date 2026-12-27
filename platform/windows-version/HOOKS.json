@@ -1,0 +1,238 @@
+[
+ {
+  "file": "accessible/windows/msaa/CompatibilityUIA.cpp",
+  "function": "void Compatibility::GetUiaClientPids(nsTArray<DWORD>& aPids) {",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "  if (StealthIsWin11OrLater()) {  // STEALTH-HOOK(platform/windows-version)",
+  "removed": "  if (IsWin11OrLater()) {",
+  "test": "static:build/stealth_check_version_reads.py"
+ },
+ {
+  "file": "gfx/thebes/gfxDWriteFontList.cpp",
+  "function": "nsresult gfxDWriteFontEntry::CreateFontFace(",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "        if (StealthWithFontFace5(mFontFace5, !mVariationSettings.IsEmpty())) {  // STEALTH-HOOK(platform/windows-version)",
+  "removed": "        if (!mVariationSettings.IsEmpty()) {",
+  "test": "static:build/stealth_check_version_reads.py"
+ },
+ {
+  "file": "gfx/thebes/gfxPlatform.cpp",
+  "function": "void gfxPlatform::InitWebRenderConfig() {",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "      StealthIsWin10AnniversaryUpdateOrLater() &&  // STEALTH-HOOK(platform/windows-version)",
+  "removed": "      IsWin10AnniversaryUpdateOrLater() &&",
+  "test": "static:build/stealth_check_version_reads.py"
+ },
+ {
+  "file": "gfx/thebes/gfxPlatform.cpp",
+  "function": "void gfxPlatform::InitWebGPUConfig() {",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "      && StealthIsWin10CreatorsUpdateOrLater()  // STEALTH-HOOK(platform/windows-version)",
+  "removed": "      && IsWin10CreatorsUpdateOrLater()",
+  "test": "static:build/stealth_check_version_reads.py"
+ },
+ {
+  "file": "mfbt/WindowsVersion.h",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"mozilla/StealthWindowsVersion.h\"  // STEALTH-HOOK(platform/windows-version)",
+  "test": "static:build/stealth_check_version_reads.py"
+ },
+ {
+  "file": "mfbt/moz.build",
+  "function": "if CONFIG[\"OS_ARCH\"] == \"WINNT\":",
+  "kind": "add",
+  "form": "registration",
+  "line": "    EXPORTS.mozilla += [\"../toolkit/xre/StealthWindowsVersion.h\"]  # STEALTH-HOOK(platform/windows-version)",
+  "test": "static:build/stealth_check_version_reads.py"
+ },
+ {
+  "file": "mozglue/misc/WindowsDpiInitialization.cpp",
+  "function": "WindowsDpiInitializationResult WindowsDpiInitialization() {",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "  if (StealthIsWin10AnniversaryUpdateOrLater()) {  // STEALTH-HOOK(platform/windows-version)",
+  "removed": "  if (IsWin10AnniversaryUpdateOrLater()) {",
+  "test": "static:build/stealth_check_version_reads.py"
+ },
+ {
+  "file": "netwerk/dns/nsHostResolver.cpp",
+  "function": "nsresult nsHostResolver::Init() MOZ_NO_THREAD_SAFETY_ANALYSIS {",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "  sNativeHTTPSSupported = StealthIsWin11OrLater();  // STEALTH-HOOK(platform/windows-version)",
+  "removed": "  sNativeHTTPSSupported = mozilla::IsWin11OrLater();",
+  "test": "wrapper:tests/test_a_windows_host_without_native_https_records_connects_as_retail_e2e.py::test_no_native_https_record_and_the_first_connection_of_retail"
+ },
+ {
+  "file": "security/sandbox/chromium/base/win/windows_version.cc",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"../../../../../toolkit/xre/StealthWindowsVersion.h\"  // STEALTH-HOOK(platform/windows-version)",
+  "test": "static:build/stealth_check_version_reads.py"
+ },
+ {
+  "file": "security/sandbox/chromium/base/win/windows_version.cc",
+  "function": "OSInfo** OSInfo::GetInstanceStorage() {",
+  "kind": "add",
+  "form": "excepted",
+  "line": "    version_info.dwBuildNumber = StealthHostKernelBuildFor(version_info.dwBuildNumber);  // STEALTH-HOOK(platform/windows-version)",
+  "test": "static:build/stealth_check_version_reads.py",
+  "exception": "the library keeps its own copy of the version and picks its calls from it: the member of a local struct takes the host's build from a call of ours on itself; no form takes a member on the left",
+  "reason_kind": "expression",
+  "pm": "approvato"
+ },
+ {
+  "file": "security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp",
+  "function": "static sandbox::MitigationFlags DynamicCodeFlagForSystemMediaLibraries() {",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "    if (StealthIsWin10CreatorsUpdateOrLater()) {  // STEALTH-HOOK(platform/windows-version)",
+  "removed": "    if (IsWin10CreatorsUpdateOrLater()) {",
+  "test": "static:build/stealth_check_version_reads.py"
+ },
+ {
+  "file": "security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp",
+  "function": "static sandbox::MitigationFlags DynamicCodeFlagForSystemMediaLibraries() {",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "    if (StealthIsWin10AnniversaryUpdateOrLater()) {  // STEALTH-HOOK(platform/windows-version)",
+  "removed": "    if (IsWin10AnniversaryUpdateOrLater()) {",
+  "test": "static:build/stealth_check_version_reads.py"
+ },
+ {
+  "file": "security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp",
+  "function": "static bool IsLowPrivilegedAppContainerSupported() {",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "  return StealthIsWin10Sep2018UpdateOrLater();  // STEALTH-HOOK(platform/windows-version)",
+  "removed": "  return IsWin10Sep2018UpdateOrLater();",
+  "test": "static:build/stealth_check_version_reads.py"
+ },
+ {
+  "file": "security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp",
+  "function": "bool BuildUtilitySandbox(sandbox::TargetConfig* config,",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "  if (us.mUseWin32kLockdown && StealthIsWin10FallCreatorsUpdateOrLater()) {  // STEALTH-HOOK(platform/windows-version)",
+  "removed": "  if (us.mUseWin32kLockdown && IsWin10FallCreatorsUpdateOrLater()) {",
+  "test": "static:build/stealth_check_version_reads.py"
+ },
+ {
+  "file": "third_party/libwebrtc/rtc_base/win/windows_version.cc",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"../../../../toolkit/xre/StealthWindowsVersion.h\"  // STEALTH-HOOK(platform/windows-version)",
+  "test": "static:build/stealth_check_version_reads.py"
+ },
+ {
+  "file": "third_party/libwebrtc/rtc_base/win/windows_version.cc",
+  "function": "OSInfo::OSInfo()",
+  "kind": "add",
+  "form": "excepted",
+  "line": "  version_info.dwBuildNumber = StealthHostKernelBuildFor(version_info.dwBuildNumber);  // STEALTH-HOOK(platform/windows-version)",
+  "test": "static:build/stealth_check_version_reads.py",
+  "exception": "the library keeps its own copy of the version and picks its calls from it: the member of a local struct takes the host's build from a call of ours on itself; no form takes a member on the left",
+  "reason_kind": "expression",
+  "pm": "approvato"
+ },
+ {
+  "file": "toolkit/modules/WindowsRegistry.sys.mjs",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "import { stealthDeclaresWindowsVersionValue, stealthWindowsVersionValue } from \"resource://gre/modules/StealthWindowsVersion.sys.mjs\";  // STEALTH-HOOK(platform/windows-version)",
+  "test": "node:juggler/tests/windows_registry_answers_the_declared_version.test.mjs#the three values of the version are the declared ones"
+ },
+ {
+  "file": "toolkit/modules/WindowsRegistry.sys.mjs",
+  "function": "export var WindowsRegistry = {",
+  "kind": "add",
+  "form": "guard",
+  "line": "    if (stealthDeclaresWindowsVersionValue(aRoot, aPath, aKey)) { return stealthWindowsVersionValue(aKey); }  // STEALTH-HOOK(platform/windows-version)",
+  "test": "node:juggler/tests/windows_registry_answers_the_declared_version.test.mjs#negative control: without the guard the registry's value is what comes back"
+ },
+ {
+  "file": "toolkit/modules/moz.build",
+  "function": "EXTRA_JS_MODULES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "EXTRA_JS_MODULES += [\"StealthWindowsVersion.sys.mjs\"]  # STEALTH-HOOK(platform/windows-version)",
+  "test": "node:juggler/tests/windows_registry_answers_the_declared_version.test.mjs#the three values of the version are the declared ones"
+ },
+ {
+  "file": "toolkit/xre/dllservices/mozglue/WindowsMsctfInitialization.cpp",
+  "function": "bool WindowsMsctfInitialization() {",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "  if (!StealthIsWin1122H2OrLater()) {  // STEALTH-HOOK(platform/windows-version)",
+  "removed": "  if (!IsWin1122H2OrLater()) {",
+  "test": "static:build/stealth_check_version_reads.py"
+ },
+ {
+  "file": "toolkit/xre/nsAppRunner.cpp",
+  "function": "nsIXULRuntime::ContentWin32kLockdownState GetLiveWin32kLockdownState() {",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "  if (!StealthIsWin10FallCreatorsUpdateOrLater()) {  // STEALTH-HOOK(platform/windows-version)",
+  "removed": "  if (!IsWin10FallCreatorsUpdateOrLater()) {",
+  "test": "static:build/stealth_check_version_reads.py"
+ },
+ {
+  "file": "toolkit/xre/nsWindowsWMain.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthWindowsVersion.h\"  // STEALTH-HOOK(platform/windows-version)",
+  "test": "gtest:StealthWindowsVersion.RtlGetVersionGivesTheDeclaredVersion"
+ },
+ {
+  "file": "toolkit/xre/nsWindowsWMain.cpp",
+  "function": "int wmain(int argc, WCHAR** argv) {",
+  "kind": "add",
+  "form": "notice",
+  "line": "  StealthDeclareWindowsVersion();  // STEALTH-HOOK(platform/windows-version)",
+  "test": "gtest:StealthWindowsVersion.RtlGetVersionGivesTheDeclaredVersion"
+ },
+ {
+  "file": "toolkit/xre/test/gtest/moz.build",
+  "function": "if CONFIG[\"OS_TARGET\"] == \"WINNT\":",
+  "kind": "add",
+  "form": "registration",
+  "line": "    UNIFIED_SOURCES += [\"TestStealthWindowsVersion.cpp\"]  # STEALTH-HOOK(platform/windows-version)",
+  "test": "gtest:StealthWindowsVersion.NsprGivesTheDeclaredVersion"
+ },
+ {
+  "file": "toolkit/xre/test/gtest/moz.build",
+  "function": "if CONFIG[\"OS_TARGET\"] == \"WINNT\":",
+  "kind": "add",
+  "form": "registration",
+  "line": "    UNIFIED_SOURCES += [\"TestStealthWindowsVersionGrammar.cpp\"]  # STEALTH-HOOK(platform/windows-version)",
+  "test": "gtest:StealthWindowsVersionGrammar.AMalformedValueWritesNothing"
+ },
+ {
+  "file": "widget/windows/WinUtils.cpp",
+  "function": "bool WinUtils::MicaAvailable() {",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "    if (!StealthIsWin1122H2OrLater()) {  // STEALTH-HOOK(platform/windows-version)",
+  "removed": "    if (!IsWin1122H2OrLater()) {",
+  "test": "wrapper:tests/test_a_windows_host_below_the_declared_builds_opens_a_page_e2e.py::test_a_windows_host_below_the_declared_builds_starts_and_opens_a_page"
+ },
+ {
+  "file": "xpcom/base/nsSystemInfo.cpp",
+  "function": "nsresult CollectProcessInfo(ProcessInfo& info) {",
+  "kind": "rewrite",
+  "form": "wrap-call",
+  "line": "  if (StealthIsWin10Sep2018UpdateOrLater()) {  // STEALTH-HOOK(platform/windows-version)",
+  "removed": "  if (IsWin10Sep2018UpdateOrLater()) {",
+  "test": "static:build/stealth_check_version_reads.py"
+ }
+]

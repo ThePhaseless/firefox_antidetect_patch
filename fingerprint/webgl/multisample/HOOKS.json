@@ -1,5 +1,62 @@
 [
  {
+  "file": "dom/canvas/WebGLContextState.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthGLSampleCounts.h\"  // STEALTH-HOOK(fingerprint/webgl/multisample)",
+  "test": "wrapper:tests/test_the_sample_counts_of_a_webgl2_renderbuffer_are_the_retails_e2e.py::test_the_top_document_reads_the_retail_lists_and_cells_for_every_format"
+ },
+ {
+  "file": "dom/canvas/WebGLContextState.cpp",
+  "function": "Maybe<double> WebGLContext::GetParameter(const GLenum pname) {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "        return Some(StealthDeclaredFramebufferSamples(mBoundDrawFramebuffer->Attachments(), gl->GetIntAs<uint32_t>(LOCAL_GL_SAMPLES)));  // STEALTH-HOOK(fingerprint/webgl/multisample)",
+  "removed": "        return Some(gl->GetIntAs<uint32_t>(LOCAL_GL_SAMPLES));",
+  "test": "wrapper:tests/test_the_sample_counts_of_a_webgl2_renderbuffer_are_the_retails_e2e.py::test_the_top_document_reads_the_retail_lists_and_cells_for_every_format"
+ },
+ {
+  "file": "dom/canvas/WebGLFormats.h",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthGLSampleCounts.h\"  // STEALTH-HOOK(fingerprint/webgl/multisample)",
+  "test": "wrapper:tests/test_the_sample_counts_of_a_webgl2_renderbuffer_are_the_retails_e2e.py::test_the_top_document_reads_the_retail_lists_and_cells_for_every_format"
+ },
+ {
+  "file": "dom/canvas/WebGLFormats.h",
+  "function": "struct FormatUsageInfo {",
+  "kind": "add",
+  "form": "guard",
+  "line": "    if (const auto declared = StealthDeclaredMaxSamples(maxSamplesKnown, format->sizedFormat)) return *declared;  // STEALTH-HOOK(fingerprint/webgl/multisample)",
+  "test": "wrapper:tests/test_the_sample_counts_of_a_webgl2_renderbuffer_are_the_retails_e2e.py::test_the_top_document_reads_the_retail_lists_and_cells_for_every_format"
+ },
+ {
+  "file": "dom/canvas/WebGLRenderbuffer.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthGLSampleCounts.h\"  // STEALTH-HOOK(fingerprint/webgl/multisample)",
+  "test": "wrapper:tests/test_the_sample_counts_of_a_webgl2_renderbuffer_are_the_retails_e2e.py::test_the_top_document_reads_the_retail_lists_and_cells_for_every_format"
+ },
+ {
+  "file": "dom/canvas/WebGLRenderbuffer.cpp",
+  "function": "static GLenum DoRenderbufferStorageMaybeMultisample(gl::GLContext* gl,",
+  "kind": "add",
+  "form": "rewire",
+  "line": "  samples = StealthPhysicalRenderbufferSamples(gl, internalFormat, samples);  // STEALTH-HOOK(fingerprint/webgl/multisample)",
+  "test": "wrapper:tests/test_the_coverage_levels_of_a_multisample_edge_follow_the_count_the_host_allocates_e2e.py::test_the_levels_an_edge_has_follow_the_count_the_host_allocates"
+ },
+ {
+  "file": "dom/canvas/WebGLRenderbuffer.cpp",
+  "function": "GLint WebGLRenderbuffer::GetRenderbufferParameter(RBParam pname) const {",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (GLint rv; StealthDeclaredRenderbufferSamples(pname.get(), mImageInfo.mSamples, &rv)) return rv;  // STEALTH-HOOK(fingerprint/webgl/multisample)",
+  "test": "wrapper:tests/test_the_sample_counts_of_a_webgl2_renderbuffer_are_the_retails_e2e.py::test_the_top_document_reads_the_retail_lists_and_cells_for_every_format"
+ },
+ {
   "file": "gfx/gl/GLContext.cpp",
   "function": "",
   "kind": "add",
@@ -12,43 +69,50 @@
   "function": "bool GLContext::InitImpl() {",
   "kind": "add",
   "form": "anchor",
-  "line": "  StealthNoteReportedMultisample(this, mStealthReportedMultisample);  // STEALTH-HOOK(fingerprint/webgl/multisample)",
-  "test": "gtest:StealthGLMultisample.BasicRenderDriverBlendsIntoAMultisampledTarget",
-  "anchor": "InitFeatures();",
-  "why": "the hook needs the feature as the driver reports it, which InitFeatures() has just computed and the workarounds below may clear; no guard or wrap at the head of the function or around an expression can see that value. The pm ruled (13 small folders) the fused wrap does not keep the four extension bits of MarkUnsupported, so both hooks stay anchors"
- },
- {
-  "file": "gfx/gl/GLContext.cpp",
-  "function": "bool GLContext::InitImpl() {",
-  "kind": "add",
-  "form": "anchor",
-  "line": "  StealthRestoreMultisample(mAvailableFeatures, mStealthReportedMultisample);  // STEALTH-HOOK(fingerprint/webgl/multisample)",
+  "line": "  StealthRestoreMultisample(mAvailableFeatures, Renderer());  // STEALTH-HOOK(fingerprint/webgl/multisample)",
   "test": "gtest:StealthGLMultisample.BasicRenderDriverBlendsIntoAMultisampledTarget",
   "anchor": "if (WorkAroundDriverBugs()) { ... } (the driver-workaround block)",
-  "why": "the feature is put back after Mozilla's last workaround ran, as the last statement before the block's value is read (G30: right after the block statement); the extension bits cleared by MarkUnsupported stay cleared, so the effect is bit for bit the old one"
+  "why": "the feature is put back after Mozilla's last workaround ran, as the last statement before the block's value is read; the renderer that Mozilla drops it for decides, so no value has to be noted before the workarounds",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51547633250"
+ },
+ {
+  "file": "gfx/gl/GLContext.h",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthGLSampleCounts.h\"  // STEALTH-HOOK(fingerprint/webgl/multisample)",
+  "test": "wrapper:tests/test_the_sample_counts_of_a_webgl2_renderbuffer_are_the_retails_e2e.py::test_rgb_rgba_and_depth_stencil_read_the_retail_list_and_the_error_right_after_it_in_every_way"
  },
  {
   "file": "gfx/gl/GLContext.h",
   "function": "class GLContext : public GenericAtomicRefCounted, public SupportsWeakPtr {",
   "kind": "add",
-  "form": "member",
-  "line": "  bool mStealthReportedMultisample = false;  // STEALTH-HOOK(fingerprint/webgl/multisample)",
-  "test": "gtest:StealthGLMultisample.BasicRenderDriverBlendsIntoAMultisampledTarget"
+  "form": "guard",
+  "line": "    if (StealthDeclaredInternalformativ(this, target, internalformat, pname, bufSize, params)) return;  // STEALTH-HOOK(fingerprint/webgl/multisample)",
+  "test": "wrapper:tests/test_the_sample_counts_of_a_webgl2_renderbuffer_are_the_retails_e2e.py::test_rgb_rgba_and_depth_stencil_read_the_retail_list_and_the_error_right_after_it_in_every_way"
  },
  {
   "file": "gfx/gl/gtest/moz.build",
   "function": "include(\"/ipc/chromium/chromium-config.mozbuild\")",
   "kind": "add",
   "form": "registration",
-  "line": "UNIFIED_SOURCES += [\"TestStealthGLMultisample.cpp\"]  # STEALTH-HOOK(fingerprint/webgl/multisample)",
-  "test": "gtest:StealthGLMultisample.BasicRenderDriverBlendsIntoAMultisampledTarget"
+  "line": "UNIFIED_SOURCES += [\"TestStealthGLMultisample.cpp\", \"TestStealthGLSampleCounts.cpp\"]  # STEALTH-HOOK(fingerprint/webgl/multisample)",
+  "test": "gtest:StealthGLSampleCounts.TheListIsTheGreatestDownToOne"
+ },
+ {
+  "file": "gfx/gl/moz.build",
+  "function": "EXPORTS += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "EXPORTS += [\"StealthGLSampleCounts.h\"]  # STEALTH-HOOK(fingerprint/webgl/multisample)",
+  "test": "gtest:StealthGLSampleCounts.TheListIsTheGreatestDownToOne"
  },
  {
   "file": "gfx/gl/moz.build",
   "function": "UNIFIED_SOURCES += [",
   "kind": "add",
   "form": "registration",
-  "line": "UNIFIED_SOURCES += [\"StealthGLMultisample.cpp\"]  # STEALTH-HOOK(fingerprint/webgl/multisample)",
-  "test": "gtest:StealthGLMultisample.BasicRenderDriverBlendsIntoAMultisampledTarget"
+  "line": "UNIFIED_SOURCES += [\"StealthGLMultisample.cpp\", \"StealthGLSampleCounts.cpp\"]  # STEALTH-HOOK(fingerprint/webgl/multisample)",
+  "test": "gtest:StealthGLSampleCounts.TheListIsTheGreatestDownToOne"
  }
 ]

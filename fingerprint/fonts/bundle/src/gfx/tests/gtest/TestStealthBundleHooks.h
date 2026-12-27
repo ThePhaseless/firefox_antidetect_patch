@@ -163,7 +163,7 @@ TEST(StealthBundleHooks, TwoArgumentLookupReadsFaceZeroOfACollection)
   // Face 1 comes through the three-argument form (the negative control: the
   // two-argument form never returns the second face's table).
   const mozilla::TableDirEntry* second =
-      gfxFontUtils::FindTableDirEntry(buf, tag, 1);
+      StealthFindTableDirEntry(buf, tag, 1);
   ASSERT_NE(second, nullptr);
   EXPECT_EQ(uint32_t(second->offset), kTable1);
 }
@@ -177,7 +177,7 @@ TEST(StealthBundleHooks, CollectionWithNoFaceFindsNothing)
   const uint32_t tag = TRUETYPE_TAG('n', 'a', 'm', 'e');
   EXPECT_EQ(gfxFontUtils::FindTableDirEntry(buf, tag), nullptr);
   EXPECT_EQ(gfxFontUtils::GetTableFromFontData(buf, tag), nullptr);
-  EXPECT_EQ(gfxFontUtils::FindTableDirEntry(buf, tag, 0), nullptr);
+  EXPECT_EQ(StealthFindTableDirEntry(buf, tag, 0), nullptr);
 }
 
 // StealthBundleFontList::GetFaceBlob is asked from more than one thread (the

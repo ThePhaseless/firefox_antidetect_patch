@@ -3,14 +3,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-// The pure cores of the hooks of fingerprint/fonts/font-list
-// (StealthFontListHooks.h). The font list is bundle-only in every build, so the
-// only way to see what a hook decides for stock Firefox is the core, where
-// aBundleOnly is a value: each test below has its negative control in the
-// aBundleOnly = false rows, which are the answers of Mozilla's own code.
+// The hooks of fingerprint/fonts/font-list (StealthFontListHooks.h) that read
+// nothing but their arguments, and the face made of a bundled file.
 //
-// None of them needs the bundle on disk. This file is included by the one gtest
-// file that runs on each platform (TestStealthFcFontList.cpp on Linux,
+// None of the pure ones needs the bundle on disk. This file is included by the
+// one gtest file that runs on each platform (TestStealthFcFontList.cpp on Linux,
 // TestStealthBundledCollection.cpp on Windows: gfx/tests/gtest/moz.build lists
 // those two and not this one), so the tests run on both. The ones that read the
 // manifest are in TestStealthFcFontList.cpp (the Linux gtest run reads it).
@@ -20,65 +17,138 @@
 
 #include "gtest/gtest.h"
 
+#include "SharedFontList-impl.h"
 #include "StealthFontListHooks.h"
+#include "gfxFont.h"
+#include "gfxFontEntry.h"
+#include "gfxPlatform.h"
+#include "gfxPlatformFontList.h"
+#include "gfxFontUtils.h"
+#include "nsReadableUtils.h"
 #include "nsString.h"
 #include "nsTArray.h"
+#include "nsUnicharUtils.h"
+
+// A face entry with no font behind it: StealthPublishCharacterMap reads only the
+// two user-font bits of it.
+class StealthProbeFontEntry final : public gfxFontEntry {
+ public:
+  StealthProbeFontEntry() : gfxFontEntry("probe"_ns) {}
+  gfxFontEntry* Clone() const override { return nullptr; }
+
+ protected:
+  gfxFont* CreateFontInstance(const gfxFontStyle* aFontStyle) override {
+    return nullptr;
+  }
+  FontTableCache* GetFontTableCache(bool aCreate) override { return nullptr; }
+};
 
 TEST(StealthFontListHooks, PublishCharacterMap)
 {
-  // Mozilla's term (an installed face, !IsUserFont()) publishes in every case.
-  EXPECT_TRUE(StealthPublishCharacterMapCore(true, false, false, false));
-  EXPECT_TRUE(StealthPublishCharacterMapCore(true, true, false, false));
-  // A bundled face is built from file data: only the bundle-only list
-  // publishes its map.
-  EXPECT_TRUE(StealthPublishCharacterMapCore(false, true, true, false));
-  // Negative control: the list of stock Firefox does not publish it.
-  EXPECT_FALSE(StealthPublishCharacterMapCore(false, false, true, false));
-  // A src:local() borrow never publishes.
-  EXPECT_FALSE(StealthPublishCharacterMapCore(false, true, true, true));
-  EXPECT_FALSE(StealthPublishCharacterMapCore(false, true, false, true));
-  // Neither Mozilla's term nor data: nothing.
-  EXPECT_FALSE(StealthPublishCharacterMapCore(false, true, false, false));
+  gfxPlatform::GetPlatform();
+  RefPtr<StealthProbeFontEntry> entry = new StealthProbeFontEntry();
+  // Mozilla's term (`!IsUserFont()`) publishes.
+  EXPECT_TRUE(StealthPublishCharacterMap(entry, true));
+  EXPECT_FALSE(StealthPublishCharacterMap(entry, false));
+  // A data face publishes even where Mozilla's term says no.
+  entry->mIsDataUserFont = true;
+  EXPECT_TRUE(StealthPublishCharacterMap(entry, false));
+  // A src:local() borrow never does.
+  entry->mIsLocalUserFont = true;
+  EXPECT_FALSE(StealthPublishCharacterMap(entry, false));
 }
 
-TEST(StealthFontListHooks, NoFontsFound)
+TEST(StealthFontListHooks, FontFace5)
 {
-  // Bundle-only: the bundled count IS the expected state.
-  EXPECT_FALSE(StealthNoFontsFoundCore(true, true));
-  // Negative control: stock Firefox bails when the count equals the bundled
-  // count.
-  EXPECT_TRUE(StealthNoFontsFoundCore(false, true));
-  EXPECT_FALSE(StealthNoFontsFoundCore(false, false));
-  EXPECT_FALSE(StealthNoFontsFoundCore(true, false));
+  int face = 0;
+  EXPECT_TRUE(StealthWithFontFace5(&face, true));
+  // Negative control: nothing to apply, as Mozilla's own condition.
+  EXPECT_FALSE(StealthWithFontFace5(&face, false));
+  // A host without the face: the settings are not applied.
+  EXPECT_FALSE(StealthWithFontFace5(static_cast<int*>(nullptr), true));
 }
 
-TEST(StealthFontListHooks, BundledFontsApply)
+// Every family of the bundle carries the bad-underline mark of
+// font.blacklist.underline_offset, as a family DirectWrite finds does. The mark
+// moves the underline offset of the whole font group and with it the descent a
+// page reads: SimSun has it, NSimSun has not.
+TEST(StealthFontListHooks, ABundleFamilyOfTheBadUnderlineListIsMarked)
 {
-  // Bundle-only: the manifest is the list, the bundled collection is not
-  // appended and its timing is not recorded.
-  EXPECT_FALSE(StealthBundledFontsApplyCore(true, true));
-  EXPECT_FALSE(StealthBundledFontsApplyCore(true, false));
-  // Negative control: stock Firefox appends the bundled collection when it
-  // exists, and only then.
-  EXPECT_TRUE(StealthBundledFontsApplyCore(false, true));
-  EXPECT_FALSE(StealthBundledFontsApplyCore(false, false));
+  gfxPlatform::GetPlatform();
+  gfxPlatformFontList* list = gfxPlatformFontList::PlatformFontList();
+  ASSERT_TRUE(list);
+  mozilla::fontlist::FontList* shared = list->SharedFontList();
+  ASSERT_TRUE(shared);
+  nsTArray<nsCString> bad;
+  gfxFontUtils::GetPrefsFontList("font.blacklist.underline_offset", bad);
+  for (auto& name : bad) {
+    ToLowerCase(name);
+  }
+  auto markOf = [shared](const nsCString& aKey) {
+    mozilla::fontlist::Family* family = shared->FindFamily(aKey);
+    return family && family->IsBadUnderlineFamily();
+  };
+  for (const auto& family : StealthBundleFontList::Get()->Families()) {
+    EXPECT_EQ(bad.Contains(family.mKey), markOf(family.mKey))
+        << family.mName.get();
+  }
+  EXPECT_TRUE(markOf("simsun"_ns));
+  EXPECT_FALSE(markOf("nsimsun"_ns));
+}
+
+// A face of the bundle is a font installed on the machine, as for retail on
+// Windows: not the data font of an @font-face rule, whatever bytes it is made
+// from. Its variations are still found.
+TEST(StealthFontListHooks, ABundleFaceIsAnInstalledFont)
+{
+  gfxPlatform::GetPlatform();
+  gfxPlatformFontList* list = gfxPlatformFontList::PlatformFontList();
+  ASSERT_TRUE(list);
+  auto entryOf = [list](const nsCString& aName) -> gfxFontEntry* {
+    // FindAndAddFamilies is the public lookup (and takes the lock itself);
+    // FindFamily is protected.
+    nsTArray<FamilyAndGeneric> families;
+    if (!list->FindAndAddFamilies(
+            nullptr, mozilla::StyleGenericFontFamily::None, aName, &families,
+            gfxPlatformFontList::FindFamiliesFlags(0))) {
+      return nullptr;
+    }
+    FontFamily family = families[0].mFamily;
+    if (!family.mShared) {
+      return nullptr;
+    }
+    // As the product does before it reads the faces (gfxTextRun.cpp).
+    if (!family.mShared->IsInitialized() &&
+        !list->InitializeFamily(family.mShared)) {
+      return nullptr;
+    }
+    gfxFontStyle style;
+    mozilla::fontlist::Face* face =
+        family.mShared->FindFaceForStyle(list->SharedFontList(), style);
+    return face ? list->GetOrCreateFontEntry(face, family.mShared) : nullptr;
+  };
+
+  gfxFontEntry* plain = entryOf("Consolas"_ns);
+  ASSERT_TRUE(plain);
+  EXPECT_FALSE(plain->IsUserFont());
+
+  gfxFontEntry* variable = entryOf("Bahnschrift"_ns);
+  ASSERT_TRUE(variable);
+  EXPECT_FALSE(variable->IsUserFont());
+  EXPECT_TRUE(variable->HasVariations());
 }
 
 TEST(StealthFontListHooks, SkipsHostCollection)
 {
   int system = 0;
   int bundled = 0;
-  EXPECT_TRUE(StealthSkipsHostCollectionCore(true, &system, &system));
+  EXPECT_TRUE(StealthSkipsHostCollection(
+      nullptr, reinterpret_cast<const IDWriteFontCollection*>(&system),
+      reinterpret_cast<const IDWriteFontCollection*>(&system)));
   // The bundled collection is still enumerated.
-  EXPECT_FALSE(StealthSkipsHostCollectionCore(true, &bundled, &system));
-  // Negative control: stock Firefox enumerates the system collection.
-  EXPECT_FALSE(StealthSkipsHostCollectionCore(false, &system, &system));
-}
-
-TEST(StealthFontListHooks, SkipsHostSubstitutes)
-{
-  // Stock Firefox (aBundleOnly = false) always uses the host substitute tables.
-  EXPECT_FALSE(StealthSkipsHostSubstitutesCore(false));
+  EXPECT_FALSE(StealthSkipsHostCollection(
+      nullptr, reinterpret_cast<const IDWriteFontCollection*>(&bundled),
+      reinterpret_cast<const IDWriteFontCollection*>(&system)));
 }
 
 TEST(StealthFontListHooks, FaceIndex)
@@ -92,42 +162,31 @@ TEST(StealthFontListHooks, FaceIndex)
   EXPECT_EQ(StealthFaceIndex(0, 5), 5u);
 }
 
+// Mozilla's own value never decides the next ones.
 TEST(StealthFontListHooks, UsePrefFontList)
 {
-  EXPECT_TRUE(StealthUsePrefFontListCore(false, true));
-  EXPECT_TRUE(StealthUsePrefFontListCore(true, false));
-  // Negative control: stock Firefox follows Mozilla's own value.
-  EXPECT_FALSE(StealthUsePrefFontListCore(false, false));
+  EXPECT_TRUE(StealthUsePrefFontList(nullptr, false));
 }
 
 TEST(StealthFontListHooks, UseCmaps)
 {
-  EXPECT_TRUE(StealthUseCmapsCore(false, true));
-  EXPECT_TRUE(StealthUseCmapsCore(true, false));
-  // Negative control: stock Firefox follows Mozilla's own value.
-  EXPECT_FALSE(StealthUseCmapsCore(false, false));
+  EXPECT_TRUE(StealthUseCmaps(nullptr, false));
 }
 
 TEST(StealthFontListHooks, MayDeferCmapLoading)
 {
-  // Bundle-only never defers, whatever the pref says.
-  EXPECT_FALSE(StealthMayDeferCmapLoadingCore(true, true));
-  EXPECT_FALSE(StealthMayDeferCmapLoadingCore(true, false));
-  // Negative control: stock Firefox defers when the pref is on.
-  EXPECT_TRUE(StealthMayDeferCmapLoadingCore(false, true));
-  EXPECT_FALSE(StealthMayDeferCmapLoadingCore(false, false));
+  EXPECT_FALSE(StealthMayDeferCmapLoading(nullptr, true));
 }
 
-TEST(StealthFontListHooks, ReplaceCommonFallbackKeepsThePlatformListWithoutBundleOnly)
+TEST(StealthFontListHooks, NoFontsFound)
 {
-  // Stock Firefox (aBundleOnly = false) keeps the platform's names.
-  nsTArray<const char*> list;
-  list.AppendElement("Platform");
-  StealthReplaceCommonFallbackFontsCore(
-      false, 'a', mozilla::intl::Script::LATIN,
-      static_cast<FontPresentation>(0), list);
-  ASSERT_EQ(list.Length(), 1u);
-  EXPECT_STREQ(list[0], "Platform");
+  EXPECT_FALSE(StealthNoFontsFound(nullptr, true));
+}
+
+TEST(StealthFontListHooks, BundledFontsApply)
+{
+  EXPECT_FALSE(StealthBundledFontsApply(
+      nullptr, reinterpret_cast<const IDWriteFontCollection*>(1)));
 }
 
 #endif  // GFX_TESTSTEALTHFONTLISTHOOKS_H

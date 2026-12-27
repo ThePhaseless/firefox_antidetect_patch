@@ -4,7 +4,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 // The declared-to-real map of the chrome popups that content anchors on the
-// screen; see StealthScreenToReal.h. The three methods are the bodies of the
+// screen; see StealthScreenToReal.h. The methods are the bodies of the
 // [ChromeOnly] members that BrowsingContext.webidl registers on
 // CanonicalBrowsingContext, and are called by the parent-side actors only.
 
@@ -93,6 +93,30 @@ double CanonicalBrowsingContext::StealthScreenXDevPxToReal(double aXDevPx) {
 double CanonicalBrowsingContext::StealthScreenYDevPxToReal(double aYDevPx) {
   return StealthRealFromDeclaredDevPx(aYDevPx,
                                       StealthScreenMapOf(this).mDelta.y);
+}
+
+void CanonicalBrowsingContext::StealthWindowFollowsViewport(bool aClientChose,
+                                                           bool aCompact) {
+  // A popup declares an outer size at birth and when its page asks for one. A
+  // viewport the client sets resizes the real window from the browser window,
+  // so the declared one is the client plus the declared frame again, as
+  // StealthDeclaredWindowDimensions answers with no size of its own. Called
+  // before the resize: the client is still the old one, and a page reads the
+  // same window until the new client arrives.
+  gfx::StealthDeclaredPopup popup = gfx::StealthPopupOfContext(Top()->Id());
+  popup.mOuterSize = Nothing();
+  gfx::StealthKeepPopup(Top()->Id(), popup);
+  // A browser window a client gave a viewport is a restored one, as a user's
+  // window is once it is no longer maximized. The default viewport the core
+  // declares is the maximized content itself and restores nothing.
+  if (aClientChose) {
+    const uint64_t chrome =
+        Top()->Canonical()->TopCrossChromeBoundary()->Id();
+    gfx::StealthDeclaredPopup window = gfx::StealthPopupOfContext(chrome);
+    window.mRestored = true;
+    window.mWasCompact = aCompact;
+    gfx::StealthKeepPopup(chrome, window);
+  }
 }
 
 }  // namespace dom

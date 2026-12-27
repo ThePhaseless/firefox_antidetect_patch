@@ -1,0 +1,26 @@
+# -*- Mode: python; -*-
+# The H.264 and AAC decoders in ffvpx (fingerprint/media/bundled-h264-aac).
+
+if (CONFIG['OS_TARGET'] == 'Linux' and CONFIG['TARGET_CPU'] == 'x86_64'
+        and not CONFIG['MOZ_FFVPX_AUDIOONLY']):
+    SOURCES += [
+        'aacpsdsp.asm',
+        'aacpsdsp_init.c',
+        'fpel.asm',
+        'h264_chromamc.asm',
+        'h264_chromamc_10bit.asm',
+        'h264_deblock.asm',
+        'h264_deblock_10bit.asm',
+        'h264_idct.asm',
+        'h264_idct_10bit.asm',
+        'h264_qpel.c',
+        'h264_qpel_10bit.asm',
+        'h264_qpel_8bit.asm',
+        'h264_weight.asm',
+        'h264_weight_10bit.asm',
+        'h264chroma_init.c',
+        'h264dsp_init.c',
+        'qpel.asm',
+        'sbrdsp.asm',
+        'sbrdsp_init.c',
+    ]

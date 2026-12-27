@@ -32,6 +32,12 @@ All in `StealthOwnGL.h`'s functions; each Mozilla line is one call with the mark
 - `gfx/gl/GLContextProviderLinux.cpp`, `GLContextProviderLinux::CreateHeadless`, guard, first statement: `if (StealthOwnGLRequired()) return StealthOwnGLCreateHeadless(desc, out_failureId);`. A headless context is always EGL, never GLX (our function calls the static `GLContextProviderEGL::CreateHeadless`, the one Mozilla called through its file-scope instance).
 - Both `.cpp` files include `StealthOwnGL.h` in a block of ours after Mozilla's includes.
 
+## Shape
+
+chosen: hooks=5 files=2 removed=0 conflicts=0; the refusal as a guard at the top of `GLLibraryEGL.Init`: hooks=5 files=2 removed=0 conflicts=0; why it gives a different result: a guard before the feature reporter returns without the failure note of the reporter.
+
+The numbers of the other shape are an estimate: the same lines at another place. At a port the three calls go back to `Init`, `CreateDisplayLocked` and `CreateHeadless`. They fall if Mozilla creates a display or a headless context by a path that passes none of them.
+
 ## Our own files
 
 - `gfx/gl/StealthOwnGL.h`

@@ -42,16 +42,53 @@ function reporterOf(docShell) {
   }
 }
 
+// STEALTHFOX: closed shadow roots in the client's isolated world. The engine's `shadowRoot` getter is Mozilla's
+// and stays the only one (null on a closed root), so the one world that reads closed roots asks for them by name:
+// `openOrClosedShadowRoot(element)` for one element, and `closedShadowRoots()`, a Map of host to root of the
+// document's closed roots, for a walk: one question per walk, nothing per element. Chrome answers, less the
+// browser's own widgets (video controls and the like).
+// ⛔ THE LIMIT: the Map holds the roots connected in this window's document; for a host that is detached, or in
+// another window's document, ask `openOrClosedShadowRoot(element)`.
+// ⛔ Nothing is defined on an object of a window and no name of the window is read when the two are added: an expando
+// on Element.prototype made `Element` come before `Location` in the page's Object.getOwnPropertyNames(window), and
+// every `.shadowRoot` of a walk paid for it.
+function closedShadowRootOf(element) {
+  const root = element.openOrClosedShadowRoot;
+  return root && !root.isUAWidget() ? root : null;
+}
+
+function closedShadowRootsOf(doc, add) {
+  for (const root of doc.getConnectedShadowRoots()) {
+    if (root.mode === 'closed' && !root.isUAWidget())
+      add(root);
+  }
+}
+
+// Evaluated INSIDE the sandbox. The element's own `shadowRoot` goes first: it answers an open root without chrome.
+const CLOSED_SHADOW_ROOTS_SOURCE = `((closedRootOf, closedRootsOf) => {
+  const openOrClosedShadowRoot = element => element.shadowRoot ?? closedRootOf(element);
+  const closedShadowRoots = () => {
+    const hosts = new Map();
+    closedRootsOf(document, root => hosts.set(root.host, root));
+    return hosts;
+  };
+  for (const [name, value] of Object.entries({openOrClosedShadowRoot, closedShadowRoots}))
+    Object.defineProperty(globalThis, name, {configurable: true, writable: true, value});
+})`;
+
+// Not at the world's birth: a page reads the time between the response and DOMContentLoaded, and nothing of the
+// client runs at the birth of a document nobody asks about. The context calls this before the client's first code.
+function installClosedShadowRoots(sandbox) {
+  Cu.evalInSandbox(CLOSED_SHADOW_ROOTS_SOURCE, sandbox)(Cu.exportFunction(closedShadowRootOf, sandbox),
+    Cu.exportFunction(closedShadowRootsOf, sandbox));
+}
+
 export class FrameTree {
   constructor(rootBrowsingContext) {
     helper.decorateAsEventEmitter(this);
 
     this._rootBrowsingContext = rootBrowsingContext;
 
-    this._browsingContextGroup = rootBrowsingContext.group;
-    if (!this._browsingContextGroup.__jugglerFrameTrees)
-      this._browsingContextGroup.__jugglerFrameTrees = new Set();
-    this._browsingContextGroup.__jugglerFrameTrees.add(this);
     this._isolatedWorlds = new Map();
     // The settings the client gave the docShells of this part of the page (Helper.applyDocShellSettings):
     // kept to be written to every docShell that comes after.
@@ -105,16 +142,19 @@ export class FrameTree {
     const flags = Ci.nsIWebProgress.NOTIFY_STATE_DOCUMENT |
                   Ci.nsIWebProgress.NOTIFY_LOCATION;
     this._eventListeners = [
-      helper.addObserver((docShell, topic, loadIdentifier) => {
-        const frame = this.frameForDocShell(docShell);
+      // The subject of the two navigation notifications is a bare nsISupports: its wrapper has docShell members only
+      // once something asked for the interface, and frameForDocShell reads browsingContext. Unasked, the frame was not
+      // found, the navigation had no id at its document, and the frame kept its old address for the client.
+      helper.addObserver((subject, topic, loadIdentifier) => {
+        const frame = this.frameForDocShell(subject.QueryInterface(Ci.nsIDocShell));
         if (!frame)
           return;
         frame._pendingNavigationId = helper.toProtocolNavigationId(loadIdentifier);
         traceFrameTree('frame-tree', 'NavigationStarted', {frameId: frame._frameId, pendingNavigationId: frame._pendingNavigationId});
         this.emit(FrameTree.Events.NavigationStarted, frame);
       }, 'juggler-navigation-started-renderer'),
-      helper.addObserver((docShell, topic, payload) => {
-        this._onNavigationFailed(docShell, payload);
+      helper.addObserver((subject, topic, payload) => {
+        this._onNavigationFailed(subject.QueryInterface(Ci.nsIDocShell), payload);
       }, 'juggler-navigation-failed-renderer'),
       helper.addObserver(this._onDOMWindowCreated.bind(this), 'content-document-global-created'),
       helper.addObserver(this._onDOMWindowCreated.bind(this), 'juggler-dom-window-reused'),
@@ -124,12 +164,25 @@ export class FrameTree {
       helper.addObserver((browsingContext, topic, why) => {
         this._onBrowsingContextDetached(browsingContext);
       }, 'browsing-context-discarded'),
+      // The zone and the languages a context declares, said by BrowsingContext::DidSet in every process that holds a
+      // window of it (dom/base/StealthSessionDeclaration.h): the sandboxes of the frames take them there, once, at their
+      // birth, and no other path moves them.
+      helper.addObserver((browsingContext, topic, zone) => {
+        this.frameForBrowsingContext(browsingContext)?.setDeclaredTimezone(zone);
+      }, 'stealth-declared-timezone'),
+      helper.addObserver((browsingContext, topic, tag) => {
+        this.frameForBrowsingContext(browsingContext)?.setDeclaredLocale(tag);
+      }, 'stealth-declared-language'),
       helper.addObserver((subject, topic, eventInfo) => {
-        const [type, jugglerEventId] = eventInfo.split(' ');
+        // A wheel notch says two words more: the CSS pixels it is worth and the browser it went to
+        // (StealthJugglerAck.h). The observer is the process's: another page's notch is not this page's.
+        const [type, jugglerEventId, pixels, browserId] = eventInfo.split(' ');
+        if (type === 'wheel' && +browserId !== this._rootBrowsingContext.browserId)
+          return;
         const id = +(jugglerEventId ?? '0');
         // The renderer's ack, restored with [B217]. The parent reads it, from every root of the page
         // (PageHandler._onPageInputEvent), and waits on the largest id acked.
-        this.emit(FrameTree.Events.InputEvent, { type, jugglerEventId: id });
+        this.emit(FrameTree.Events.InputEvent, type === 'wheel' ? { type, jugglerEventId: id, pixels: +pixels } : { type, jugglerEventId: id });
       }, 'juggler-mouse-event-hit-renderer'),
       helper.addProgressListener(webProgress, this, flags),
     ];
@@ -266,7 +319,7 @@ export class FrameTree {
     frame._onGlobalCreated();
   }
 
-  // The docShell settings (bypassCSP, interceptFileChooser) of every docShell of this tree that is here
+  // The docShell settings (interceptFileChooser) of every docShell of this tree that is here
   // now, and of every one that comes after.
   setDocShellSettings(settings) {
     Object.assign(this._docShellSettings, settings);
@@ -310,24 +363,6 @@ export class FrameTree {
 
   leaveCache() {
     this._cached = false;
-  }
-
-  allFramesInBrowsingContextGroup(group) {
-    const frames = [];
-    for (const frameTree of (group.__jugglerFrameTrees || [])) {
-      for (const frame of frameTree.frames()) {
-        try {
-          // Try accessing docShell and domWindow to filter out dead frames.
-          // This might happen for print-preview frames, but maybe for something else as well.
-          frame.docShell();
-          frame.domWindow();
-          frames.push(frame);
-        } catch (e) {
-          dump(`WARNING: unable to access docShell and domWindow of the frame[id=${frame.id()}]\n`);
-        }
-      }
-    }
-    return frames;
   }
 
   isPageReady() {
@@ -454,7 +489,6 @@ export class FrameTree {
     };
     const steps = [
       () => this._parkedWorkerIds.clear(),
-      () => this._browsingContextGroup.__jugglerFrameTrees.delete(this),
       () => this._wdm.removeListener(this._wdmListener),
       () => each(this._frameIdToFrame.values(), frame => frame.dispose()),
       () => each(this._workers.values(), worker => worker.dispose()),
@@ -903,8 +937,9 @@ class Frame {
   //              the page's objects as the standards define them, nothing the
   //              page added or replaced. What the MACHINERY needs (selectors,
   //              actionability, serialization): a site that replaces
-  //              Element.prototype.matches must not steer it. It also sees
-  //              closed shadow roots, which the page's principal does not.
+  //              Element.prototype.matches must not steer it. It also reads
+  //              closed shadow roots (CLOSED_SHADOW_ROOTS_SOURCE, above), which
+  //              the page cannot (installClosedShadowRoots).
   //   'caller'   [B322] a sandbox with the page's principal and hybrid Xrays
   //              (`hybridXrays`, js/xpconnect/wrappers/XrayWrapper.h): a name
   //              the standard defines resolves to the standard definition,
@@ -957,7 +992,7 @@ class Frame {
     const world = this._runtime.createExecutionContext(this.domWindow(), global, {
       frameId: this.id(),
       name,
-    }, () => this._ensureSerializationSandbox());
+    }, () => this._ensureSerializationSandbox(), kind === 'isolated' ? () => installClosedShadowRoots(global) : undefined);
     this._worldNameToContext.set(name, world);
     return world;
   }
@@ -971,6 +1006,36 @@ class Frame {
     if (!this._serializationSandbox)
       this._serializationSandbox = this._createGlobal('isolated');
     return this._serializationSandbox;
+  }
+
+  // Every sandbox of this frame's window: the worlds the client named ('caller' and 'isolated': only the main world,
+  // named '', is the window itself) and the one that serializes. A sandbox takes its zone and its Intl locale from its
+  // context once, when it is born (xpc::CreateSandboxObject), and BrowsingContext::DidSet moves the window's realm and
+  // the workers', never a sandbox: without these two the code of the client (page.evaluate) keeps reading what the
+  // context declared before the last change, where the page and navigator.language already read the new one. A new
+  // sandbox is born with the field as it is, so these two are all that is needed. The one place Cu.setSandbox*Override
+  // is called, the way remote/webdriver-bidi/modules/windowglobal/emulation.sys.mjs moves its own sandboxes.
+  _declaredSandboxes() {
+    const sandboxes = new Set();
+    for (const [name, context] of this._worldNameToContext) {
+      if (name)
+        sandboxes.add(context.contextGlobal());
+    }
+    if (this._serializationSandbox)
+      sandboxes.add(this._serializationSandbox);
+    return sandboxes;
+  }
+
+  // `zone` and `tag` are what BrowsingContext::DidSet resolved: empty means no override (the realm goes back to the
+  // process's), as null does for Cu.setSandbox*Override.
+  setDeclaredTimezone(zone) {
+    for (const sandbox of this._declaredSandboxes())
+      Cu.setSandboxTimezoneOverride(sandbox, zone || null);
+  }
+
+  setDeclaredLocale(tag) {
+    for (const sandbox of this._declaredSandboxes())
+      Cu.setSandboxLocaleOverride(sandbox, tag || null);
   }
 
   unsafeObject(objectId) {
@@ -1039,6 +1104,17 @@ class Frame {
     // la sandbox di serializzazione appartiene al documento, come i contesti
     this._serializationSandbox = null;
 
+    // The root of a frame that lives in another process than its parent starts on an initial about:blank that is
+    // still uncommitted: no script of the page sees it, and its global goes as soon as the document of the frame
+    // commits. Contexts made for it were told to the client, which could take one and lose it under its evaluate.
+    // The document that commits gets its own (_onGlobalCreated finds none here).
+    if (this._browsingContext === this._frameTree._rootBrowsingContext && this._browsingContext.parent &&
+        dw.document.isUncommittedInitialDocument) {
+      this._contextsOfGlobal = null;
+      this._commitInitialBlank();
+      return;
+    }
+
     // ⛔ THE "main" WORLD IS THE PAGE'S OWN GLOBAL, and stays so: the clients'
     // init scripts and bindings run here because the page must see them. The
     // caller's code does not: it runs in a 'caller' world the client declares
@@ -1055,12 +1131,8 @@ class Frame {
         this._createIsolatedContext(name);
       const executionContext = this._worldNameToContext.get(name);
       // Add bindings before evaluating scripts.
-      for (const [name, script] of world._bindings)
-        executionContext.addBinding(name, script);
-      for (const script of world._scriptsToEvaluateOnNewDocument) {
-        made.scriptsRun++;
-        executionContext.evaluateScriptSafely(script);
-      }
+      this._addBindings(executionContext, world);
+      this._runInitScripts(executionContext, world, made);
     }
 
     this._commitInitialBlank();
@@ -1093,15 +1165,23 @@ class Frame {
       if (!executionContext) {
         // A world declared that has no context here: it gets its bindings with it. The contexts that exist have theirs.
         executionContext = this._createIsolatedContext(name);
-        for (const [bindingName, script] of world._bindings)
-          executionContext.addBinding(bindingName, script);
+        this._addBindings(executionContext, world);
       }
-      for (const script of world._scriptsToEvaluateOnNewDocument) {
-        made.scriptsRun++;
-        executionContext.evaluateScriptSafely(script);
-      }
+      this._runInitScripts(executionContext, world, made);
     }
     this._commitInitialBlank();
+  }
+
+  _addBindings(executionContext, world) {
+    for (const [name, script] of world._bindings)
+      executionContext.addBinding(name, script);
+  }
+
+  _runInitScripts(executionContext, world, made) {
+    for (const script of world._scriptsToEvaluateOnNewDocument) {
+      made.scriptsRun++;
+      executionContext.evaluateScriptSafely(script);
+    }
   }
 
   _commitInitialBlank() {

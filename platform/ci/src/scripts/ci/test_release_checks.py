@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""release.yml: what does not depend on the binary is checked BEFORE a node is turned on, a newer run does not pay for a server it cannot use,
+"""release.yml: what does not depend on the binary is checked BEFORE a leg starts, a newer run does not pay for a build it cannot use,
 and a newer push replaces the old candidate (and never a release).
 
 Three things, each red on the workflow as it was:
 
   * the job `checks`, a call of checks.yml (every check that guards main, the same file series.yml calls on a pull request): asset names, declared upstream
-    source, Juggler's tests without a browser and the release scripts' known-bad inputs. They used to run in the build job, on the node, minutes after it
-    had been ordered (run 43156862361: 7.9 minutes of a paid hour for «Juggler's tests without a browser»). The node needs `checks` as well as `plan`;
+    source, Juggler's tests without a browser and the release scripts' known-bad inputs. They used to run in the build job, minutes after its machine had been
+    ordered (run 43156862361: 7.9 minutes of a paid hour for «Juggler's tests without a browser»). They run BESIDE the build (the py-deps jobs wait for the plan and the guard, not for
+    `checks`); what publishes or judges the run waits for them green (`_beside_cases`: the jobs are derived from release.yml and the workflows it calls, not listed);
   * no `concurrency` (release.yml and republish.yml have none): the newer candidate replaces the older through its job `supersede`, which leaves the legs that
     are compiling to the link (scripts/ci/test_supersede.py);
-  * the guard `scripts/ci/still_head.py`, last step of the job `still-head` (after `checks`, before the node): a candidate that was queued behind a newer push is cancelled before the node starts.
+  * the guard `scripts/ci/still_head.py`, last step of the job `still-head` (after the plan, beside `checks`, before the legs): a candidate that was queued behind a newer push is cancelled before a leg starts.
 
     python3 scripts/ci/test_release_checks.py
 """
 from __future__ import annotations
 
+import fnmatch
 import ast
 import re
 import sys
@@ -29,6 +31,7 @@ import fetch_closed  # noqa: E402
 import gh_expr  # noqa: E402
 import reuse_run  # noqa: E402
 import test_red_on_old as red_on_old  # noqa: E402
+import test_every_upload_is_tried_a_second_time as upload_rule  # noqa: E402
 import still_head  # noqa: E402
 
 WORKFLOWS = HERE.parent.parent / ".github" / "workflows"
@@ -43,6 +46,18 @@ NEWER = "b" * 40
 def holds_a_secret(doc) -> bool:
     """A `secrets.` of `doc` other than the closed-source key, which has its own rule (test_release_builder.py, closed_key_problems)."""
     return "secrets." in str(doc).replace("${{ secrets.%s }}" % fetch_closed.KEY_ENV, "")
+
+
+PIN_FETCH = 'python3 platform/ci/src/scripts/ci/git_network.py git fetch --no-tags origin "+$SERIES_MAIN:refs/remotes/origin/main"'
+
+
+def pins_main_before_the_judge(steps) -> bool:
+    """The steps of the job `noreply-identity` put the main this run pinned where the judge reads main (refs/remotes/origin/main) before the judge runs: one step that
+    runs exactly PIN_FETCH, in bash, with SERIES_MAIN from the job core-ref, placed before the step that runs ci_noreply_identity.py."""
+    fetches = [i for i, st in enumerate(steps) if "git fetch" in str(st.get("run", ""))]
+    judge = next((i for i, st in enumerate(steps) if "ci_noreply_identity.py" in str(st.get("run", ""))), -1)
+    return (len(fetches) == 1 and 0 <= fetches[0] < judge and steps[fetches[0]]["run"].strip() == PIN_FETCH and steps[fetches[0]].get("shell") == "bash"
+            and steps[fetches[0]].get("env") == {"SERIES_MAIN": "${{ needs.core-ref.outputs.series_main }}"})
 
 
 def load(name):
@@ -107,7 +122,12 @@ def core_ref_problems(checks_doc: dict, release_doc: dict) -> list:
             where = "checks.yml / %s / %s" % (job_name, step.get("name", step.get("id", "?")))
             if "--core-ref" not in run:
                 problems.append("%s: no --core-ref" % where)
-            if "inputs.core_ref" not in str((step.get("env") or {}).get("CORE_REF", "")) or "$CORE_REF" not in run:
+            # The core is the input's, directly, or through the step `round` of the same job (round_set.py --core-ref "$CORE_REF", with CORE_REF the input), which
+            # gives it back or gives the one of tools/round-set.json when the series has it (ci-05).
+            env_core = str((step.get("env") or {}).get("CORE_REF", ""))
+            round_steps = [st for st in job.get("steps") or [] if st.get("id") == "round" and "round_set.py" in str(st.get("run", "")) and "--core-ref" in str(st.get("run", ""))
+                           and "inputs.core_ref" in str((st.get("env") or {}).get("CORE_REF", ""))]
+            if not ("inputs.core_ref" in env_core or ("steps.round.outputs.core_ref" in env_core and round_steps)) or "$CORE_REF" not in run:
                 problems.append("%s: --core-ref is not read from the input core_ref (env CORE_REF: ${{ inputs.core_ref }})" % where)
     call = (release_doc.get("jobs") or {}).get("checks") or {}
     if (call.get("with") or {}).get("core_ref") != "${{ needs.plan.outputs.core_ref }}":
@@ -184,13 +204,24 @@ def count_continue_on_error(text: str) -> int:
 
 #: ci-03 (a list of packages is resolved once per state, by one job; the legs install from its result, offline, by name; no leg reads a mirror). The jobs it is
 #: held over so far, by file: every job of checks.yml, package-ab.yml, gate.yml and verify-assets.yml, and the Linux gtest and build jobs of release.yml. The rule over every
-#: workflow comes with the conversion of the node. A third-party download is checked by a hash pinned in a repository.
+#: workflow comes later. A third-party download is checked by a hash pinned in a repository.
 CI03_SCOPE = {"checks.yml": None, "package-ab.yml": None, "gate.yml": None, "verify-assets.yml": None, "release.yml": ("gtest-linux", "build")}
 PIP_COMMAND = re.compile(r"\bpip3?\s+(install|download|wheel)\b|\buv\s+pip\b")
 PLAYWRIGHT_INSTALL = re.compile(r"\bplaywright\s+install(-deps)?\b")
 DOWNLOAD_COMMAND = re.compile(r"\b(curl|wget|Invoke-WebRequest|iwr)\b|urllib\.request\.urlopen")
 APT_INSTALL = re.compile(r"\bapt(-get)?\b[^\n|;&]*\binstall\b")
 APT_UPDATE = re.compile(r"\bapt(-get)?\b[^\n|;&]*\bupdate\b")
+
+
+_NETWORK = re.compile(r"\bapt(-get)?\b[^|;&]*\b(update|install|download)\b|\bpip\b[^|;&]*\b(download|install)\b|\bcurl\b|\bwget\b")
+_LIMITED = re.compile(r"(^|\|\| )(limited [0-9]+ |timeout )|--max-time|--print-uris")
+
+
+def unlimited_fetches(run: str) -> list:
+    """The lines of a step that read the network with no time limit of their own. e78 lettura 6: `apt-get download`, under apt's own timeouts only,
+    printed nothing for 19 minutes and the job died at its limit with no package and no address in the log."""
+    lines = [line.strip() for line in run.replace("\\\n", " ").splitlines()]
+    return [s for s in lines if not s.startswith(("#", "echo ")) and _NETWORK.search(s) and not _LIMITED.search(s)]
 
 
 def ci03_problems(docs: dict, scope: dict = CI03_SCOPE) -> list:
@@ -334,7 +365,8 @@ def sparse_script_problems(docs: dict, tree: Path = TREE) -> list:
 def release_closed_problems(doc: dict) -> list:
     """What lets a published release stay open (main still holding rows the published engine has), from release-closed.yml's document `doc`: it runs when a release is published
     and by hand, its job is not allowed to fail, it dumps the published engine of the tag (`prefs --binary`), and its last step runs `prefs-stale` of MAIN's judge
-    (`$PREFS_PY`, the series checkout at `ref: main`) against MAIN's tools/prefs-declared.json, with nothing that lets it pass."""
+    (`$PREFS_PY`, the series checkout at the main the job `mains` pinned: promote.yml calls this workflow, and a called workflow reads no `main` by name) against MAIN's
+    tools/prefs-declared.json, with nothing that lets it pass."""
     found = []
     on = doc.get(True) or doc.get("on") or {}
     if (on.get("release") or {}).get("types") != ["published"]:
@@ -346,8 +378,11 @@ def release_closed_problems(doc: dict) -> list:
         found.append("the job may fail (continue-on-error)")
     steps = job.get("steps", [])
     checkout = steps[0].get("with", {}) if steps else {}
-    if checkout.get("ref") != "main" or checkout.get("path") != ".series-main":
-        found.append("the series is not checked out at ref main into .series-main (%r)" % (checkout,))
+    mains = (doc.get("jobs") or {}).get("mains", {})
+    pins = any(st.get("id") == "pins" and "main_pins.py" in str(st.get("run", "")) for st in mains.get("steps", []))
+    pinned = pins and "mains" in gh_expr._needs(job) and (mains.get("outputs") or {}).get("series_main") == "${{ steps.pins.outputs.series_main }}"
+    if not pinned or checkout.get("ref") != "${{ needs.mains.outputs.series_main }}" or checkout.get("path") != ".series-main":
+        found.append("the series is not checked out at the pinned main into .series-main (%r)" % (checkout,))
     if not any("prefs --binary" in str(st.get("run", "")) for st in steps):
         found.append("the published engine is not dumped (no `prefs --binary` step)")
     checks = [st for st in steps if "prefs-stale" in str(st.get("run", ""))]
@@ -395,10 +430,13 @@ def crash_dump_problems(doc: dict, jobs=("gate", "wrapper-e2e")) -> list:
         first_test = [k for k, st in enumerate(steps) if any(PYTHON_TEST_STEP.search(l) for l in str(st.get("run", "")).splitlines() if not l.lstrip().startswith("#"))]
         if first_test and i > first_test[0]:
             out.append("%s comes after the first step that runs a test (%r)" % (what, steps[first_test[0]].get("name")))
-        ups = [st for st in steps if str(st.get("uses", "")).startswith("actions/upload-artifact@") and str((st.get("with") or {}).get("name", "")).startswith("crash-dumps-")]
+        ups = [st for st in steps if str(st.get("uses", "")).startswith("actions/upload-artifact@") and str((st.get("with") or {}).get("name", "")).startswith("crash-dumps-")
+               and not upload_rule.is_second_attempt(st)]
         if len(ups) != 1:
-            out.append("%s: %d crash-dumps upload steps, not one" % (job_id, len(ups)))
+            out.append("%s: %d crash-dumps upload steps (first attempts), not one" % (job_id, len(ups)))
         else:
+            if upload_rule.pair_problems_of(steps, ups[0]):
+                out.append("%s: the crash-dumps upload has no second attempt right after it (test_every_upload_is_tried_a_second_time.py)" % job_id)
             w = ups[0].get("with") or {}
             if str(ups[0].get("if", "")).replace(" ", "") != "always()":
                 out.append("%s: the crash-dumps upload is not on `if: always()`" % job_id)
@@ -409,27 +447,205 @@ def crash_dump_problems(doc: dict, jobs=("gate", "wrapper-e2e")) -> list:
     return out
 
 
+#: THE BUILD RUNS BESIDE THE CHECKS, and what publishes or judges the run waits for them green. The perimeter of the second half is DERIVED from release.yml and the workflows it calls,
+#: and declared here (a job outside it is not held to the rule, and a job that enters it must follow it):
+#:   * a job PUBLISHES when it holds a write scope other than `actions` (`actions: write` cancels runs and deletes caches: it publishes nothing), or calls a workflow of this
+#:     repository whose own jobs or top level hold one;
+#:   * a job JUDGES when it calls a workflow of this repository whose file name ends in JUDGE_FILE (the named hook tests judge, alone or on a reused run).
+#:   * the GATE of the build (the job `gate`, which tests this run's bytes) waits for them too: it used to through the py-deps jobs, and it costs no time (the checks end before a build does). It has
+#:     no status function in its `if`, so a `checks` that is not green skips it; `gate-reuse` (the gate of a reused build) and the gtests judge the build, not the checks, and are not in it: a red
+#:     `checks` leaves the run red whatever they say. A job of the build side (the guard, the py-deps jobs, the build) must not have `checks` among its ancestors.
+JUDGE_FILE = "-judge.yml"
+GATE_JOB = "gate"
+LOCAL = "./.github/workflows/"
+#: The shapes a run takes, as (the kind, the plan's reuse_run_id): a run that builds and publishes, and a run that reused a green build and judges it again.
+SHAPES = (("release", ""), ("candidate", "123"))
+RULE_WAITS = "Rule: what publishes or judges a run waits for the checks green (the comment above the job `checks` of release.yml)."
+RULE_BESIDE = "Rule: the build runs beside the checks, and only the plan and the guard come before it (the comment above the job `checks` of release.yml)."
+
+
+def _writes(permissions) -> bool:
+    return permissions == "write-all" or (isinstance(permissions, dict) and any(v == "write" for k, v in permissions.items() if k != "actions"))
+
+
+def waiting_jobs(jobs: dict, load_workflow=load) -> dict:
+    """{job: "publishes" | "judges" | "gates"} for the jobs of release.yml that follow the rule above."""
+    found = {}
+    for name, job in jobs.items():
+        uses = str(job.get("uses", ""))
+        called = uses[len(LOCAL):] if uses.startswith(LOCAL) else ""
+        doc = load_workflow(called) if called else {}
+        if _writes(job.get("permissions")) or (called and (_writes(doc.get("permissions")) or any(_writes(j.get("permissions")) for j in (doc.get("jobs") or {}).values()))):
+            found[name] = "publishes"
+        elif called.endswith(JUDGE_FILE):
+            found[name] = "judges"
+        elif name == GATE_JOB:
+            found[name] = "gates"
+    return found
+
+
+def _after(jobs: dict, forced: dict, kind: str, reuse: str) -> dict:
+    outputs = {"plan": {"kind": kind, "reuse_run_id": reuse, "gtests": "true", "gtest_filter": "StealthA.*", "stop_after": ""}}
+    context = {"github": {"run_attempt": "1", "run_id": "7", "event": {"inputs": {"kind": kind}}}, "inputs": {"kind": kind}}
+    return gh_expr.jobs_after(jobs, dict({"plan": "success"}, **forced), context, outputs)
+
+
+#: THE JUDGE OF THE WHOLE RUN (the job `verdict`) holds a write scope (it signs) and does NOT ask `checks` green in its `if`: a skipped required check counts as passed, so it must run
+#: and be red itself. It is held to more instead: `checks` in its `needs`, `always()`, every result handed to the verdict action, `checks` not a declared skip, and the signature
+#: in a later step that a red verdict skips.
+WHOLE_JUDGE = "verdict"
+
+
+def whole_judge_problems(job: dict) -> list:
+    out = []
+    steps = job.get("steps", [])
+    judge = [i for i, st in enumerate(steps) if "/actions/verdict@" in str(st.get("uses", ""))]
+    if "checks" not in gh_expr._needs(job):
+        out.append("`checks` is not in its `needs`")
+    if "always()" not in str(job.get("if", "")) or "continue-on-error" in job:
+        out.append("it does not always run, or may fail")
+    if len(judge) != 1:
+        return out + ["it has no one verdict step"]
+    step = steps[judge[0]]
+    with_ = step.get("with") or {}
+    if with_.get("needs") != "${{ toJSON(needs) }}" or "if" in step or "continue-on-error" in step:
+        out.append("the verdict step does not read every result, or is skipped or may fail")
+    for key, what in (("declared-skips", "a declared skip"), ("rerunnable", "rerunnable")):
+        if any(fnmatch.fnmatchcase("checks", name.strip()) for name in re.split(r"[,\n]", str(with_.get(key, "")))):
+            out.append("`checks` is %s" % what)
+    signs = [(i, st) for i, st in enumerate(steps) if "/actions/attest-verdict@" in str(st.get("uses", ""))]
+    if len(signs) != 1 or signs[0][0] < judge[0] or re.search(r"\b(always|failure|cancelled|success)\s*\(", str(signs[0][1].get("if", ""))):
+        out.append("the signature is not one later step that a red verdict skips")
+    return out
+
+
+def beside_problems(jobs: dict, load_workflow=load) -> list:
+    """Where release.yml breaks the rule, as "release.yml, job `x`: what is wrong. How to correct it. Rule: ..."; [] when it keeps it."""
+    out = []
+    for name, why in sorted(waiting_jobs(jobs, load_workflow).items()):
+        job = jobs[name]
+        if name == WHOLE_JUDGE:
+            out += ["release.yml, job `%s` (the judge of the whole run): %s. %s" % (name, what, RULE_WAITS) for what in whole_judge_problems(job)]
+            continue
+        fix = "Correct it: add `checks` to the `needs` of `%s`%s." % (name, "" if why == "gates" else " and `needs.checks.result == 'success'` to its `if`")
+        if "checks" not in gh_expr._needs(job):
+            out.append("release.yml, job `%s` (it %s the run): `checks` is not in its `needs`. %s %s" % (name, why, fix, RULE_WAITS))
+        if why != "gates" and "needs.checks.result == 'success'" not in str(job.get("if", "")):
+            out.append("release.yml, job `%s` (it %s the run): its `if` does not ask `needs.checks.result == 'success'`. %s %s" % (name, why, fix, RULE_WAITS))
+        # the job's own condition, with everything else green: a `checks` that is not green must skip it, and a green one must let it run in one of the shapes
+        for bad in ("failure", "cancelled", "skipped"):
+            for kind, reuse in SHAPES:
+                got = _after(jobs, {j: "success" for j in jobs if j not in (name, "checks")} | {"checks": bad}, kind, reuse)[name]
+                if got != "skipped":
+                    out.append("release.yml, job `%s` (it %s the run): it is %s when `checks` ended %s and every other job succeeded (%s run). %s %s" % (name, why, got, bad, kind, fix, RULE_WAITS))
+        if not any(_after(jobs, {j: "success" for j in jobs if j not in (name, "checks")} | {"checks": "success"}, kind, reuse)[name] == "success" for kind, reuse in SHAPES):
+            out.append("release.yml, job `%s` (it %s the run): it never runs, even with every job green. Correct it: its `if` must let a green run through. %s" % (name, why, RULE_WAITS))
+    for name in ("still-head", "build"):
+        if "checks" in gh_expr.ancestors(jobs, name):
+            out.append("release.yml, job `%s`: `checks` is among its ancestors. Correct it: take `checks` out of the `needs` on its way (the guard needs the plan, the py-deps jobs the plan and the guard). %s"
+                       % (name, RULE_BESIDE))
+    if "still-head" not in gh_expr.ancestors(jobs, "build"):
+        out.append("release.yml, job `build`: the guard `still-head` is not among its ancestors. Correct it: the py-deps jobs wait for `still-head`. %s" % RULE_BESIDE)
+    for bad in ("failure", "cancelled", "skipped"):
+        got = _after(jobs, {"checks": bad}, "release", "")
+        late = [j for j in ("still-head", "py-deps-build-core", "py-deps-build-mach", "py-deps-build-lavapipe", "build") if got[j] != "success"]
+        if late:
+            out.append("release.yml: with `checks` %s the jobs %s do not run. Correct it: they must not wait for `checks`. %s" % (bad, ", ".join(late), RULE_BESIDE))
+    return out
+
+
+def checkout_problems(release_doc: dict, checks_doc: dict) -> list:
+    """The build and the checks prove ONE commit: every checkout of this repository in the job `build` and in checks.yml takes the run's own commit (no `ref`), but the side checkouts
+    of the main the plan pinned (`series_main`) or of the base of a pull request, which are named and are not the series under test."""
+    pinned = ("${{ needs.plan.outputs.series_main }}", "${{ needs.core-ref.outputs.series_main }}", "${{ github.event.pull_request.base.sha }}")
+    out = []
+    for where, jobs in (("release.yml", {"build": release_doc["jobs"]["build"]}), ("checks.yml", checks_doc["jobs"])):
+        for name, job in jobs.items():
+            for step in job.get("steps") or []:
+                if not str(step.get("uses", "")).startswith("actions/checkout@"):
+                    continue
+                with_ = step.get("with") or {}
+                if with_.get("repository", "${{ github.repository }}") != "${{ github.repository }}" or "ref" not in with_:
+                    continue
+                if with_["ref"] in pinned and str(with_.get("path", "")) in (".series-main", ".series-base"):
+                    continue
+                out.append("%s, job `%s`, step %r: it checks out this repository at `ref: %s`, not at the run's own commit. Correct it: drop the `ref` (a side checkout of main is named "
+                           "`.series-main` and takes the commit the plan pinned). Rule: the build and the checks prove the same commit." % (where, name, step.get("name", step.get("uses")), with_["ref"]))
+    return out
+
+
+def twice_defined(source: str) -> list:
+    """The names a module, or a class of it, defines twice with def or class: the second one silently replaces the first. A decorated definition (a property and its setter) and one inside an `if` are not counted."""
+    found = []
+    for scope in [ast.parse(source)] + [n for n in ast.parse(source).body if isinstance(n, ast.ClassDef)]:
+        seen = set()
+        for node in scope.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and not node.decorator_list:
+                if node.name in seen:
+                    found.append(node.name)
+                seen.add(node.name)
+    return found
+
+
+def scripts_nothing_names(texts: dict) -> list:
+    """The scripts of scripts/ that no other file of `texts` ({path: text}, the workflows, the scripts and the build files) names: by file name, or with an import."""
+    found = []
+    for path in sorted(texts):
+        if not (path.startswith("scripts/") and path.endswith((".py", ".sh"))):
+            continue
+        name = path.rsplit("/", 1)[1]
+        stem = name.rsplit(".", 1)[0]
+        use = re.compile(r"(?<![\w])%s|^\s*(?:import|from)\s+(?:[\w.]+\.)?%s\b" % (re.escape(name), re.escape(stem)), re.M)
+        if not any(use.search(text) for other, text in texts.items() if other != path):
+            found.append(path)
+    return found
+
+
+def script_files(tree: Path = TREE) -> dict:
+    out = {}
+    for top in (".github", "scripts", "build"):
+        for path in (tree / top).rglob("*"):
+            if path.suffix in (".py", ".sh", ".yml", ".yaml", ".json") and "__pycache__" not in path.parts and path.is_file():
+                out[path.relative_to(tree).as_posix()] = path.read_text(encoding="utf-8", errors="replace")
+    return out
+
+
+def _script_hygiene_cases() -> list:
+    texts = script_files()
+    ours = [p for p in sorted(texts) if p.endswith(".py") and (p.startswith("scripts/") or p.startswith("build/stealth"))]
+    twice = ["%s: %s" % (p, n) for p in ours for n in twice_defined(texts[p])]
+    orphans = scripts_nothing_names(texts)
+    bad = {"scripts/used.py": "", "scripts/dead.sh": "", "scripts/lib.py": "", ".github/workflows/w.yml": "run: python scripts/used.py", "scripts/other.py": "import lib  # other.py"}
+    return [("scripts: no python file of scripts/ or build/stealth* defines a name twice (%d files; %s)" % (len(ours), "; ".join(twice) or "none"), bool(ours) and not twice),
+            ("scripts: every script of scripts/ is named by a workflow, a script or a build file (%s)" % (", ".join(orphans) or "all are"), not orphans),
+            ("scripts: a second def of a name is seen, a property with its setter and a def per branch are not", twice_defined("def f(): pass\ndef f(): pass\n") == ["f"]
+             and twice_defined("class C:\n    @property\n    def a(self): pass\n    @a.setter\n    def a(self, v): pass\nif 1:\n    def f(): pass\nelse:\n    def f(): pass\n") == []),
+            ("scripts: a script nothing names is seen, a named and an imported one are not", scripts_nothing_names(bad) == ["scripts/dead.sh", "scripts/other.py"])]
+
+
 def _cases() -> list:
     out = []
     doc = load("release.yml")
     jobs = doc["jobs"]
-    checks, node, build, guard_job = jobs["checks"], jobs["node"], jobs["build"], jobs["still-head"]
+    checks, build, guard_job = jobs["checks"], jobs["build"], jobs["still-head"]
     called = load("checks.yml")
     tree = called["jobs"]["tree"]
     names = [s.get("name") for s in tree["steps"]]
 
     # --- the job `checks`: a call of checks.yml, which holds every check ------------------------------------------------------------------------------
     out.append(("checks: a job of its own that CALLS checks.yml (its one `if` leaves out kind=red-on-old: every candidate, a release, the weekly run and a dispatch from a latitude/* branch run it), "
-                "after the plan, whose core it takes; the node waits for the plan, the checks and the guard",
+                "after the plan, whose core it takes; the py-deps jobs wait for the plan and the guard (not for the checks), and the build for the py-deps jobs",
                 checks.get("uses") == "./.github/workflows/checks.yml" and checks.get("needs") == "plan" and checks.get("if") == red_on_old.CHECKS_IF
-                and node["needs"] == ["plan", "checks", "still-head"]
-                and build["needs"] == ["plan", "node", "py-deps-build-core", "py-deps-build-mach", "py-deps-build-lavapipe"]))
-    out.append(("checks: the call hands over the wrapper_ref the run has (main by default) and the core_ref the plan resolved, reads and nothing else (actions: read is for regressions-prove)",
-                checks["with"] == {"wrapper_ref": "${{ inputs.wrapper_ref || 'main' }}", "core_ref": "${{ needs.plan.outputs.core_ref }}"} and checks["permissions"] == {"actions": "read", "contents": "read"}
+                and all(jobs["py-deps-build-" + n]["needs"] == ["plan", "still-head"] for n in ("core", "mach", "lavapipe"))
+                and build["needs"] == ["plan", "py-deps-build-core", "py-deps-build-mach", "py-deps-build-lavapipe"]))
+    out.append(("checks: the call hands over the run's kind (what the job `open-defects` does with an open row), the wrapper_ref the run has (the commit the plan resolved: the pinned main of the wrapper by default) and the core_ref the plan resolved, and the three mains the plan pinned, reads and nothing else (actions: read is for regressions-prove)",
+                checks["with"] == {"kind": "${{ needs.plan.outputs.kind }}", "wrapper_ref": "${{ needs.plan.outputs.wrapper_commit }}", "core_ref": "${{ needs.plan.outputs.core_ref }}",
+                                   "series_main": "${{ needs.plan.outputs.series_main }}", "core_main": "${{ needs.plan.outputs.core_main }}",
+                                   "wrapper_main": "${{ needs.plan.outputs.wrapper_main }}"} and checks["permissions"] == {"actions": "read", "contents": "read"}
                 and called[True]["workflow_call"]["inputs"]["wrapper_ref"]["default"] == "main"))
     out.append(("checks: the four checks that do not read the binary are in the job `tree` of checks.yml, in this order, none conditioned on a leg",
                 [n for n in names if n in CHECKS] == list(CHECKS) and not any("matrix" in str(s.get("if", "")) for s in tree["steps"])))
-    out.append(("checks: none of them is left in the build job, on the node, nor in the plan",
+    out.append(("checks: none of them is left in the build job, nor in the plan",
                 not any(s.get("name") in CHECKS for s in build["steps"] + jobs["plan"]["steps"])))
     text = " ".join(s.get("run", "") for s in tree["steps"])
     out.append(("checks: what they run is what the build used to run",
@@ -444,18 +660,18 @@ def _cases() -> list:
                 "engine.py materialize --into ." in str(next(st for st in tree["steps"] if "engine.py materialize" in str(st.get("run", ""))).get("run"))
                 and tree["runs-on"] == "ubuntu-24.04"
                 and names.index(CHECKS[0]) > names.index("The source tree, the Mozilla tag with our series applied (tools/engine.py)")))
-    out.append(("checks: no secret and no environment in any job of checks.yml (the node job alone has them; the closed-source key has its own rule in test_release_builder.py), and a token that only reads",
+    out.append(("checks: no secret and no environment in any job of checks.yml (no job of release.yml holds one but the closed-source key's, which has its own rule in test_release_builder.py), and a token that only reads",
                 not holds_a_secret(called) and not any("environment" in j for j in called["jobs"].values()) and called["permissions"] == {"contents": "read"}
                 and {n: j["permissions"] for n, j in called["jobs"].items() if "permissions" in j} == {"regressions-prove-linux": {"actions": "read", "contents": "read"}, "regressions-prove-windows": {"actions": "read", "contents": "read"}}))
     toy = {"jobs": {"tree": {"steps": [{"env": {"A": "${{ secrets.%s }}" % fetch_closed.KEY_ENV}}]}}}
     out.append(("checks: RED on any other secret in checks.yml (the closed-source key alone is left out of the scan), and not on the key",
-                not holds_a_secret(toy) and holds_a_secret({"jobs": {"tree": {"steps": [{"env": {"A": "${{ secrets.LATITUDE_API_KEY }}"}}]}}})
+                not holds_a_secret(toy) and holds_a_secret({"jobs": {"tree": {"steps": [{"env": {"A": "${{ secrets.SOME_OTHER_API_KEY }}"}}]}}})
                 and holds_a_secret({"jobs": {"tree": {"steps": [{"env": {"A": "${{ secrets.%s_X }}" % fetch_closed.KEY_ENV}}]}}})
                 and holds_a_secret({"on": {"workflow_call": {"secrets": {"OTHER": {"required": False}}}}, "x": "${{ secrets.OTHER }}"})))
     out.append(("checks: the job `tree` has a limit", 0 < tree.get("timeout-minutes", 0) <= 30))
-    out.append(("checks: the jobs the two rounds share, by name: rules, regressions-prove-linux and -windows (ci-14), churn (port-07), range-diff (series-02), rebuilds, noreply-identity, tree, and the three that give them their packages "
-                "(ci-03): py-deps-tools, core-ref, py-deps-core",
-                list(called["jobs"]) == ["py-deps-tools", "core-ref", "py-deps-core", "rules", "regressions-prove-linux", "regressions-prove-windows", "churn", "range-diff", "rebuilds", "noreply-identity", "tree"]))
+    out.append(("checks: the jobs the two rounds share, by name: rules, regressions-prove-linux and -windows (ci-14), churn (port-07), ffmpeg-sources, range-diff (series-02), rebuilds, noreply-identity, tree, port-dry (port-09), and the three that give them their packages "
+                "(ci-03): py-deps-tools, core-ref, py-deps-core; and open-defects (ci-14)",
+                list(called["jobs"]) == ["py-deps-tools", "core-ref", "open-defects", "py-deps-core", "rules", "regressions-prove-linux", "regressions-prove-windows", "churn", "ffmpeg-sources", "port-dry", "range-diff", "rebuilds", "noreply-identity", "tree", "main-titles", "floors"]))
     # The series rule «export commits are named export:» is judged in the job `noreply-identity` (its checkout, its range of the event), not in a job of its own.
     noreply_steps = called["jobs"]["noreply-identity"]["steps"]
     rule_steps = [st for st in noreply_steps if "export_commit_names.py" in str(st.get("run", ""))]
@@ -468,21 +684,31 @@ def _cases() -> list:
                 and not any("export_commit_names.py" in str(job.get("steps")) for name, job in called["jobs"].items() if name != "noreply-identity")))
     sparse = str(noreply_steps[0]["with"]["sparse-checkout"]).split()
     out.append(("export rule: the sparse checkout of the series holds the script and its classes (tools/export_paths.py) beside .github, in the same style, and still no tree",
-                sparse == ["/.github/", "/platform/ci/src/scripts/ci/export_commit_names.py", "/tools/export_paths.py"] and noreply_steps[0]["with"]["filter"] == "tree:0"
+                sparse == ["/.github/", "/platform/ci/src/scripts/ci/export_commit_names.py", "/platform/ci/src/scripts/ci/git_network.py", "/tools/export_paths.py"] and noreply_steps[0]["with"]["filter"] == "tree:0"
                 and noreply_steps[0]["with"]["fetch-depth"] == 0))
     out.append(("export rule: a pull request judges base..head, a push before..after (HEAD~1..HEAD when before is all zeros), a schedule or a dispatch what the ref adds to the default branch",
                 '$BASE_SHA..$HEAD_SHA' in rule_run and '$BEFORE..$AFTER' in rule_run and "0000000000000000000000000000000000000000" in rule_run
-                and "HEAD~1..HEAD" in rule_run and 'origin/$DEFAULT_BRANCH..$SHA' in rule_run
+                and "HEAD~1..HEAD" in rule_run and '"$SERIES_MAIN..$SHA"' in rule_run and "origin/" not in rule_run
+                and rule_env.get("SERIES_MAIN") == "${{ needs.core-ref.outputs.series_main }}"
                 and rule_env.get("BASE_SHA") == "${{ github.event.pull_request.base.sha }}" and rule_env.get("HEAD_SHA") == "${{ github.event.pull_request.head.sha }}"
                 and rule_env.get("BEFORE") == "${{ github.event.before }}" and rule_env.get("AFTER") == "${{ github.event.after }}"
                 and rule_env.get("SHA") == "${{ github.sha }}" and rule_env.get("EVENT") == "${{ github.event_name }}"))
+    out.append(("noreply judge: the main it reads is the one this run pinned: a step before the judge fetches SERIES_MAIN (from core-ref) into refs/remotes/origin/main, and nothing else fetches",
+                pins_main_before_the_judge(noreply_steps)))
+    pin_step = next((st for st in noreply_steps if "git fetch" in str(st.get("run", ""))), {"run": PIN_FETCH, "shell": "bash", "env": {"SERIES_MAIN": "${{ needs.core-ref.outputs.series_main }}"}})
+    out.append(("noreply judge: RED without the step that fetches the pinned main, with it after the judge, with another sha or ref, or with a SERIES_MAIN from elsewhere",
+                not pins_main_before_the_judge([st for st in noreply_steps if st is not pin_step])
+                and not pins_main_before_the_judge([st for st in noreply_steps if st is not pin_step] + [pin_step])
+                and not pins_main_before_the_judge([dict(pin_step, run=PIN_FETCH.replace("+$SERIES_MAIN:", "+main:")) if st is pin_step else st for st in noreply_steps])
+                and not pins_main_before_the_judge([dict(pin_step, env={"SERIES_MAIN": "main"}) if st is pin_step else st for st in noreply_steps])
+                and not pins_main_before_the_judge([dict(pin_step, env={"SERIES_MAIN": "${{ github.sha }}"}) if st is pin_step else st for st in noreply_steps])))
     out.append(("export rule: a script that is missing is an error, not a pass, and the rule is written beside the step",
                 'exit 1' in rule_run and "[ ! -f" in rule_run and "set -euo pipefail" in rule_run
                 and "# RULE export commits are named export:" in (WORKFLOWS / "checks.yml").read_text(encoding="utf-8")))
     gnames = [s.get("name") for s in guard_job["steps"]]
-    out.append(("guard: a job `still-head` of release.yml, after the checks (it needs nothing else), with the token that may cancel this very run and read; "
+    out.append(("guard: a job `still-head` of release.yml, after the plan and beside the checks (it needs nothing else), with the token that may cancel this very run and read; "
                 "the guard that a newer push has not replaced the run is its LAST step, the one that can cancel (the job's one `if` leaves out kind=red-on-old, which it never judges)",
-                guard_job["needs"] == ["checks"] and guard_job["permissions"] == {"actions": "write", "contents": "read"} and guard_job.get("if") == red_on_old.STILL_HEAD_IF
+                guard_job["needs"] == ["plan"] and guard_job["permissions"] == {"actions": "write", "contents": "read"} and guard_job.get("if") == red_on_old.STILL_HEAD_IF
                 and gnames[-1] == "Still the head of the branch" and "gh run cancel" in guard_job["steps"][-1]["run"]
                 and "sleep 240" in guard_job["steps"][-1]["run"] and "still_head.py" in guard_job["steps"][-1]["run"]))
     guard = guard_job["steps"][-1]
@@ -494,10 +720,6 @@ def _cases() -> list:
     run = guard["run"]
     out.append(("guard: only an exit of 1 cancels; the head that cannot be read (2) goes on",
                 '[ "$CODE" = 1 ]' in run and run.rstrip().endswith("exit 0") and "set +e" in run))
-    out.append(("node: still turned on only by the plan's attempt, and the permissions and steps the other tests hold it to are untouched",
-                " && needs.plan.outputs.attempt == github.run_attempt && " in node["if"] and node["permissions"] == {"actions": "read", "contents": "read"}
-                and all(s["if"] in ("vars.NODE_PROVIDER != 'local'", "vars.NODE_PROVIDER != 'local' && steps.closure.outputs.cache-hit != 'true'")
-                        for s in node["steps"] if "if" in s)))
 
     # --- the concurrency --------------------------------------------------------------------------------------------------------------------------
     out.append(("concurrency: release.yml has none: a group cancels the whole older run, and a run whose legs are compiling would lose the compile cache only the end of a compile "
@@ -540,6 +762,9 @@ def _cases() -> list:
                "run": 'args=(--resolve-core-ref --wrapper-ref "$W")\nif [ -n "$CORE_REF" ]; then args+=(--core-ref "$CORE_REF"); fi\npython3 .series/scripts/release_plan.py "${args[@]}"'}
     ok_checks = {True: {"workflow_call": {"inputs": {"core_ref": {}}}}, "jobs": {"core-ref": {"steps": [resolve]}}}
     ok_release = {"jobs": {"checks": {"needs": "plan", "with": {"core_ref": "${{ needs.plan.outputs.core_ref }}"}}}}
+    round_step = {"id": "round", "name": "The set of this round", "env": {"CORE_REF": "${{ inputs.core_ref }}"},
+                  "run": 'python3 round_set.py --wrapper-ref "$WRAPPER_REF" --core-ref "$CORE_REF" --file tools/round-set.json'}
+    via_round = dict(resolve, env={"GH_TOKEN": "t", "CORE_REF": "${{ steps.round.outputs.core_ref }}"})
     old_step = dict(resolve, env={"GH_TOKEN": "t"}, run='python3 .series/scripts/release_plan.py --resolve-core-ref --wrapper-ref "$W"')
     out.append(("core of the run: checks.yml declares the input core_ref, every job of it that resolves the core passes --core-ref from it, and release.yml's call hands over "
                 "the plan's core_ref after the plan",
@@ -551,7 +776,10 @@ def _cases() -> list:
                 == ["checks.yml: no input core_ref", "checks.yml / core-ref / The core: no --core-ref",
                     "checks.yml / core-ref / The core: --core-ref is not read from the input core_ref (env CORE_REF: ${{ inputs.core_ref }})",
                     "release.yml / checks: core_ref is not the plan's (${{ needs.plan.outputs.core_ref }})", "release.yml / checks: does not wait for the plan, whose output it reads"]
-                and core_ref_problems(ok_checks, ok_release) == []))
+                and core_ref_problems(ok_checks, ok_release) == []
+                and core_ref_problems({True: ok_checks[True], "jobs": {"core-ref": {"steps": [round_step, via_round]}}}, ok_release) == []
+                and core_ref_problems({True: ok_checks[True], "jobs": {"core-ref": {"steps": [via_round]}}}, ok_release)
+                == ["checks.yml / core-ref / The core: --core-ref is not read from the input core_ref (env CORE_REF: ${{ inputs.core_ref }})"]))
 
     # --- the guard --------------------------------------------------------------------------------------------------------------------------------
     def head(value):
@@ -626,6 +854,7 @@ def _cases() -> list:
                 and still_head.head_of("o/r", ref, run=lambda cmd, **kw: Done(128, "")) == ""
                 and still_head.head_of("o/r", ref, run=lambda cmd, **kw: Done(0, "")) == ""))
     out += _reuse_cases(doc)
+    out += _beside_cases(doc)
     # --- publish.yml: every archive is downloaded by its artifact's name, never by a pattern (run 45278854452: a pattern saw the first 100 of 121) --
     pub_steps = load("publish.yml")["jobs"]
     pub_steps = [s for job in pub_steps.values() for s in job.get("steps", [])]
@@ -663,12 +892,15 @@ def _cases() -> list:
     # whose published baseline already holds a row is red until the row is removed (xpcshell_run.py prefs-compare, its cases in test_xpcshell_run.py)
     prefs_steps = load("xpcshell.yml")["jobs"]["prefs"]["steps"]
     compare_runs = [str(st.get("run", "")) for st in prefs_steps if "prefs-compare prefs-out/published-1.json prefs-out/candidate.json" in str(st.get("run", ""))]
-    series_checkout = [st.get("with") or {} for st in prefs_steps if str((st.get("with") or {}).get("path", "")) == "engine-series"]
+    # (the published mode, release_tag set, has a twin of the checkout whose ref is the series commit of the release's seal, the same sparse list: its rows are those of the binary, ci-09)
+    series_checkout = [st.get("with") or {} for st in prefs_steps if str((st.get("with") or {}).get("path", "")) == "engine-series" and st.get("if") != "inputs.release_tag != ''"]
+    series_twin = [st.get("with") or {} for st in prefs_steps if str((st.get("with") or {}).get("path", "")) == "engine-series" and st.get("if") == "inputs.release_tag != ''"]
     out.append(("release path: the gate calls xpcshell.yml, whose prefs job compares the published engine with the candidate after the rows of tools/prefs-declared.json of the run's own "
                 "checkout of the series (a stale row, one the published baseline already holds, is red there until it is removed)",
                 any(j.get("uses") == "./.github/workflows/xpcshell.yml" for j in load("gate.yml")["jobs"].values())
                 and len(compare_runs) == 1 and "--declared engine-series/tools/prefs-declared.json" in compare_runs[0]
-                and len(series_checkout) == 1 and series_checkout[0].get("ref") == "${{ github.sha }}" and "/tools/prefs-declared.json" in str(series_checkout[0].get("sparse-checkout"))))
+                and len(series_checkout) == 1 and series_checkout[0].get("ref") == "${{ github.sha }}" and "/tools/prefs-declared.json" in str(series_checkout[0].get("sparse-checkout"))
+                and [(w.get("ref"), w.get("sparse-checkout")) for w in series_twin] == [("${{ steps.sealed.outputs.series_commit }}", series_checkout[0].get("sparse-checkout"))]))
     # --- ... and a RELEASE cannot publish with a stale row: the rows are judged against the engines' dumps (the published baseline and the candidate), so the one judgment is
     # prefs-compare's (xpcshell_run.py, --declared: no second implementation, nothing is judged from the series' tree alone), and it is a job that publish waits for in every kind
     # that publishes. Each condition is red on a copy that lacks it.
@@ -719,6 +951,7 @@ def _cases() -> list:
             ("the rows are the tag's own", lambda d: closed_step(d).update({"run": closed_step(d)["run"].replace(".series-main/tools/prefs-declared.json", "tools/prefs-declared.json")}), "main's rows"),
             ("the judge is not main's", lambda d: closed_step(d).update({"run": closed_step(d)["run"].replace('"$PREFS_PY"', "engine/xpcshell_run.py")}), "main's judge"),
             ("main is not the ref of the series checkout", lambda d: d["jobs"]["rows"]["steps"][0]["with"].update({"ref": "${{ github.sha }}"}), "main"),
+            ("the pinned main does not come from main_pins.py", lambda d: d["jobs"]["mains"]["steps"][-1].update({"run": "echo series_main=$GITHUB_SHA"}), "main"),
             ("the published engine is not dumped", lambda d: d["jobs"]["rows"].update({"steps": [st for st in d["jobs"]["rows"]["steps"] if "prefs --binary" not in str(st.get("run", ""))]}), "dump")):
         changed = copy.deepcopy(closed)
         edit(changed)
@@ -726,6 +959,8 @@ def _cases() -> list:
     # --- a sparse checkout holds every script its job runs and every module those scripts import (checks.yml core-ref ran release_plan.py, which imports scripts/ci/gtest_suites.py:
     # ModuleNotFoundError, run 46606338186)
     import copy
+
+    import test_every_download_of_the_gate_has_a_limit_and_a_second_try as download_rule
 
     every = {p.name: load(p.name) for p in sorted(WORKFLOWS.glob("*.yml"))}
     real_sparse = sparse_script_problems(every)
@@ -758,7 +993,9 @@ def _cases() -> list:
             deps_jobs = [n for n in need if str((wf_jobs.get(n) or {}).get("uses", "")) == "./.github/workflows/linux-deps.yml"]
             fetched = [st for st in job.get("steps", []) if "download-artifact" in str(st.get("uses", ""))
                        and str((st.get("with") or {}).get("name", "")) in ["${{ needs.%s.outputs.artifact }}" % n for n in deps_jobs]
-                       and str((st.get("with") or {}).get("path", "")) == "/tmp/linux-deps"]
+                       and str((st.get("with") or {}).get("path", "")) == "/tmp/linux-deps"
+                       # gate.yml downloads twice (the pair is held by the download rule): the first attempt is counted
+                       and not (wf_name == "gate.yml" and download_rule.is_second_attempt(st))]
             installing = [i for i, st in enumerate(job.get("steps", [])) if allowed[1] in str(st.get("run", ""))]
             out.append(("%s %s: its repository is the artifact of a linux-deps.yml job it needs, downloaded to /tmp/linux-deps before the install" % (wf_name, job_name),
                         len(deps_jobs) == 1 and len(fetched) == 1 and len(installing) == 1 and job["steps"].index(fetched[0]) < installing[0]))
@@ -774,8 +1011,13 @@ def _cases() -> list:
     out.append(("linux-deps.yml: a root may be a name a package of the repository provides, the entry is per release of the image (not per build), "
                 "the closure is downloaded 8 at a time and every package of it is checked",
                 "Provides: (.*, )?$e" in deps_run and 'RELEASE="${ImageVersion%%.*}"' in deps_run and "$ImageVersion-$SHA" not in deps_run
-                and "Reverse Provides:" in deps_run and "not by one package" in deps_run and "xargs -n 20 -P 8 apt-get download -qq -o Acquire::Retries=5" in deps_run and "of the closure was not downloaded" in deps_run and "MB in $((T1 - T0)) s" in deps_run
+                and "Reverse Provides:" in deps_run and "not by one package" in deps_run and 'xargs -n 4 -P 8 bash "$RUNNER_TEMP/linux-deps-fetch.sh"' in deps_run and "of the closure was not downloaded" in deps_run and "MB in $((T1 - T0)) s" in deps_run
                 and load("linux-deps.yml")["jobs"]["debs"]["timeout-minutes"] == 20))
+    mute = unlimited_fetches(deps_run)
+    out.append(("linux-deps.yml: every command of it that reads the network has a time limit (%s)" % ("; ".join(mute) or "all of them"),
+                not mute and "--speed-time" in deps_run and "--max-time" in deps_run and "Not downloaded, package and address" in deps_run))
+    old_fetch = '( cd /tmp/linux-deps && echo "$REAL" | xargs -n 20 -P 8 apt-get download -qq -o Acquire::Retries=5 )\nsudo apt-get update -qq'
+    out.append(("linux-deps.yml: red on the download and the update with no time limit", len(unlimited_fetches(old_fetch)) == 2))
     out.append(("linux-deps.yml: the archive is read only when the entry of this image and list is missing",
                 all(st.get("if") == "steps.restore.outputs.cache-hit != 'true'" for st in deps_steps
                     if "apt-get" in str(st.get("run", "")) or str(st.get("uses", "")).startswith("actions/cache/save"))))
@@ -908,13 +1150,89 @@ def _cases() -> list:
                 and any("DumpType" in p for p in crash_dump_problems(edited(gate_doc, "wrapper-e2e", lambda st: st.update(run=str(st.get("run", "")).replace("-Name DumpType -PropertyType DWord -Value 2 ", "-Name DumpType -PropertyType DWord -Value 1 ")))))
                 and any("comes after the first step that runs a test" in p for p in crash_dump_problems(move_last(gate_doc, "wrapper-e2e")))
                 and any("comes after the first step that runs a test" in p for p in crash_dump_problems(move_last(gate_doc, "gate")))
+                and any("no second attempt" in p for p in crash_dump_problems(without(gate_doc, lambda st: not (upload_rule.is_second_attempt(st) and str((st.get("with") or {}).get("name", "")).startswith("crash-dumps-")))))
                 and any("not on `if: always()`" in p for p in crash_dump_problems(edited(gate_doc, "gate", lambda st: st.pop("if", None) if str((st.get("with") or {}).get("name", "")).startswith("crash-dumps-") else None)))
                 and any("is not on `if: runner.os == 'Windows'`" in p for p in crash_dump_problems(edited(gate_doc, "gate", lambda st: st.pop("if", None) if "LocalDumps" in str(st.get("run", "")) else None)))))
     return out
 
 
+def _beside_cases(doc) -> list:
+    """The build runs beside the checks; what publishes or judges the run waits for them green; both prove one commit."""
+    import copy
+
+    jobs = doc["jobs"]
+    checks_doc = load("checks.yml")
+    out = []
+    members = waiting_jobs(jobs)
+    problems = beside_problems(jobs)
+    out.append(("beside the checks: the jobs that publish (a write scope other than `actions`, or a call of a workflow that holds one) or judge (a call of a *-judge.yml workflow) are derived from "
+                "release.yml and the workflows it calls: the publish and both hook tests judges are in, and so is the gate of the build; the guard, the py-deps jobs, the build, the reuse gate and the gtests, which publish and judge nothing, are not",
+                members.get("publish") == "publishes" and members.get("hook-tests-judge") == "judges" and members.get("hook-tests-judge-reuse") == "judges" and members.get("gate") == "gates"
+                and not {"still-head", "py-deps-build-core", "py-deps-build-mach", "py-deps-build-lavapipe", "build", "gate-reuse", "gtest-cross", "gtest-linux", "supersede", "cache-trim"} & set(members)))
+    out.append(("beside the checks: each of them has `checks` in its `needs` (all but the gate, whose `if` has no status function, also `needs.checks.result == 'success'` in its `if`), is skipped when `checks` ended failure, cancelled or skipped with every "
+                "other job green, and runs in one of the shapes (a build and a release, a reused run) when it is green%s" % ("" if not problems else ": " + "; ".join(problems[:3])),
+                not problems and all("checks" in jobs[n]["needs"] and (members[n] == "gates" or n == WHOLE_JUDGE or "needs.checks.result == 'success'" in jobs[n]["if"]) for n in members)))
+    out.append(("beside the checks: the guard waits for the plan alone, the py-deps jobs for the plan and the guard, the build for the py-deps jobs: `checks` is not among the ancestors of the guard "
+                "or of the build, the guard is among the build's, and a `checks` that failed, was cancelled or skipped stops none of them",
+                "checks" not in gh_expr.ancestors(jobs, "still-head") and "checks" not in gh_expr.ancestors(jobs, "build") and "still-head" in gh_expr.ancestors(jobs, "build")
+                and not [p for p in problems if "checks` is among" in p or "do not run" in p]))
+    out.append(("beside the checks: one commit. Every checkout of this repository in the job `build` and in checks.yml takes the run's own commit (no `ref`), but the named side checkouts of the main "
+                "the plan pinned and the base of a pull request; the call of checks.yml hands over no ref of the series; both have a checkout of the series under test",
+                checkout_problems(doc, checks_doc) == []
+                and any(st.get("uses", "").startswith("actions/checkout@") and "ref" not in (st.get("with") or {}) for st in jobs["build"]["steps"])
+                and any(st.get("uses", "").startswith("actions/checkout@") and "ref" not in (st.get("with") or {}) and "repository" not in (st.get("with") or {})
+                        for st in checks_doc["jobs"]["tree"]["steps"])
+                and sorted(jobs["checks"]["with"]) == ["core_main", "core_ref", "kind", "series_main", "wrapper_main", "wrapper_ref"]))
+
+    # RED on each way to break it: the old graph (the py-deps jobs after the checks), a publish or a judge without `checks`, a new writer that does not wait, a guard after the checks
+    def broken(edit) -> list:
+        copy_jobs = copy.deepcopy(jobs)
+        edit(copy_jobs)
+        return beside_problems(copy_jobs)
+
+    def old_graph(j):
+        j["still-head"]["needs"] = ["checks"]
+        for n in ("core", "mach", "lavapipe"):
+            j["py-deps-build-" + n]["needs"] = ["plan", "checks", "still-head"]
+
+    def writer(j):
+        j["new-writer"] = {"needs": ["plan", "build"], "if": "needs.build.result == 'success'", "permissions": {"contents": "write"}, "runs-on": "ubuntu-24.04", "steps": []}
+
+    def loosened(job, text):
+        def edit(j):
+            j[job]["if"] = j[job]["if"].replace(text, "")
+        return edit
+
+    check_if = " && needs.checks.result == 'success'"
+    for label, edit, want in (
+            ("no `checks` in its needs", lambda j: j["verdict"]["needs"].remove("checks"), "not in its `needs`"),
+            ("it does not always run", lambda j: j["verdict"].update({"if": j["verdict"]["if"].replace("always() && ", "")}), "does not always run"),
+            ("`checks` may be skipped", lambda j: j["verdict"]["steps"][1]["with"].update({"declared-skips": "check*"}), "declared skip"),
+            ("`checks` is a declared skip in a comma list", lambda j: j["verdict"]["steps"][1]["with"].update({"declared-skips": "a, checks"}), "declared skip"),
+            ("`checks` is rerunnable", lambda j: j["verdict"]["steps"][1]["with"].update({"rerunnable": "supersede\nchecks\n"}), "`checks` is rerunnable"),
+            ("it signs a run that did not succeed", lambda j: j["verdict"]["steps"][-1].update({"if": "!success()"}), "signature"),
+            ("it signs a red run", lambda j: j["verdict"]["steps"][-1].update({"if": "always()"}) if "attest-verdict" in j["verdict"]["steps"][-1].get("uses", "") else
+                next(s for s in j["verdict"]["steps"] if "attest-verdict" in str(s.get("uses", ""))).update({"if": "always()"}), "signature")):
+        out.append(("beside the checks: RED on a judge of the whole run where %s" % label, any(want in p for p in broken(edit))))
+    out.append(("beside the checks: RED on the old graph (the guard after the checks, the py-deps jobs after both), and the message says where, what, how to correct it and the rule",
+                any("`still-head`: `checks` is among" in p and "Correct it:" in p and "Rule:" in p for p in broken(old_graph)) and any("`build`: `checks` is among" in p for p in broken(old_graph))))
+    out.append(("beside the checks: RED on a publish or a gate with no `checks` in its `needs`, a publish or a judge whose `if` does not ask for it, a judge that no longer waits for it, and a new job with a "
+                "write permission that does not wait for it",
+                any("job `publish`" in p and "`checks` is not in its `needs`" in p for p in broken(lambda j: j["publish"].update(needs=[n for n in j["publish"]["needs"] if n != "checks"])))
+                and any("job `gate` (it gates the run): `checks` is not in its `needs`" in p and "Correct it:" in p for p in broken(lambda j: j["gate"].update(needs=[n for n in j["gate"]["needs"] if n != "checks"])))
+                and all(any("job `%s`" % n in p and "does not ask `needs.checks.result == 'success'`" in p for p in broken(loosened(n, check_if)))
+                        for n in ("publish", "hook-tests-judge", "hook-tests-judge-reuse"))
+                and any("job `new-writer` (it publishes the run)" in p and "Correct it:" in p for p in broken(writer))
+                and any("job `hook-tests-judge-reuse` (it judges the run): it is success when `checks` ended failure" in p for p in broken(loosened("hook-tests-judge-reuse", check_if)))))
+    out.append(("beside the checks: RED on a checkout of the series at another ref in the build or in checks.yml, and not on the named side checkouts of main",
+                checkout_problems(dict(doc, jobs=dict(jobs, build=dict(jobs["build"], steps=[dict(st, **{"with": dict(st["with"], ref="main")}) if st.get("uses", "").startswith("actions/checkout@") and (st.get("with") or {}).get("path") == ".series" else st
+                                                                           for st in jobs["build"]["steps"]]))), checks_doc)
+                != [] and checkout_problems(doc, checks_doc) == []))
+    return out
+
+
 def _reuse_cases(doc) -> list:
-    """A push to main whose tree a green run has already built does not turn a node on: the gate runs again on those bytes."""
+    """A push to main whose tree a green run has already built does not start a leg: the gate runs again on those bytes."""
     out = []
     jobs = doc["jobs"]
     plan_names = [s.get("name") for s in jobs["plan"]["steps"]]
@@ -926,16 +1244,17 @@ def _reuse_cases(doc) -> list:
                 step["env"]["KIND"] == "${{ steps.plan.outputs.kind }}" and step["env"]["GTESTS"] == "${{ steps.plan.outputs.gtests }}"
                 and step["env"]["EVENT"] == "${{ github.event_name }}" and step["env"]["REF"] == "${{ github.ref }}"
                 and "HEAD^{tree}" in step["run"] and "rev-parse HEAD" in step["run"] and '"$GITHUB_OUTPUT"' in step["run"]))
-    out.append(("reuse: no node when a run is reused, and nothing else about the node's condition changed (but the checks and the guard it names, for red-on-old)",
-                jobs["node"]["if"] == red_on_old.NODE_IF and jobs["node"]["if"].endswith("&& needs.plan.outputs.attempt == github.run_attempt && needs.plan.outputs.reuse_run_id == ''")))
+    out.append(("reuse: no leg when a run is reused: the py-deps jobs, which the build needs, do not run, and nothing else about their condition changed (but the guard they name, for red-on-old)",
+                all(jobs["py-deps-build-" + n]["if"] == red_on_old.PY_DEPS_IF and jobs["py-deps-build-" + n]["if"].endswith("&& needs.plan.outputs.reuse_run_id == ''")
+                    for n in ("core", "mach", "lavapipe"))))
     reuse_gate = jobs["gate-reuse"]
     out.append(("reuse: the gate runs again on the reused run's archives with the refs of today, and only when there is one",
                 reuse_gate["if"] == "needs.plan.outputs.reuse_run_id != ''" and reuse_gate["uses"] == "./.github/workflows/gate.yml"
                 and reuse_gate["with"]["build_run_id"] == "${{ needs.plan.outputs.reuse_run_id }}"
                 and reuse_gate["with"]["wrapper_ref"] == "${{ needs.plan.outputs.wrapper_commit }}" and reuse_gate["with"]["core_ref"] == "${{ needs.plan.outputs.core_ref }}"
                 and reuse_gate["with"]["seal_tag"] == "${{ needs.plan.outputs.seal_tag }}" and reuse_gate["needs"] == "plan"))
-    out.append(("reuse: the ordinary gate still waits for the build (a run that built is judged on what it built)",
-                jobs["gate"]["needs"] == ["plan", "build"] and jobs["gate"]["with"]["build_run_id"] == "${{ github.run_id }}"))
+    out.append(("reuse: the ordinary gate still waits for the build (a run that built is judged on what it built) and, as the build runs beside the checks, for the checks green",
+                jobs["gate"]["needs"] == ["plan", "checks", "build"] and jobs["gate"]["with"]["build_run_id"] == "${{ github.run_id }}"))
     out.append(("reuse: the report of the legs' events does not run for a run that built nothing", jobs["report"]["if"] == "always() && needs.build.result != 'skipped'"))
     record = next(x for x in jobs["build"]["steps"] if x.get("name") == "Record source commit (for auto release notes)")
     upload = next(x for x in jobs["build"]["steps"] if x.get("name") == "Upload source-commit artifact")
@@ -1071,82 +1390,10 @@ def _reuse_cases(doc) -> list:
     return out
 
 
-#: What orders or touches a Latitude server, read from a step's commands (comment lines left out): the API's address, its command line, a server order, or a
-#: call of latitude_node's own functions from a snippet. Only `latitude_node.py up` may order a node, and it is the one that waits for the team's capacity.
-LATITUDE_CALL = re.compile(r"api\.latitude\.sh|latitude\.sh/|\blatitude\s+servers\b|\bservers\s+create\b|\bLATITUDE_API_KEY\b.*\bcurl\b|\bcurl\b.*\bLATITUDE_API_KEY\b|"
-                           r"\bimport\s+latitude_node\b|\bfrom\s+latitude_node\b|\blatitude_node\.(?:Latitude|bring_up|create)\b")
-NODE_COMMAND = re.compile(r"latitude_node\.py\s+([a-z-]+)")
-#: The subcommands of latitude_node.py a workflow may run; of them `up` alone orders a server (`closed-args` only prints arguments).
-NODE_COMMANDS = ("up", "prepare", "watch", "off", "sweep", "status", "closed-args")
-#: Files outside latitude_node.py that may name the API's address: its cases.
-LATITUDE_API_FILES = ("latitude_node.py", "test_latitude_node.py", "test_release_checks.py")
-
-
-def node_provisioning_problems(docs: dict, scripts: dict) -> list:
-    """Every place that orders a Latitude node outside `latitude_node.py up`, as "<file> / <job> / <step>: <why>". `docs` are the parsed workflows by file name,
-    `scripts` the text of the scripts the workflows may call, by path. The rule (a run cannot fail for a third party's reason): the node job gets its server
-    only through `up`, which waits for the team's capacity instead of asking every location in turn; a step that orders one another way (the API from curl, a
-    CLI, a snippet that imports the module) would fail the run the day another run holds the account's servers."""
-    found = []
-    for name, doc in docs.items():
-        for job_name, job in (doc.get("jobs") or {}).items():
-            for step in job.get("steps") or []:
-                where = "%s / %s / %s" % (name, job_name, step.get("name", step.get("id", "?")))
-                run = re.sub(r"\\\n\s*", " ", str(step.get("run", "")))
-                text = "\n".join(l for l in run.splitlines() if not l.strip().startswith("#"))
-                for command in NODE_COMMAND.findall(text):
-                    if command not in NODE_COMMANDS:
-                        found.append("%s: `latitude_node.py %s` is no command of it" % (where, command))
-                if LATITUDE_CALL.search(text):
-                    found.append("%s: it reaches Latitude other than through `latitude_node.py`: a server ordered there does not wait for the team's capacity" % where)
-                if "latitude" in str(step.get("uses", "")).lower():
-                    found.append("%s: it uses an action of Latitude's: a server ordered there does not wait for the team's capacity" % where)
-    for path, text in scripts.items():
-        if Path(path).name not in LATITUDE_API_FILES and re.search(r"api\.latitude\.sh|latitude_node\.(?:Latitude|bring_up|create)\b", text):
-            found.append("%s: it reaches Latitude other than through `latitude_node.py`" % path)
-    return found
-
-
-def node_orders_only_through_up(docs: dict) -> list:
-    """The jobs of `docs` whose steps run `latitude_node.py up`, as "<file> / <job>": the ones that provision."""
-    return ["%s / %s" % (name, job_name) for name, doc in docs.items() for job_name, job in (doc.get("jobs") or {}).items()
-            if any(re.search(r"latitude_node\.py\s+up\b", str(step.get("run", ""))) for step in job.get("steps") or [])]
-
-
-def _provisioning_cases() -> list:
-    import yaml
-
-    out = []
-    docs = {p.name: yaml.safe_load(p.read_text(encoding="utf-8")) for p in sorted(WORKFLOWS.glob("*.yml"))}
-    scripts = {str(p.relative_to(HERE.parent.parent)): p.read_text(encoding="utf-8", errors="replace")
-               for pattern in ("*.py", "*.sh") for folder in (HERE, HERE.parent) for p in sorted(folder.glob(pattern))}
-    out.append(("provisioning: no workflow step and no script orders a Latitude node except through `latitude_node.py up` (the capacity wait); every command of it a workflow runs exists",
-                node_provisioning_problems(docs, scripts) == []))
-    out.append(("provisioning: the node job of release.yml is the one that provisions, through `up`, and the scan has read the workflows (not an empty rule)",
-                node_orders_only_through_up(docs) == ["release.yml / node"] and len(docs) >= 10 and len(scripts) >= 20))
-    bypass = {"bad.yml": {"jobs": {"node": {"steps": [
-        {"name": "order", "run": "curl -s -X POST https://api.latitude.sh/servers -H \"Authorization: Bearer $LATITUDE_API_KEY\" -d @server.json"},
-        {"name": "snippet", "run": "python3 -c \"import latitude_node; latitude_node.Latitude('p', 'k').create('n', 'k')\""},
-        {"name": "cli", "run": "latitude servers create --plan f4-metal-small"},
-        {"name": "action", "uses": "someone/latitude-server@v1"},
-        {"name": "typo", "run": "python3 scripts/ci/latitude_node.py create --run 1 --attempt 1"}]}}}}
-    problems = node_provisioning_problems(bypass, {})
-    out.append(("provisioning: red on a step that orders a node by the API's address, a snippet, a CLI, an action or a command `latitude_node.py` does not have: one problem each",
-                len(problems) == 5 and all(p.startswith("bad.yml / node / ") for p in problems)))
-    fine = {"ok.yml": {"jobs": {"node": {"steps": [
-        {"name": "up", "run": "python3 .series/scripts/ci/latitude_node.py up \\\n  --run \"$GITHUB_RUN_ID\" --attempt 1 --work w"},
-        {"name": "a comment about the API", "run": "# curl https://api.latitude.sh/servers is not run\npython3 scripts/ci/latitude_node.py off --run 1 --attempt 1"}]}}}}
-    out.append(("provisioning: green on `up` (a line continued with a backslash too), `off` and a comment that names the API", node_provisioning_problems(fine, {}) == []))
-    out.append(("provisioning: a script that reaches the API outside latitude_node.py is found",
-                node_provisioning_problems({}, {"scripts/ci/order.py": "import urllib.request\nurllib.request.urlopen('https://api.latitude.sh/servers')"})
-                == ["scripts/ci/order.py: it reaches Latitude other than through `latitude_node.py`"]))
-    return out
-
-
 def cases() -> list:
     """The cases; a workflow that does not have what they read is a FAIL that names it, not a crash of the caller."""
     try:
-        return _cases() + _provisioning_cases()
+        return _cases() + _script_hygiene_cases()
     except (KeyError, IndexError, TypeError, AttributeError, StopIteration) as exc:
         return [("release checks: stopped on %s: %s (the workflow lacks what these cases read)" % (type(exc).__name__, exc), False)]
 

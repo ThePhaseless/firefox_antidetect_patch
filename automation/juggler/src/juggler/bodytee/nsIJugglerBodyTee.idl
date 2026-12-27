@@ -1,0 +1,76 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include "nsISupports.idl"
+
+interface nsIStreamListener;
+
+/**
+ * The copy of one response body, written to a file while the body goes on to its listener.
+ *
+ * `listener` is Mozilla's nsStreamListenerTee over the listener the channel had (the one handed to `open`): what the channel gives
+ * it goes on to that listener with the very stream the channel gave, and every byte the listener reads is written to the file, on
+ * the one queue of this component (never on the main thread, never in the JavaScript heap). Only onDataAvailable is meant to be
+ * called on it: the start and the stop of the request go to the original listener as they always did.
+ *
+ * The tee does not hold the original listener itself: it holds a small forwarder of this component, which says whether a chunk reached
+ * the original listener (`reached`) and calls it, handing back its answer as it is. A tee that fails before the listener (the stream
+ * it needs for the copy cannot be made) is told apart from a listener that fails by that.
+ *
+ * Parent process, main thread.
+ */
+[scriptable, uuid(f1b6c0a4-7d52-4e0b-9a3e-2c8d5e91b7a6)]
+interface nsIJugglerBodyCopy : nsISupports
+{
+  /**
+   * The tee. Null once the copy was finished or given up: the original listener is not held any longer.
+   */
+  readonly attribute nsIStreamListener listener;
+
+  /**
+   * To be said before each chunk is given to `listener`: `reached` is then false until the chunk is given to the original listener.
+   */
+  void startChunk();
+
+  /**
+   * True when the last chunk given to `listener` (after startChunk) was given to the original listener, whatever the listener answered,
+   * an exception included. False before any chunk, when the tee failed before the listener, and once the copy was finished or given up.
+   */
+  readonly attribute boolean reached;
+
+  /**
+   * No more bytes come. The promise is resolved from the queue, after the writes already queued and the close of the file: with true when every
+   * byte is on disk, with false when a write failed or the copy was given up. Said once; the same promise answers a second call.
+   */
+  [implicit_jscontext]
+  Promise finish();
+
+  /**
+   * No byte after this call is written, and the file is deleted on the queue, after the writes already queued. The promise is resolved from
+   * the queue when it is gone. Said once.
+   */
+  [implicit_jscontext]
+  Promise giveUp();
+};
+
+/**
+ * The bodies of the responses Juggler holds for Network.getResponseBody are files, written without the JavaScript of the parent process
+ * copying every chunk: this is the service that opens them and cleans up after them. One serial queue serves the whole browser, so a
+ * write is always after the cleanup that came before it.
+ */
+[scriptable, uuid(bcc2294e-03c2-47fc-a29e-0ea85067e4f9)]
+interface nsIJugglerBodyTee : nsISupports
+{
+  /**
+   * A copy that writes to aPath (the folder is made when it is not there) and goes on to aOriginalListener.
+   */
+  nsIJugglerBodyCopy open(in AString aPath, in nsIStreamListener aOriginalListener);
+
+  /**
+   * Removes a folder with everything in it, on the queue, after what was queued before it. Never rejected: the promise says with a boolean
+   * whether the folder is gone (an absent folder is gone).
+   */
+  [implicit_jscontext]
+  Promise removeFolder(in AString aPath);
+};

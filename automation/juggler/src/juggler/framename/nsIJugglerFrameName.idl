@@ -1,0 +1,22 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include "nsISupports.idl"
+
+webidl Element;
+
+/**
+ * Content process, main thread. Chrome only.
+ */
+[scriptable, uuid(a2c5e7f0-4b13-4d98-8e26-71f3b09cd5a4)]
+interface nsIJugglerFrameName : nsISupports
+{
+  /**
+   * Says the name of the frame element (its `name` attribute, else its `id`) now, and then when it changes, as long as the element
+   * lives: the observer service topic "juggler-frame-name", with the BrowsingContext of the frame as subject and the name as data.
+   * The first change of a task is said at once and the others once when the task ends; a name equal to the last one said is not
+   * said. Watching an element again says its name again and adds no observer. Nothing holds the element.
+   */
+  void watch(in Element aFrameElement);
+};

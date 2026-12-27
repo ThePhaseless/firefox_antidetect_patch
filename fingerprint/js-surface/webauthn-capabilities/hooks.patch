@@ -1,0 +1,48 @@
+diff --git a/dom/webauthn/PublicKeyCredential.cpp b/dom/webauthn/PublicKeyCredential.cpp
+index a5c4ebb51701ac468905d54bb99e40cab203294b..e5ed63e208e6daf7a3088bb76dff96b87d1603d6 100644
+--- a/dom/webauthn/PublicKeyCredential.cpp
++++ b/dom/webauthn/PublicKeyCredential.cpp
+@@ -16,6 +16,7 @@
+ #include "mozilla/dom/WebAuthnHandler.h"
+ #include "nsCycleCollectionParticipant.h"
+ 
++#include "StealthWebAuthnCapabilities.h"  // STEALTH-HOOK(fingerprint/js-surface/webauthn-capabilities)
+ #ifdef MOZ_WIDGET_ANDROID
+ #  include "mozilla/MozPromise.h"
+ #  include "mozilla/java/GeckoResultNatives.h"
+@@ -204,7 +205,7 @@ already_AddRefed<Promise> PublicKeyCredential::GetClientCapabilities(
+ #if defined(XP_MACOSX) || defined(XP_WIN) || defined(MOZ_WIDGET_ANDROID)
+   entry->mValue = true;
+ #else
+-  entry->mValue = false;
++  entry->mValue = StealthWindowsBuildCapability(false);  // STEALTH-HOOK(fingerprint/js-surface/webauthn-capabilities)
+ #endif
+ 
+   entry = capabilities.Entries().AppendElement();
+@@ -220,7 +221,7 @@ already_AddRefed<Promise> PublicKeyCredential::GetClientCapabilities(
+ #if defined(XP_MACOSX) || defined(XP_WIN) || defined(MOZ_WIDGET_ANDROID)
+   entry->mValue = true;
+ #else
+-  entry->mValue = false;
++  entry->mValue = StealthWindowsBuildCapability(false);  // STEALTH-HOOK(fingerprint/js-surface/webauthn-capabilities)
+ #endif
+ 
+   entry = capabilities.Entries().AppendElement();
+@@ -228,7 +229,7 @@ already_AddRefed<Promise> PublicKeyCredential::GetClientCapabilities(
+ #if defined(XP_MACOSX) || defined(XP_WIN) || defined(MOZ_WIDGET_ANDROID)
+   entry->mValue = true;
+ #else
+-  entry->mValue = false;
++  entry->mValue = StealthWindowsBuildCapability(false);  // STEALTH-HOOK(fingerprint/js-surface/webauthn-capabilities)
+ #endif
+ 
+   entry = capabilities.Entries().AppendElement();
+@@ -252,7 +253,7 @@ already_AddRefed<Promise> PublicKeyCredential::GetClientCapabilities(
+ #if defined(XP_MACOSX) || defined(XP_WIN) || defined(MOZ_WIDGET_ANDROID)
+   entry->mValue = true;
+ #else
+-  entry->mValue = false;
++  entry->mValue = StealthWindowsBuildCapability(false);  // STEALTH-HOOK(fingerprint/js-surface/webauthn-capabilities)
+ #endif
+ 
+   promise->MaybeResolve(capabilities);

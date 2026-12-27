@@ -20,20 +20,19 @@ index 3734e1d3eba29d4e939bce3346a9e8e7590420ce..290eb45bea074fb2e303a3114e4b86d7
    DWORD creationFlags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT;
  
 diff --git a/toolkit/xre/nsWindowsWMain.cpp b/toolkit/xre/nsWindowsWMain.cpp
-index b7c376eadc1460b0f4e378ca3047eb82a079c19c..50b22586b93b1eb29c1d2d669140cb5cf12f8b27 100644
+index d0e7edffdf59fc21f5d1fa28df8f5d8b3d10a40b..a710466b608a11af377029606b7c1f884a2496d0 100644
 --- a/toolkit/xre/nsWindowsWMain.cpp
 +++ b/toolkit/xre/nsWindowsWMain.cpp
-@@ -18,6 +18,8 @@
+@@ -18,6 +18,7 @@
  
  #include <windows.h>
  
 +#include "StealthPipeStdio.h"  // STEALTH-HOOK(automation/pipe)
-+
- #ifdef __MINGW32__
+ #include "StealthWindowsVersion.h"  // STEALTH-HOOK(platform/windows-version)
  
- /* MingW currently does not implement a wide version of the
-@@ -114,6 +116,7 @@ static void FreeAllocStrings(int argc, char** argv) {
- int wmain(int argc, WCHAR** argv) {
+ #ifdef __MINGW32__
+@@ -117,6 +118,7 @@ int wmain(int argc, WCHAR** argv) {
+   StealthDeclareWindowsVersion();  // STEALTH-HOOK(platform/windows-version)
    SanitizeEnvironmentVariables();
    SetDllDirectoryW(L"");
 +  StealthJugglerPipeStdio(argc, argv);  // STEALTH-HOOK(automation/pipe)

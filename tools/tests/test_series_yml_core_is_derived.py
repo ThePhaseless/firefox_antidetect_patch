@@ -46,12 +46,26 @@ def check(text):
     resolver = [s for s in core["steps"] if s.get("id") == "core"]
     assert len(resolver) == 1, "the resolver step `core` in the job core-ref"
     step = resolver[0]
+    i_core_step = core["steps"].index(step)
     run = step["run"]
     assert 'args=(--resolve-core-ref --wrapper-ref "$WRAPPER_REF")' in run
     assert 'platform/ci/src/scripts/release_plan.py "${args[@]}"' in run
     assert 'args+=(--core-ref "$CORE_REF")' in run, "a core_ref the caller gives (release.yml: the plan's) is the one resolved"
-    assert step["env"]["CORE_REF"] == "${{ inputs.core_ref }}", "the caller's core_ref, empty for the series' rounds"
-    assert step["env"]["WRAPPER_REF"] == "${{ inputs.wrapper_ref || 'main' }}", "the wrapper is the caller's wrapper_ref, main by default"
+    assert step["env"]["CORE_REF"] == "${{ steps.round.outputs.core_ref }}", "the core_ref of the round's set: the caller's own, or the series' tools/round-set.json for a series round (decision ci-05)"
+    assert step["env"]["WRAPPER_REF"] == "${{ steps.wrapper.outputs.wrapper_commit }}", "the wrapper is the caller's wrapper_ref, as one commit (main by default: the wrapper's main this run pinned)"
+    wrapper = [s for s in core["steps"] if s.get("id") == "wrapper"]
+    assert len(wrapper) == 1 and wrapper[0]["env"]["WRAPPER_REF"] == "${{ steps.round.outputs.wrapper_ref }}" and wrapper[0]["env"]["WRAPPER_MAIN"] == "${{ steps.pins.outputs.wrapper_main }}"
+    assert 'wrapper_commit="$WRAPPER_MAIN"' in wrapper[0]["run"] and 'wrapper_commit="$WRAPPER_REF"' in wrapper[0]["run"], "main, or empty, is the pinned commit; any other ref is itself"
+    assert core["steps"].index(wrapper[0]) < i_core_step, "the wrapper commit is resolved before the core is derived from it"
+    # decision ci-05, the set of a round: a series round reads the pair of the round set file of the series when the series has it (round_set.py, in bash with pipefail), before the wrapper is read
+    round_step = [s for s in core["steps"] if s.get("id") == "round"]
+    assert len(round_step) == 1, "the step `round` in the job core-ref"
+    assert core["steps"].index(round_step[0]) < core["steps"].index(wrapper[0]), "the set of the round is resolved before the wrapper is read"
+    assert round_step[0]["env"] == {"WRAPPER_REF": "${{ inputs.wrapper_ref }}", "CORE_REF": "${{ inputs.core_ref }}"}, "the caller's inputs"
+    assert round_step[0].get("shell") == "bash" and '--file .series/tools/round-set.json' in round_step[0]["run"] and 'round_set.py' in round_step[0]["run"] and '| tee -a "$GITHUB_OUTPUT"' in round_step[0]["run"]
+    sparse = str(core["steps"][0]["with"].get("sparse-checkout", "")).split()
+    assert "tools/round-set.json" in sparse and "platform/ci/src/scripts/ci/round_set.py" in sparse, "the checkout of the series brings the script and the file"
+    assert core["outputs"]["wrapper_commit"] == "${{ steps.wrapper.outputs.wrapper_commit }}"
     assert '>> "$GITHUB_OUTPUT"' in run, "its core_ref= line goes to the step's output"
     assert "set -euo pipefail" in run, "a resolver that fails fails the job"
     assert step["env"]["GH_TOKEN"] == "${{ github.token }}", "the resolver reads the wrapper through gh api"
@@ -86,3 +100,29 @@ def test_the_known_bad_workflow_is_refused():
     except AssertionError:
         return
     raise AssertionError("a literal core commit was accepted")
+
+
+def test_the_round_reads_the_set_of_the_series_when_it_has_one():
+    """A release that renames a pref changes engine and core together (prefs-01) and the wrapper's main pins the new core after the merge: a series round reads the pair
+    of the round set file of the series (the core of that release) when the file is there, and the wrapper's main and the core it pins when it is not. Red on the workflow as it
+    was: the core step read `inputs.core_ref` (empty for a series round), so the rounds of the 77 read core 74.88.0 and `rebuilds` was red on the three removed prefs."""
+    text = CHECKS_YML.read_text(encoding="utf-8")
+    assert check(text)
+    old = text.replace("${{ steps.round.outputs.core_ref }}", "${{ inputs.core_ref }}")
+    try:
+        check(old)
+    except AssertionError:
+        return
+    raise AssertionError("a core step that reads the caller's core_ref, not the round's set, was accepted")
+
+
+def test_a_workflow_with_no_step_for_the_round_set_is_refused():
+    """The workflow as it was: no step `round`, the wrapper and the core read the inputs."""
+    text = CHECKS_YML.read_text(encoding="utf-8")
+    assert "id: round" in text, "checks.yml has no step `round`: the round does not read the set of the series"
+    old = text.replace("id: round", "id: not-the-round").replace("steps.round.outputs.wrapper_ref", "inputs.wrapper_ref").replace("steps.round.outputs.core_ref", "inputs.core_ref")
+    try:
+        check(old)
+    except AssertionError:
+        return
+    raise AssertionError("a workflow with no step `round` was accepted")

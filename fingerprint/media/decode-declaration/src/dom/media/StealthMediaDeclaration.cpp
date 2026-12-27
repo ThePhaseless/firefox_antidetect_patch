@@ -25,14 +25,9 @@
 
 namespace mozilla {
 
-// Both tables are NEWLINE separated, and that is not a style choice. The
-// separator used to be a comma, which is also what a multi-codec type carries
-// inside its own value, so `codecs="avc1.42E01E, mp4a.40.2"` was split into two
-// fragments and matched nothing. The format could not express the commonest
-// shape in the wild. Found 2026-08-08 by measuring a 62-type corpus, where it
-// was the last divergence left after the table was filled - and it survived
-// being ADDED to the table, which is what pointed at the parser rather than the
-// data. Nothing in these fields can contain a newline.
+// Both tables are NEWLINE separated: a multi-codec type carries commas inside
+// its own value (`codecs="avc1.42E01E, mp4a.40.2"`), and nothing in these
+// fields can contain a newline.
 
 namespace {
 
@@ -294,7 +289,7 @@ bool StealthPowerEfficientFor(bool aDeclaredHardware, uint32_t aWidth,
 namespace mozilla::dom {
 
 // The declared decodingInfo answer is logged under MediaCapabilities' own
-// module, as the hook in MediaCapabilities::CreateNonWebRTCDecodingInfo used to.
+// module.
 static LazyLogModule sStealthMediaCapabilitiesLog("MediaCapabilities");
 
 Maybe<MediaCapabilitiesDecodingInfo> StealthDeclaredDecodingInfoFor(
@@ -359,6 +354,14 @@ Maybe<MediaCapabilitiesDecodingInfo> StealthDeclaredDecodingInfoFor(
   info.mSmooth = smooth;
   info.mPowerEfficient = powerEfficient;
   return Some(std::move(info));
+}
+
+void StealthDeclarePowerEfficient(
+    const MediaDecodingConfiguration& aConfiguration, bool& aPowerEfficient) {
+  if (const Maybe<MediaCapabilitiesDecodingInfo> declared =
+          StealthDeclaredDecodingInfoFor(aConfiguration)) {
+    aPowerEfficient = declared->mPowerEfficient;
+  }
 }
 
 }  // namespace mozilla::dom

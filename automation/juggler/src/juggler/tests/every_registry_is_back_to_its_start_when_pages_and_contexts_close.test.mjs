@@ -127,6 +127,12 @@ function chainTo(roots, isWanted) {
 
 // ---- the scenario ----------------------------------------------------------------------------------------------
 
+// The road of a proxy of a context, as the command carries it: the forms all accepted, IPv4 and no IPv6, no UDP.
+const PROXY_ROAD = {
+  forms: { name: 'accepted', address: 'accepted', port_80: 'accepted' },
+  exit: { v4: true, v6: null, udp: 'none' },
+};
+
 const run = { pages: [], muxes: [], disposedTargets: new Set(), error: undefined };
 
 async function scenario() {
@@ -138,7 +144,7 @@ async function scenario() {
     const context = registry.createBrowserContext(false);
     // Two of the three contexts have a proxy of their own (GoneContexts keeps exactly those).
     if (i < 2)
-      context.setProxy({ type: 'socks', host: `proxy${i}.example.test`, port: 1080, bypass: [] });
+      context.setProxy({ type: 'socks', host: `proxy${i}.example.test`, port: 1080, bypass: [], road: PROXY_ROAD });
     // EXTRA: puts the context's sharedData key in place, so that the key's removal at destroy is an assertion (S1 #26).
     await context.setInitScripts([`// context ${i}`]);
 
@@ -245,8 +251,10 @@ function networkReach() {
     for (const nr of page.pageNetwork._interceptedRequests.values())
       held.push(`${pageOf(page.pageNetwork)} request ${nr.requestId}`);
     for (const [requestId, response] of page.pageNetwork._responseStorage._responses) {
-      if (response.body && response.body.length)
-        bodies.push(`${pageOf(page.pageNetwork)} request ${requestId} (${response.body.length} chars)`);
+      // An entry holds the length of its body on disk (`size`); before the bodies went to disk it held the string itself.
+      const held = response.size || (response.body && response.body.length);
+      if (held)
+        bodies.push(`${pageOf(page.pageNetwork)} request ${requestId} (${held} bytes)`);
     }
   }
   // The roots that outlive a page: the observer's two maps, then everything else a registry or a service of the
@@ -263,7 +271,7 @@ function networkReach() {
   const pageNetworks = new Set(run.pages.map(p => p.pageNetwork));
   const heldRequests = new Set(run.pages.flatMap(p => [...p.pageNetwork._interceptedRequests.values()]));
   const storagesWithBodies = new Set(run.pages.map(p => p.pageNetwork._responseStorage)
-      .filter(storage => [...storage._responses.values()].some(response => response.body && response.body.length)));
+      .filter(storage => [...storage._responses.values()].some(response => response.size || (response.body && response.body.length))));
   return {
     networks: networks.map(pageOf),
     networksChain: chain(object => pageNetworks.has(object)),
@@ -354,4 +362,12 @@ test('extra: a command routed to the main root, arriving after dispose, does not
   scenarioReached('afterLate');
   assert.equal(run.afterLate['CM._endpoints'].size, run.start['CM._endpoints'].size,
       `endpoints after a late updateViewportSize on a disposed page: [${run.afterLate['CM._endpoints'].left.join(', ')}]`);
+});
+
+test('the name of an <iframe> said by its embedder is kept until its browsing context is discarded', () => {
+  registry.onFrameNamed(4242, 'pay');
+  registry.onFrameNamed(4242, 'renamed');
+  assert.equal(registry._frameNames.get(4242), 'renamed');
+  world.Services.obs.notifyObservers({ id: 4242, browserId: 999 }, 'browsing-context-discarded');
+  assert.equal(registry._frameNames.has(4242), false);
 });

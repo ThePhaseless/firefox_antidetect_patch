@@ -16,10 +16,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import gtest_list  # noqa: E402
 
-DEST = "gfx/idwr"
+DEST = "gfx/shut"
 SHA = "a" * 64
 COMMIT = "b" * 40
-NOT_VERIFIED = "gfx/idwr not verified: no closed source given"
+NOT_VERIFIED = "gfx/shut not verified: no closed source given"
 WINDOWS_TEST = "#ifdef XP_WIN\nTEST(Idwr, One) {}\n#endif\n"
 
 
@@ -30,20 +30,20 @@ def row(suite, windows_only=False, linux_only=False):
 def make_series(tmp_path, rows):
     """A series of one folder that holds only a CLOSED.json with `rows` as its pinned suites, and no src/."""
     root = tmp_path / "series"
-    folder = root / "gfx" / "idwr"
+    folder = root / "gfx" / "shut"
     folder.mkdir(parents=True)
-    (folder / "CLOSED.json").write_text(json.dumps({"dest": DEST, "repo": "oss-invisible/DWriteCore", "path": "firefox/gfx/idwr", "commit": COMMIT,
+    (folder / "CLOSED.json").write_text(json.dumps({"dest": DEST, "repo": "oss-invisible/DWriteCore", "path": "firefox/gfx/shut", "commit": COMMIT,
                                                     "tree_sha256": SHA, "gtest_suites": rows}), encoding="utf-8")
-    (root / "SERIES").write_text("gfx/idwr\n", encoding="utf-8")
+    (root / "SERIES").write_text("gfx/shut\n", encoding="utf-8")
     (root / "tools").mkdir()
     return root
 
 
 def make_checkout(tmp_path, text):
     """The directory of the private repository that holds the closed files: one test file."""
-    directory = tmp_path / "private" / "firefox" / "gfx" / "idwr"
+    directory = tmp_path / "private" / "firefox" / "gfx" / "shut"
     directory.mkdir(parents=True)
-    (directory / "TestIdwr.cpp").write_text(text, encoding="utf-8")
+    (directory / "TestShut.cpp").write_text(text, encoding="utf-8")
     return directory
 
 
@@ -69,10 +69,10 @@ def test_with_the_directory_a_hand_edited_row_is_red_and_the_pinned_rows_are_gre
     capsys.readouterr()
     assert gtest_list.problems(root, closed_dirs={DEST: directory}) == []
     assert capsys.readouterr().out == "", "a directory that was given is verified, so the line is not printed"
-    (root / "gfx" / "idwr" / "CLOSED.json").write_text(json.dumps({
-        "dest": DEST, "repo": "oss-invisible/DWriteCore", "path": "firefox/gfx/idwr", "commit": COMMIT, "tree_sha256": SHA,
+    (root / "gfx" / "shut" / "CLOSED.json").write_text(json.dumps({
+        "dest": DEST, "repo": "oss-invisible/DWriteCore", "path": "firefox/gfx/shut", "commit": COMMIT, "tree_sha256": SHA,
         "gtest_suites": [row("Idwr")]}), encoding="utf-8")
     gtest_list.write(root)
     found = gtest_list.problems(root, closed_dirs={DEST: directory})
     assert len(found) == 1, found
-    assert "Idwr" in found[0] and "gfx/idwr/CLOSED.json" in found[0] and "pinned both platforms, files windows only" in found[0], found
+    assert "Idwr" in found[0] and "gfx/shut/CLOSED.json" in found[0] and "pinned both platforms, files windows only" in found[0], found

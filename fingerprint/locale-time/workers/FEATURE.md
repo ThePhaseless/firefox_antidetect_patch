@@ -1,36 +1,43 @@
 # fingerprint/locale-time/workers
 
 Category: other, spoof
-Prefs: none read directly (the session's prefs are read by intl/locale/StealthSessionPrefs.h, not in this folder)
-Test: wrapper tests/test_context_locale_e2e.py::test_a_context_locale_reaches_navigator_intl_and_the_header (dedicated, shared and service workers of a context whose language differs from the launch one); to write in the wrapper: test_an_audio_worklet_of_a_context_speaks_its_language_and_zone, test_a_running_worker_follows_a_language_set_after_its_birth, test_a_worker_with_its_own_language_ignores_the_accept_languages_pref, test_a_service_worker_of_a_context_with_its_own_zone_has_it. Browser test dom/base/test/browser_stealth_language_workers.js (dedicated, nested, shared; no workflow of the series runs it).
+Prefs: `stealthfox.language.containers`, `stealthfox.timezone.containers`
+Test: wrapper `tests/test_context_locale_e2e.py`, `tests/test_a_change_of_the_language_in_the_persona_file_is_one_languagechange_in_a_window_and_a_dedicated_worker_e2e.py`, `tests/test_a_change_of_the_persona_file_reaches_a_service_worker_and_a_dedicated_worker_e2e.py`, `tests/test_the_zone_follows_the_exit_against_retail_e2e.py`; gtest `StealthContainerTimezone.*`
 
 ## What it does
 
-A worker (dedicated, shared, service) and a worklet speak the language and keep the time of the context that created them, not those of the process: the same navigator.languages, Intl locale and zone as the window of that context. The language and the zone are carried from the creating context to the worker's `WorkerLoadInfo` (a service worker has no owner document: the language and zone its context's pages agree on are written into its `RemoteWorkerData` before each spawn), and the worker's realm is born with them. A worker that follows its owner's language ignores the process-wide `intl.accept_languages` broadcast, exactly as the owner's `Navigator::GetLanguages` does.
+A dedicated, shared or service worker and a worklet speak the language and keep the time of the context that created them, not those of the process: the same `navigator.languages`, Intl locale and zone as the window of that context. The value is the context's own; when the creator carries none it is the entry of the container in the two prefs, then the session's (`intl/locale/StealthSessionPrefs.h`). A worker that declares a language ignores the process-wide `intl.accept_languages` broadcast, as `Navigator::GetLanguages` does in a window. A change of the value reaches a running worker: one `languagechange` for a new list, none for a new zone.
 
 ## Hooks in Mozilla files
 
-Every hook is one line with the marker `// STEALTH-HOOK(fingerprint/locale-time/workers)`.
-
-- `dom/serviceworkers/ServiceWorkerPrivate.cpp`: include of `StealthServiceWorkerDeclaration.h` in our block after Mozilla's includes; anchor `StealthWorkerDeclaration(mInfo->Principal(), mRemoteWorkerData);` right after the statement that fills `registrationDescriptor` in `RefreshRemoteWorkerData` (last statement of the function, G30). It passes the two private fields it needs (G14).
-- `dom/serviceworkers/moz.build`: `UNIFIED_SOURCES += ["StealthServiceWorkerDeclaration.cpp"]` after the closing bracket.
-- `dom/workers/WorkerPrivate.cpp`: include of `StealthWorkerDeclaration.h` in our block; anchor `StealthDeclareWorkerLanguageAndZone(mLoadInfo);` right after `AssertIsOnMainThread();` in the no-parent branch of the constructor body (G23: a constructor hook stays in the body); wrap-expression `JS::SetRealmLocaleOverride(realm, StealthWorkerRealmLocale(aLanguageOverride.get()));` in `UpdateLanguageOverrideInternal` (Mozilla's line, with its argument wrapped); guard `if (StealthWorkerFollowsOwnerLanguage(this)) return;` at the top of `UpdateLanguagesInternal`.
-- `dom/worklet/WorkletGlobalScope.cpp`: include of `StealthWorkletDeclaration.h` in our block; anchor `StealthDeclareWorkletRealm(this, options);` after Mozilla's two resistFingerprinting branches in `CreateRealmOptions`.
-- `dom/worklet/WorkletImpl.cpp`: include of `StealthWorkletDeclaration.h` in our block; anchor `StealthWorkletAccess::Declare(this, aWindow);` as the last statement of the `WorkletLoadInfo` constructor, after `mOuterWindowID` is set.
-- `dom/worklet/WorkletImpl.h`: our block with `#include "nsString.h"`; `friend struct StealthWorkletAccess;` after the explicit constructor; one member `std::pair<nsCString, nsString> mStealthDeclared;` (language first, zone second) after `mOuterWindowID`. No public accessor.
-- `dom/base/test/browser.toml`: the entry of `browser_stealth_language_workers.js`, marker on the entry line.
+- `dom/workers/WorkerPrivate.cpp`: the constructor, in the branch with no parent, declares language and zone in the load info, in the body so that the order of construction does not change; `UpdateLanguageOverrideInternal` opens a scope that says `languagechange` once, and hands the realm the primary language tag; `UpdateLanguagesInternal` returns early for a worker that declares a language.
+- `dom/workers/RuntimeService.cpp` and `.h`, `dom/workers/moz.build`: each process registers one callback on the two prefs at `Init` and removes it at `Cleanup`, because a service worker is no worker of any window and `BrowsingContext::DidSet` does not reach it. The friend line gives it the list of workers.
+- `dom/serviceworkers/ServiceWorkerPrivate.cpp` and `moz.build`: `RefreshRemoteWorkerData` writes into the data of a spawn the language and zone that the pages of the context agree on, because a service worker has no owner document.
+- `dom/worklet/WorkletImpl.cpp` and `.h`, `dom/worklet/WorkletGlobalScope.cpp`: the values are read on the main thread when the worklet is created, kept in one member, never changed, and put on the realm options. A worklet would otherwise take the process's zone and a locale that nothing set.
+- `dom/base/test/gtest/moz.build`: the gtests.
 
 ## Our files
 
-- `dom/workers/StealthWorkerDeclaration.h` (header only): `StealthDeclareWorkerLanguageAndZone(WorkerLoadInfo&)`, `StealthWorkerRealmLocale(const char*)` (an object that holds the primary language tag and converts to `const char*`; the temporary lives to the end of the `SetRealmLocaleOverride` statement), `StealthWorkerFollowsOwnerLanguage(const WorkerPrivate*)` (reads the public `GetLanguageOverride()`).
-- `dom/serviceworkers/StealthServiceWorkerDeclaration.{h,cpp}`: `StealthWorkerDeclaration(nsIPrincipal*, RemoteWorkerData&)`, which scans the browsing context groups of the principal's user context and writes the language and zone its top-level pages agree on (empty when none or when they disagree). The two files take a name that is unique in the tree (G19): another header, `dom/workers/StealthWorkerDeclaration.h`, kept its name.
-- `dom/worklet/StealthWorkletDeclaration.h` (header only, no line in moz.build): `StealthWorkletAccess` (friend of `WorkletLoadInfo`: `Declare`, `Language`, `Timezone`) and `StealthDeclareWorkletRealm(const WorkletGlobalScope*, JS::RealmOptions&)`. It includes `nsPIDOMWindowInlines.h` itself: `GetBrowsingContext()` is declared inline in `nsPIDOMWindow.h` and defined in `nsPIDOMWindowInlines.h`, and without that include `WorkletImpl.cpp` links only when the unified build happens to group it with a file that includes it (151 did, 157 does not: an undefined symbol in libxul).
+- `dom/workers/StealthWorkerDeclaration.h`: the declaration at birth, the guard of the broadcast, the `languagechange` scope.
+- `dom/workers/StealthContainerTimezone.{h,cpp}`: the callback on the two container prefs and the one updater of the running service workers.
+- `dom/serviceworkers/StealthServiceWorkerDeclaration.{h,cpp}`: the language and zone of a spawn.
+- `dom/worklet/StealthWorkletDeclaration.h`: access to `WorkletLoadInfo` and the realm options. It includes `nsPIDOMWindowInlines.h` itself, or `WorkletImpl.cpp` links only when the unified build groups it with a file that does.
 
-## Why these decisions
+## Tests of the hooks
 
-- Constructors (WorkerPrivate, WorkletLoadInfo): the hook stays in the body (G23), not in the initialization list, because the order of construction would change.
-- B165, B334, B346: the realm arguments are never empty literals. Language: the worker would speak the machine's locale while its page speaks the declared one, in all of Intl and in toLocaleString (B165). Zone: the worker would take the PROCESS's zone, the `TZ` the core puts in the environment, which is right only where `TZ` is; on Windows the C runtime and ICU read `TZ` differently and no value satisfies both, so America/Phoenix would give the machine's zone in a Worker (B334), and a second context with a zone of its own would give the session's (B346). A worklet's realm would get only resistFingerprinting's values: it would take the process's zone and a default locale nobody set (WorkletThread, "FIXME: JS_SetDefaultLocale"), so Intl in an AudioWorklet would answer en-US whatever the session declares.
-- The values of a worklet are read on the main thread when the worklet is created and never modified: any thread may read them.
-- `dom/workers/WorkerLoadInfo.h` carries three fields (`mLanguageOverrideLocale`, `mLanguageOverride`, `mTimezoneOverride`) that also reach service workers from the context of the registration (`RefreshRemoteWorkerData`); `WorkerPrivate`'s constructor fills empty ones with the session's (`intl/locale/StealthSessionPrefs.h`).
-- Cost: `StealthWorkerDeclaration` walks every `BrowsingContextGroup` on each `RefreshRemoteWorkerData` (each service-worker spawn). Main thread only.
-- UpdateLanguagesInternal ignores `intl.accept_languages` for workers that follow an owner's LanguageOverride.
+- Constructor, guard, service worker spawn data, worklet: `test_context_locale_e2e.py`.
+- `languagechange` scope and realm tag: the two persona file tests.
+- Registration of the callback: `test_the_zone_follows_the_exit_against_retail_e2e.py::test_after_the_change_every_surface_says_the_zone_of_the_new_exit`.
+
+## Limits
+
+- No test turns red without the removal of the callback at `Cleanup`, which only runs at shutdown.
+- A service worker spawn also resolves its values from the container prefs, so no test separates the spawn data from that fallback.
+- A spawn walks every browsing context group, on the main thread.
+
+## Shape
+
+chosen: hooks=21 files=10 removed=1 conflicts=0; drop the declaration of the service worker and read the container map in its process: hooks=18 files=8 removed=1 conflicts=0; why the value travels with the birth of the worker, while the container map reaches the process on another channel, with no order between the two.
+
+The other shape would remove StealthServiceWorkerDeclaration, its hook in ServiceWorkerPrivate::RefreshRemoteWorkerData and its line of dom/serviceworkers/moz.build.
+RemoteWorkerData is sent over PBackground (PRemoteWorkerService), and the map is a preference, updated over PContent.

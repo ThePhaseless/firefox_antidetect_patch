@@ -45,3 +45,10 @@ it does not carry firefox.exe's version.
     resource itself.
 - `toolkit/xre/dllservices/moz.build`: `UNIFIED_SOURCES += ["StealthOwnBinaries.cpp"]`, after the closing `]` of the list.
 - `toolkit/xre/dllservices/tests/gtest/moz.build`: `UNIFIED_SOURCES += ["TestStealthOwnBinaries.cpp"]`, after the closing `]`.
+
+## Shape
+
+chosen: hooks=4 files=3 removed=1 conflicts=0; the whole lookup expression wrapped in a lambda of ours: hooks=5 files=3 removed=2 conflicts=0; why the same skip would cost one more hook and rewrite a second line of Mozilla.
+
+The other shape, in `ModuleRecord::GetVersionAndVendorInfo` (`toolkit/xre/dllservices/UntrustedModulesData.cpp`), hands our function a lambda holding the `GetBinaryOrgName` call and needs a marked line to open it and another to close it; it needs no forwarding object and skips the same lookups.
+The callee itself cannot be guarded instead: `GetBinaryOrgName` of the DLL services also serves `ExternalAgentBackend`, whose answer would change.

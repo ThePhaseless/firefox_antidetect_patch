@@ -120,43 +120,21 @@ test('the stack filter skips the prefix the build installs under', () => {
   assert.equal(literal[1], PREFIX);
 });
 
-test('a juggler name in WebIDL stays behind ChromeOnly', () => {
-  // One WebIDL member carries the name: `jugglerEventId` in the dictionary
-  // SynthesizeMouseEventData. A dictionary has no constructor and no
-  // enumeration surface, so the only way a page could read the name is by
-  // passing an object with a getter to a method that accepts the dictionary -
-  // and those methods are ChromeOnly. That annotation is the whole guard, so
-  // losing it makes the literal string probeable from a page. The name itself
-  // would be better gone (next engine release); until then this fails if the
-  // annotation does.
+// WebIDL with its comments removed: prose may name Juggler, a declaration may not.
+const declarations = text => text.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+
+test('no WebIDL declaration carries a juggler name', () => {
+  // A dictionary member is readable from a page by passing a method an object
+  // with a getter, so a juggler name in WebIDL is one guard away from a page.
+  // Juggler hands what it has to say to the engine through C++ scopes, so none
+  // is needed.
   const dir = path.join(TREE, 'dom/webidl');
-  const named = [];
-  for (const f of fs.readdirSync(dir).filter(n => n.endsWith('.webidl'))) {
-    const text = fs.readFileSync(path.join(dir, f), 'utf8');
-    if (!/juggler/i.test(text))
-      continue;
-    // The dictionaries that declare a juggler-named member.
-    for (const m of text.matchAll(/dictionary\s+(\w+)[^{]*\{([\s\S]*?)\n\};/g)) {
-      if (/\bjuggler\w*\s*(=|;)/i.test(m[2]))
-        named.push({ file: f, dict: m[1], text });
-    }
-  }
-  assert.ok(named.length, 'no juggler-named WebIDL member found: the scan is not reading the tree');
-  const unguarded = [];
-  for (const { file, dict, text } of named) {
-    const lines = text.split('\n');
-    lines.forEach((line, i) => {
-      // A method taking the dictionary as a parameter type. Declarations only:
-      // a doc comment naming the dictionary is prose, not a surface.
-      if (!new RegExp(`\\b${dict}\\b`).test(line) || /^\s*dictionary\s/.test(line)
-          || /^\s*(\*|\/\/|\/\*)/.test(line))
-        return;
-      const before = lines.slice(Math.max(0, i - 10), i + 1).join('\n');
-      if (!/\[[^\]]*ChromeOnly[^\]]*\]/.test(before))
-        unguarded.push(`${file}:${i + 1}: ${line.trim()}`);
-    });
-  }
-  assert.deepEqual(unguarded, []);
+  const files = fs.readdirSync(dir).filter(n => n.endsWith('.webidl'));
+  assert.ok(files.length >= 500, `only ${files.length} WebIDL files: the scan is not reading the tree`);
+  const named = files.filter(f => /juggler/i.test(declarations(fs.readFileSync(path.join(dir, f), 'utf8'))));
+  assert.deepEqual(named, []);
+  assert.match(declarations('dictionary D {\n  unsigned long long jugglerEventId = 0;\n};'), /juggler/i);
+  assert.doesNotMatch(declarations('// Juggler\n/* juggler */'), /juggler/i);
 });
 
 test('the test fails on the layout it replaces', () => {

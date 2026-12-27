@@ -124,7 +124,7 @@ test('the viewport of a frame is the inner size of its window', () => {
 
 test('the agent registers the commands the mux routes to it', () => {
   const source = fs.readFileSync(path.join(ROOT, 'content/PageAgent.js'), 'utf8');
-  for (const name of ['frameBoxTransform', 'frameViewport', 'frameName'])
+  for (const name of ['frameBoxTransform', 'frameViewport'])
     assert.ok(source.includes(`${name}: this._${name}.bind(this)`), name);
 });
 

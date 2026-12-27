@@ -12,10 +12,11 @@
   "function": "Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(",
   "kind": "add",
   "form": "anchor",
-  "line": "  StealthSetJugglerId(mouseOrPointerEvent, aMouseEventData.mJugglerEventId);  // STEALTH-HOOK(automation/input)",
-  "test": "wrapper:tests/test_a_pointer_event_is_handled_before_the_call_returns_e2e.py::test_each_pointer_call_answers_after_the_page_handled_its_event",
+  "line": "  StealthSetJugglerId(mouseOrPointerEvent);  // STEALTH-HOOK(automation/input)",
+  "test": "wrapper:tests/test_a_mouse_has_no_pressure_as_a_real_mouse_e2e.py::test_the_events_of_a_click_and_of_a_drag_carry_the_pressure_of_a_real_mouse",
   "anchor": "mouseOrPointerEvent.mButton = aMouseEventData.mButton;",
-  "why": "the id of the synthesized event belongs on the event Mozilla has just begun to fill (mouseOrPointerEvent); it does not exist at the top of SynthesizeMouseEvent, so no guard or wrap there can reach it"
+  "why": "The id declared by the door has to be on the event Mozilla builds as a local of SynthesizeMouseEvent, before it is dispatched. No condition of Mozilla changes (not a guard), and a wrap would have to take the place of the construction of the event or of one of its field values.",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51533890021"
  },
  {
   "file": "dom/base/nsContentUtils.cpp",
@@ -49,7 +50,7 @@
   "kind": "add",
   "form": "anchor",
   "line": "  StealthDragGestureBegin(mGestureDownFromJuggler, aMouseDownOrTouchDragEvent);  // STEALTH-HOOK(automation/input)",
-  "test": "gtest:StealthDragGesture.ThePressOfJugglerDecidesWhichMovesContinueTheGesture",
+  "test": "wrapper:tests/test_a_mouse_has_no_pressure_as_a_real_mouse_e2e.py::test_the_events_of_a_click_and_of_a_drag_carry_the_pressure_of_a_real_mouse",
   "anchor": "mGestureDownButton = aMouseDownOrTouchDragEvent.mButton;",
   "why": "a notice at the top would also run when the early return on a null mWidget leaves without starting a gesture, and would overwrite the flag of a gesture already being tracked; the flag belongs with the gesture fields set after that return"
  },
@@ -59,7 +60,7 @@
   "kind": "add",
   "form": "anchor",
   "line": "  if (StealthSkipDragGesture(mGestureDownFromJuggler, aMouseOrTouchOrPointerEvent)) return;  // STEALTH-HOOK(automation/input)",
-  "test": "gtest:StealthDragGesture.ThePressOfJugglerDecidesWhichMovesContinueTheGesture",
+  "test": "wrapper:tests/test_a_mouse_has_no_pressure_as_a_real_mouse_e2e.py::test_a_move_of_the_system_mouse_does_not_turn_a_press_of_the_driver_into_a_drag",
   "anchor": "if (!IsTrackingDragGesture()) { return; }",
   "why": "the decision applies only while a gesture is tracked: a guard at the top would decide before the IsTrackingDragGesture check, and the return comes from the middle of the function"
  },
@@ -69,7 +70,7 @@
   "kind": "add",
   "form": "member",
   "line": "  bool mGestureDownFromJuggler = false;  // STEALTH-HOOK(automation/input)",
-  "test": "gtest:StealthDragGesture.ThePressOfJugglerDecidesWhichMovesContinueTheGesture"
+  "test": "wrapper:tests/test_a_mouse_has_no_pressure_as_a_real_mouse_e2e.py::test_a_move_of_the_system_mouse_does_not_turn_a_press_of_the_driver_into_a_drag"
  },
  {
   "file": "dom/interfaces/base/nsIDOMWindowUtils.idl",
@@ -84,24 +85,32 @@
   "function": "interface nsIDOMWindowUtils : nsISupports {",
   "kind": "add",
   "form": "member",
-  "line": "  boolean jugglerRollupForWheel(in float aX, in float aY);  // STEALTH-HOOK(automation/input)",
-  "test": "gtest:StealthJugglerRollup.AWheelOutsideIsConsumedAndRollsNothingUpWhenThePopupDoesNotRollUpOnIt"
+  "line": "  boolean jugglerSendWheelEvent(in Element aBrowser, in float aX, in float aY, in double aDeltaX, in double aDeltaY, in double aDeltaZ, in unsigned long aDeltaMode, in long aModifiers, in long aLineOrPageDeltaX, in long aLineOrPageDeltaY, in unsigned long aOptions, [optional] in nsISynthesizedEventCallback aCallback, [optional] in double aBirthMs);  // STEALTH-HOOK(automation/input)",
+  "test": "node:juggler/tests/the_point_of_an_input_event_is_made_by_the_door_from_the_parents_matrix.test.mjs#a wheel is given the page's point times the zoom and the browser element, and answers when the page has it"
  },
  {
   "file": "dom/interfaces/base/nsIDOMWindowUtils.idl",
   "function": "interface nsIDOMWindowUtils : nsISupports {",
   "kind": "add",
   "form": "member",
-  "line": "  [can_run_script] unsigned long jugglerSendMouseEvent(in AString aType, in float aX, in float aY, in long aButton, in long aClickCount, in long aModifiers, in boolean aIgnoreRootScrollFrame, in float aPressure, in unsigned short aInputSourceArg, in boolean aIsDOMEventSynthesized, in boolean aIsWidgetEventSynthesized, in long aButtons, in unsigned long aIdentifier, in double aLatency);  // STEALTH-HOOK(automation/input)",
-  "test": "wrapper:tests/test_a_pointer_event_is_handled_before_the_call_returns_e2e.py::test_each_pointer_call_answers_after_the_page_handled_its_event"
+  "line": "  double jugglerKeyBirth(in double aBirthMs);  // STEALTH-HOOK(automation/input)",
+  "test": "node:juggler/tests/a_key_is_born_in_the_parent_right_before_it_is_sent.test.mjs#a key and a text: the root, then the birth at the door of the window, then the send with what the door answered"
  },
  {
   "file": "dom/interfaces/base/nsIDOMWindowUtils.idl",
   "function": "interface nsIDOMWindowUtils : nsISupports {",
   "kind": "add",
   "form": "member",
-  "line": "  [can_run_script] unsigned long jugglerSendDragEvent(in AString aType, in float aX, in float aY, in long aModifiers, in long aButtons);  // STEALTH-HOOK(automation/input)",
-  "test": "node:juggler/tests/a_juggler_drag_is_one_session_owned_by_the_parent.test.mjs#the idl declares the door with an id to return, and the drag service attribute exists"
+  "line": "  [can_run_script] unsigned long jugglerSendMouseEvent(in AString aType, in Element aBrowser, in float aX, in float aY, in long aButton, in long aClickCount, in long aModifiers, in long aButtons, in double aBirthMs, [optional] in boolean aBeginsDrag);  // STEALTH-HOOK(automation/input)",
+  "test": "wrapper:tests/test_a_mouse_has_no_pressure_as_a_real_mouse_e2e.py::test_the_events_of_a_click_and_of_a_drag_carry_the_pressure_of_a_real_mouse"
+ },
+ {
+  "file": "dom/interfaces/base/nsIDOMWindowUtils.idl",
+  "function": "interface nsIDOMWindowUtils : nsISupports {",
+  "kind": "add",
+  "form": "member",
+  "line": "  [can_run_script] unsigned long jugglerSendDragEvent(in AString aType, in Element aBrowser, in float aX, in float aY, in long aModifiers, in long aButtons);  // STEALTH-HOOK(automation/input)",
+  "test": "node:juggler/tests/the_point_of_an_input_event_is_made_by_the_door_from_the_parents_matrix.test.mjs#a drag event is given the point and the browser element it is sent with"
  },
  {
   "file": "dom/ipc/CoalescedMouseData.cpp",
@@ -126,7 +135,7 @@
   "function": "UNIFIED_SOURCES += [",
   "kind": "add",
   "form": "registration",
-  "line": "UNIFIED_SOURCES += [\"TestStealthDragGesture.cpp\", \"TestStealthJugglerCoalesce.cpp\", \"TestStealthMouseEventIPC.cpp\"]  # STEALTH-HOOK(automation/input)",
+  "line": "UNIFIED_SOURCES += [\"TestStealthDragGesture.cpp\", \"TestStealthJugglerCoalesce.cpp\", \"TestStealthLastMouseMove.cpp\", \"TestStealthMouseEventIPC.cpp\"]  # STEALTH-HOOK(automation/input)",
   "test": "gtest:StealthDragGesture.ThePressOfJugglerDecidesWhichMovesContinueTheGesture",
   "quiet_anchor_why": {
    "kind": "only-place",
@@ -138,7 +147,7 @@
   "function": "UNIFIED_SOURCES += [",
   "kind": "add",
   "form": "registration",
-  "line": "UNIFIED_SOURCES += [\"TestStealthJugglerRollup.cpp\"]  # STEALTH-HOOK(automation/input)",
+  "line": "UNIFIED_SOURCES += [\"TestStealthClickCount.cpp\", \"TestStealthJugglerPoint.cpp\", \"TestStealthJugglerRollup.cpp\"]  # STEALTH-HOOK(automation/input)",
   "test": "gtest:StealthJugglerRollup.ALeftPressOutsideRollsUpWithItsPointAndTheConsumeIsHonoured",
   "quiet_anchor_why": {
    "kind": "only-place",
@@ -199,7 +208,7 @@
   "kind": "add",
   "form": "anchor",
   "line": "    if (StealthWindowsMenuNeverConsumes(ni, parentContent)) return ConsumeOutsideClicks_Never;  // STEALTH-HOOK(automation/input)",
-  "test": "wrapper:tests/test_a_press_on_an_open_select_follows_windows_rollup_e2e.py::test_a_right_press_on_the_anchor_of_an_open_select_closes_it_and_opens_the_context_menu",
+  "test": "wrapper:tests/test_mouse_events_keep_their_values_e2e.py::test_the_events_of_the_page_and_of_an_iframe_of_its_process_keep_their_order_and_values",
   "anchor": "the `if (ni->Equals(nsGkAtoms::menulist, kNameSpaceID_XUL)) { return ConsumeOutsideClicks_True; }` block of ConsumeOutsideClicks, right before Mozilla's `#if defined(XP_WIN)` block",
   "why": "it must run after Mozilla's earlier returns (the consumeoutsideclicks attribute and the menulist parent) and before the XP_WIN block, and it reads the function's locals ni and parentContent, which exist only at this point; a guard at the head cannot see them and no expression of Mozilla's can be wrapped for it"
  },
@@ -288,14 +297,5 @@
   "line": "           StealthReadJugglerEventId(aReader, aResult, ReadParam(aReader, &aResult->mInputSource));  // STEALTH-HOOK(automation/input)",
   "removed": "           ReadParam(aReader, &aResult->mInputSource);",
   "test": "gtest:StealthMouseEventIPC.TheIdSurvivesTheMessage"
- },
- {
-  "file": "xpcom/reflect/xptinfo/xptinfo.h",
-  "function": "static_assert(sizeof(nsXPTMethodInfo) == 8, \"wrong size\");",
-  "kind": "rewrite",
-  "form": "declared-value",
-  "line": "#  define PARAM_BUFFER_COUNT 15  // STEALTH-HOOK(automation/input)",
-  "removed": "#  define PARAM_BUFFER_COUNT 14",
-  "test": "wrapper:tests/test_a_pointer_event_is_handled_before_the_call_returns_e2e.py::test_each_pointer_call_answers_after_the_page_handled_its_event"
  }
 ]

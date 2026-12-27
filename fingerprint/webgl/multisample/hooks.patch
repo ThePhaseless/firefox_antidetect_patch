@@ -1,5 +1,74 @@
+diff --git a/dom/canvas/WebGLContextState.cpp b/dom/canvas/WebGLContextState.cpp
+index d5af369bb0115c32b0b1c9d39d8066e2a088b405..16420b3d708f41d54a0a959032b28ebece2737b9 100644
+--- a/dom/canvas/WebGLContextState.cpp
++++ b/dom/canvas/WebGLContextState.cpp
+@@ -19,6 +19,7 @@
+ #include "mozilla/Preferences.h"
+ #include "nsString.h"
+ 
++#include "StealthGLSampleCounts.h"  // STEALTH-HOOK(fingerprint/webgl/multisample)
+ namespace mozilla {
+ 
+ void WebGLContext::SetEnabled(const GLenum cap, const Maybe<GLuint> i,
+@@ -274,7 +275,7 @@ Maybe<double> WebGLContext::GetParameter(const GLenum pname) {
+         if (!fb->IsCheckFramebufferStatusComplete()) return Some(0);
+ 
+         DoBindFB(fb, LOCAL_GL_FRAMEBUFFER);
+-        return Some(gl->GetIntAs<uint32_t>(LOCAL_GL_SAMPLES));
++        return Some(StealthDeclaredFramebufferSamples(mBoundDrawFramebuffer->Attachments(), gl->GetIntAs<uint32_t>(LOCAL_GL_SAMPLES)));  // STEALTH-HOOK(fingerprint/webgl/multisample)
+       }();
+       if (samples && pname == LOCAL_GL_SAMPLE_BUFFERS) {
+         samples = Some(uint32_t(bool(samples.value())));
+diff --git a/dom/canvas/WebGLFormats.h b/dom/canvas/WebGLFormats.h
+index 2228852ce4b3110b439d138c83b7513588e24ed0..c24095de4a298c6bad941b862d09c32e3f5cb7db 100644
+--- a/dom/canvas/WebGLFormats.h
++++ b/dom/canvas/WebGLFormats.h
+@@ -11,6 +11,7 @@
+ 
+ #include "WebGLTypes.h"
+ 
++#include "StealthGLSampleCounts.h"  // STEALTH-HOOK(fingerprint/webgl/multisample)
+ namespace mozilla::webgl {
+ 
+ using EffectiveFormatValueT = uint8_t;
+@@ -387,6 +388,7 @@ struct FormatUsageInfo {
+ 
+  public:
+   uint32_t MaxSamples(gl::GLContext& gl) const {
++    if (const auto declared = StealthDeclaredMaxSamples(maxSamplesKnown, format->sizedFormat)) return *declared;  // STEALTH-HOOK(fingerprint/webgl/multisample)
+     if (!maxSamplesKnown) {
+       ResolveMaxSamples(gl);
+     }
+diff --git a/dom/canvas/WebGLRenderbuffer.cpp b/dom/canvas/WebGLRenderbuffer.cpp
+index 3f7d3e9ef874998cd64e3a2d1f748766c633375e..ef0ed60a6168d57508f2cf0d2f1e74f244f2351d 100644
+--- a/dom/canvas/WebGLRenderbuffer.cpp
++++ b/dom/canvas/WebGLRenderbuffer.cpp
+@@ -12,6 +12,7 @@
+ #include "WebGLTexture.h"
+ #include "mozilla/dom/WebGLRenderingContextBinding.h"
+ 
++#include "StealthGLSampleCounts.h"  // STEALTH-HOOK(fingerprint/webgl/multisample)
+ namespace mozilla {
+ 
+ static GLenum DepthFormatForDepthStencilEmu(gl::GLContext* gl) {
+@@ -91,6 +92,7 @@ static GLenum DoRenderbufferStorageMaybeMultisample(gl::GLContext* gl,
+       break;
+   }
+ 
++  samples = StealthPhysicalRenderbufferSamples(gl, internalFormat, samples);  // STEALTH-HOOK(fingerprint/webgl/multisample)
+   gl::GLContext::LocalErrorScope errorScope(*gl);
+ 
+   if (samples > 0) {
+@@ -211,6 +213,7 @@ void WebGLRenderbuffer::DoFramebufferRenderbuffer(
+ }
+ 
+ GLint WebGLRenderbuffer::GetRenderbufferParameter(RBParam pname) const {
++  if (GLint rv; StealthDeclaredRenderbufferSamples(pname.get(), mImageInfo.mSamples, &rv)) return rv;  // STEALTH-HOOK(fingerprint/webgl/multisample)
+   gl::GLContext* gl = mContext->gl;
+ 
+   switch (pname.get()) {
 diff --git a/gfx/gl/GLContext.cpp b/gfx/gl/GLContext.cpp
-index d6c5caf5691f63252ce75c69a091c18351a330a9..4d662fb2a4f59bbfc9566f2283be6d1febbd18b8 100644
+index d6c5caf5691f63252ce75c69a091c18351a330a9..409baef97215452f88aeecdfe2a712d295cebe0d 100644
 --- a/gfx/gl/GLContext.cpp
 +++ b/gfx/gl/GLContext.cpp
 @@ -55,6 +55,8 @@
@@ -11,55 +80,63 @@ index d6c5caf5691f63252ce75c69a091c18351a330a9..4d662fb2a4f59bbfc9566f2283be6d1f
  namespace mozilla {
  namespace gl {
  
-@@ -759,6 +761,7 @@ bool GLContext::InitImpl() {
-   }
- 
-   InitFeatures();
-+  StealthNoteReportedMultisample(this, mStealthReportedMultisample);  // STEALTH-HOOK(fingerprint/webgl/multisample)
- 
-   ////
- 
-@@ -794,6 +797,7 @@ bool GLContext::InitImpl() {
+@@ -794,6 +796,7 @@ bool GLContext::InitImpl() {
        MarkUnsupported(GLFeature::invalidate_framebuffer);
      }
    }
-+  StealthRestoreMultisample(mAvailableFeatures, mStealthReportedMultisample);  // STEALTH-HOOK(fingerprint/webgl/multisample)
++  StealthRestoreMultisample(mAvailableFeatures, Renderer());  // STEALTH-HOOK(fingerprint/webgl/multisample)
  
    if (IsExtensionSupported(GLContext::ARB_pixel_buffer_object)) {
      MOZ_ASSERT(
 diff --git a/gfx/gl/GLContext.h b/gfx/gl/GLContext.h
-index ce29f324407ed76ca985662acf85e015b87bc688..2672042df4e91436863a0fa78b8746d64536c38a 100644
+index ce29f324407ed76ca985662acf85e015b87bc688..fa3e0b3aeec6635484a077896d78b005f9967343 100644
 --- a/gfx/gl/GLContext.h
 +++ b/gfx/gl/GLContext.h
-@@ -573,6 +573,7 @@ class GLContext : public GenericAtomicRefCounted, public SupportsWeakPtr {
+@@ -43,6 +43,7 @@
+ #include "nsString.h"
+ #include "nsTArray.h"
  
-  private:
-   std::bitset<size_t(GLFeature::EnumMax)> mAvailableFeatures;
-+  bool mStealthReportedMultisample = false;  // STEALTH-HOOK(fingerprint/webgl/multisample)
- 
-   /**
-    * Init features regarding OpenGL extension and context version and profile
++#include "StealthGLSampleCounts.h"  // STEALTH-HOOK(fingerprint/webgl/multisample)
+ template <class ElemT, class... More>
+ constexpr inline std::array<ElemT, 1 + sizeof...(More)> make_array(
+     ElemT&& arg1, More&&... more) {
+@@ -2793,6 +2794,7 @@ class GLContext : public GenericAtomicRefCounted, public SupportsWeakPtr {
+  public:
+   void fGetInternalformativ(GLenum target, GLenum internalformat, GLenum pname,
+                             GLsizei bufSize, GLint* params) {
++    if (StealthDeclaredInternalformativ(this, target, internalformat, pname, bufSize, params)) return;  // STEALTH-HOOK(fingerprint/webgl/multisample)
+     BEFORE_GL_CALL;
+     ASSERT_SYMBOL_PRESENT(fGetInternalformativ);
+     mSymbols.fGetInternalformativ(target, internalformat, pname, bufSize,
 diff --git a/gfx/gl/gtest/moz.build b/gfx/gl/gtest/moz.build
-index 83897f8de699bd4e1d547e21f6b2f94da98ac202..32b5fd1d20070ae5cb5256441ac4c80416124809 100644
+index 83897f8de699bd4e1d547e21f6b2f94da98ac202..a878b357e6e425a4492198d3aba15179a0b6bbae 100644
 --- a/gfx/gl/gtest/moz.build
 +++ b/gfx/gl/gtest/moz.build
 @@ -11,6 +11,7 @@ include("/ipc/chromium/chromium-config.mozbuild")
  UNIFIED_SOURCES += [
      "TestColorspaces.cpp",
  ]
-+UNIFIED_SOURCES += ["TestStealthGLMultisample.cpp"]  # STEALTH-HOOK(fingerprint/webgl/multisample)
++UNIFIED_SOURCES += ["TestStealthGLMultisample.cpp", "TestStealthGLSampleCounts.cpp"]  # STEALTH-HOOK(fingerprint/webgl/multisample)
  
  if CONFIG["MOZ_WIDGET_TOOLKIT"] == "gtk":
      UNIFIED_SOURCES += [
 diff --git a/gfx/gl/moz.build b/gfx/gl/moz.build
-index c041b023b749ba6e9ed4c7b30597a03f9d371382..cea4df1336d39648769d6310715cbbf24d3b49de 100644
+index c041b023b749ba6e9ed4c7b30597a03f9d371382..2e7669a421791df68e404d9791857704e552c828 100644
 --- a/gfx/gl/moz.build
 +++ b/gfx/gl/moz.build
-@@ -136,6 +136,7 @@ UNIFIED_SOURCES += [
+@@ -48,6 +48,7 @@ EXPORTS += [
+     "SharedSurfaceGL.h",
+     "SurfaceTypes.h",
+ ]
++EXPORTS += ["StealthGLSampleCounts.h"]  # STEALTH-HOOK(fingerprint/webgl/multisample)
+ 
+ # Win32 is a special snowflake, for ANGLE
+ if CONFIG["MOZ_WIDGET_TOOLKIT"] == "windows":
+@@ -136,6 +137,7 @@ UNIFIED_SOURCES += [
  SOURCES += [
      "GLScreenBuffer.cpp",
  ]
-+UNIFIED_SOURCES += ["StealthGLMultisample.cpp"]  # STEALTH-HOOK(fingerprint/webgl/multisample)
++UNIFIED_SOURCES += ["StealthGLMultisample.cpp", "StealthGLSampleCounts.cpp"]  # STEALTH-HOOK(fingerprint/webgl/multisample)
  
  TEST_DIRS += [
      "gtest",

@@ -24,3 +24,9 @@ The logic is in `dom/workers/StealthHardwareConcurrency.h` (header-only on purpo
 Explanation of the hook, kept here and not in the Mozilla file:
 
 > Stealth: return the declared core count if the pref is set, where the count is born
+
+## Shape
+
+chosen: hooks=3 files=2 removed=0 conflicts=0; a guard in the window getter and in the worker getter: hooks=5 files=3 removed=0 conflicts=0; why `RuntimeService.ClampedHardwareConcurrency` is the one place where both getters ask for the count, so there is one guard and one owner.
+
+The numbers of the other shape are an estimate: an include and a guard in `Navigator.cpp` and in `WorkerNavigator.cpp`, plus the line of the gtest. At a port the guard stays the first statement of the function. It falls if a getter reads the count of the host by another way.

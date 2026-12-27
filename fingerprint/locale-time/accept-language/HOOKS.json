@@ -1,19 +1,24 @@
 [
  {
-  "file": "netwerk/protocol/http/nsHttpHandler.cpp",
+  "file": "netwerk/protocol/http/HttpBaseChannel.cpp",
   "function": "",
   "kind": "add",
   "form": "registration",
-  "line": "#include \"StealthAcceptLanguage.h\"  // STEALTH-HOOK(fingerprint/locale-time/accept-language)",
-  "test": "wrapper:tests/test_accept_language_on_the_wire_e2e.py::test_every_request_of_a_session_carries_the_retail_accept_language"
+  "line": "#include \"StealthLoadLanguage.h\"  // STEALTH-HOOK(fingerprint/locale-time/accept-language)",
+  "test": "gtest:StealthAcceptLanguageOfALoadWithNoContext.ARequestOfAContextWithALanguageAndNoPageCarriesIt",
+  "quiet_anchor_why": {
+   "kind": "only-place",
+   "why": "An include of ours sits in a block of its own after Mozilla's include block. The only file-scope place after that block is the blank line before the code that follows it (`using mozilla::dom::...`); every quieter place is inside Mozilla's include block (C8) or inside the namespace, where the declarations of our header would land in the wrong scope."
+  }
  },
  {
-  "file": "netwerk/protocol/http/nsHttpHandler.cpp",
-  "function": "nsresult nsHttpHandler::AddStandardRequestHeaders(",
+  "file": "netwerk/protocol/http/HttpBaseChannel.cpp",
+  "function": "nsresult HttpBaseChannel::Init(nsIURI* aURI, uint32_t aCaps,",
   "kind": "rewrite",
   "form": "wrap-expression",
-  "line": "    acceptLanguage.Assign(StealthPrepareAcceptLanguages(aLanguageOverride.get()));  // STEALTH-HOOK(fingerprint/locale-time/accept-language)",
-  "removed": "    acceptLanguage.Assign(aLanguageOverride.get());",
-  "test": "wrapper:tests/test_accept_language_on_the_wire_e2e.py::test_every_request_of_a_session_carries_the_retail_accept_language"
+  "line": "      StealthAcceptLanguageOfALoad(mLoadInfo, languageOverride));  // STEALTH-HOOK(fingerprint/locale-time/accept-language)",
+  "removed": "      languageOverride);",
+  "test": "gtest:StealthAcceptLanguageOfALoadWithNoContext.ARequestOfAContextWithALanguageAndNoPageCarriesIt",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51547633250"
  }
 ]

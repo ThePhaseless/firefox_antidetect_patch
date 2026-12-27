@@ -23,6 +23,9 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import test_every_upload_is_tried_a_second_time as upload_rule  # noqa: E402
+
 ROOT = HERE.parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 STEP = "THE CORE'S E2E TESTS - the core's browser tests"
@@ -109,9 +112,11 @@ def cases() -> list:
     legs = {row["leg"]: row["kind"] for row in job["strategy"]["matrix"]["include"]}
 
     # --------------------------------------------------------------------------------------------------------------------------- the gate
-    add("core e2e, gate: the core's e2e tests run in the job `gate`, whose legs are both systems, after the core under test is installed and next to the core's regression rows",
+    add("core e2e, gate: the core's e2e tests run in the job `gate`, whose legs are both systems, after the core under test is installed and next to the core's regression rows "
+        "(right after the second attempt of the regression rows' upload, which follows the first attempt: test_every_upload_is_tried_a_second_time.py)",
         bool(step) and legs == {"linux-x86_64": "linux", "win-x86_64": "win"}
-        and job["steps"].index(step) == job["steps"].index(regress) + 1
+        and not upload_rule.pair_problems_of(job["steps"], regress)
+        and job["steps"].index(step) == job["steps"].index(regress) + 2
         and job["steps"].index(step_named(job, "The core under test (core_ref, from the wheelhouse)")) < job["steps"].index(step))
     add("core e2e, gate: the step binds on EVERY leg (no `if`, no continue-on-error, no `|| true`, `set -euo pipefail`)",
         bool(step) and "if" not in step and "continue-on-error" not in step and "|| true" not in run and "set -euo pipefail" in run and step.get("shell") == "bash")
@@ -134,14 +139,14 @@ def cases() -> list:
         and not any(word in run for word in ("--deselect", "-k ", "--ignore", "pytest_collection_modifyitems", "core_e2e_this_os", "deselect", "-p core_", "skipif", "<<'PY'"))
         and 'opts=(-m e2e -o addopts= -o junit_family=xunit2 -p no:cacheprovider -p no:rerunfailures)' in run)
     add("core e2e, gate: Linux runs under xvfb-run like the other legs, Windows without it, and the run itself (not the collection) carries the prefix",
-        'PREFIX=""; [ "$RUNNER_OS" = Linux ] && PREFIX="xvfb-run -a"' in run and pytests[-1].startswith("$PREFIX python -m pytest") and not pytests[0].startswith("$PREFIX")
-        and run.index("--collect-only") < run.index("$PREFIX python -m pytest"))
+        'PREFIX=(); [ "$RUNNER_OS" = Linux ] && PREFIX=(xvfb-run -a -s "-screen 0 1280x1024x24 -noreset")' in run and pytests[-1].startswith('"${PREFIX[@]}" python -m pytest') and not pytests[0].startswith('"${PREFIX[@]}"')
+        and run.index("--collect-only") < run.index('"${PREFIX[@]}" python -m pytest'))
     add("core e2e, gate: pytest runs from the core's own root (node ids and junit classnames are tests/..., as the rows of the core's list write them), and the junit is written outside the core",
         'cd "$home/core"' in run and 'home="$RUNNER_TEMP/core-e2e"' in run and "--rootdir" not in run and "-c core/" not in run and "core/tests" not in run
         and '--junitxml="$home/junit/$LEG.xml"' in run and "-o junit_family=xunit2" in run and "$GITHUB_WORKSPACE" not in run)
     add("core e2e, gate: what the collection found is kept as <leg>.collected (the node ids, one per line) beside the junit, and an empty selection is red before anything runs",
         '"$home/junit/$LEG.collected"' in run and "ids = [" in run and 'if [ "$n" -lt 1 ]' in run and ".floor" not in run
-        and run.index('if [ "$n" -lt 1 ]') < run.index("$LEG.collected") + 400 and run.index('if [ "$n" -lt 1 ]') < run.index("$PREFIX python -m pytest"))
+        and run.index('if [ "$n" -lt 1 ]') < run.index("$LEG.collected") + 400 and run.index('if [ "$n" -lt 1 ]') < run.index('"${PREFIX[@]}" python -m pytest'))
     add("core e2e, gate: the junit and the collection are kept whatever pytest said, as the part junitpart-core-e2e-<leg> (a part, not junit-*: the named hook tests judge refuses a junit-* "
         "kind it does not know), right after the step",
         keep.get("if") == "always()" and keep.get("with", {}).get("name") == "junitpart-core-e2e-${{ matrix.leg }}"
@@ -158,7 +163,7 @@ def cases() -> list:
     add("core e2e, verdict: the part of each leg is downloaded into core-e2e (one folder, <leg>.xml and <leg>.collected), of this run, and the core's main holds the skip judge, its list and "
         "the tests the rows name (a row's file has to exist under --root)",
         download.get("with", {}).get("path") == "core-e2e" and download["with"].get("merge-multiple") is True and "run-id" not in download["with"]
-        and core_main.get("repository") == "oss-invisible/core" and core_main.get("ref") == "main"
+        and core_main.get("repository") == "oss-invisible/core" and core_main.get("ref") == "${{ inputs.core_main }}"
         and {"scripts/ci_skips.py", "ci/allowed-skips.json", "/tests/"} <= set(core_main["sparse-checkout"].split())
         and jsteps.index(download) < jsteps.index(jstep))
     add("core e2e, verdict: each leg is judged by ci_skips.py of the core's MAIN with the list of main and the tests of main as the root (the branch's copy never judges), for its own system",

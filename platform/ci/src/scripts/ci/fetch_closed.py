@@ -19,7 +19,8 @@ https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/g
 https://api.github.com/meta), never against what the network answers: no ssh-keyscan, no accept-new.
 
 WHAT IT PRINTS. One line per dest: the dest, the commit and the tree_sha256. Never a file name or a file's content: git's output is not echoed except
-the transport's own error lines, and a file the check cannot read is named by its dest only. The output, to the file named by --output (default
+the transport's own error lines, and a file the check cannot read is named by its dest only. Once the files are verified the series is judged against them
+(tools/closed.py: `caller_problems`, `name_problems`), and a failure is red with no `closed_args`. The output, to the file named by --output (default
 $GITHUB_OUTPUT; with neither, to the last line of stdout):
 
     closed_args=--closed gfx/idwr=<directory> [--closed ...]      (empty when nothing was fetched; paths with forward slashes)
@@ -39,6 +40,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I leaves the folder of the script out
+import git_network  # noqa: E402
 
 #: The name of the environment variable that holds the deploy key, and of the repository secret a workflow maps onto it. Defined here and nowhere else.
 KEY_ENV = "CLOSED_SOURCE_DEPLOY_KEY"
@@ -74,7 +78,13 @@ class Stop(Exception):
 
 def git(args, cwd=None, env=None, show_stderr: bool = False) -> None:
     """Runs git; on failure raises Stop with the subcommand and the exit code, and with the transport's last error lines when `show_stderr` (the fetch)."""
-    done = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, errors="replace")
+    command, how = ["git", *args], {"cwd": cwd, "env": env, "capture_output": True, "text": True, "errors": "replace"}
+    try:
+        done = git_network.run(command, limit_s=600, **how) if args[0] == "fetch" else subprocess.run(command, **how)
+    except subprocess.CalledProcessError as exc:
+        done = exc
+    except subprocess.TimeoutExpired as exc:
+        raise Stop("git %s gave no answer in %d s" % (args[0], exc.timeout)) from None
     if done.returncode:
         detail = ""
         if show_stderr:
@@ -132,6 +142,12 @@ def verified(closed, entry: dict, directory: Path) -> None:
         raise Stop("%s: the files of commit %s do not hash to the pinned tree_sha256 %s" % (entry["dest"], entry["commit"], entry["tree_sha256"]))
 
 
+def shared_problems(closed, series: Path, entry: dict, directory: Path) -> list:
+    """What only the files can tell about the open series (tools/closed.py): a symbol of `closed_callers` they do not use, a line of the series that
+    names one of their sources. Neither message holds the name of a closed file."""
+    return closed.caller_problems(series, entry, directory) + closed.name_problems(series, entry, directory)
+
+
 def load_closed(series: Path):
     """tools/closed.py of the series checkout, imported from there."""
     tools = Path(series).resolve() / "tools"
@@ -181,6 +197,10 @@ def run(series: Path, into: Path | None, output, require_key: bool = False) -> i
         for entry in entries:
             directory = fetch_one(entry, into, template, env)
             verified(closed, entry, directory)
+            found = shared_problems(closed, Path(series), entry, directory)
+            if found:
+                print("\n".join(found))
+                return 1
             print("%s commit %s tree_sha256 %s" % (entry["dest"], entry["commit"], entry["tree_sha256"]))
             arguments.append("--closed %s=%s" % (entry["dest"], directory.resolve().as_posix()))
     except Stop as stop:

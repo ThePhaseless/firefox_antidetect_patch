@@ -36,7 +36,7 @@ if [ "${CI_PACKAGE_PROVE:-}" = 1 ]; then
     echo "stage_package: proved: dist/firefox is what mach package leaves, byte for byte ($(wc -l < "$OBJ/stage-only.manifest") entries)"
   else
     echo "stage_package: ERROR: dist/firefox differs from what mach package leaves:" >&2
-    diff "$OBJ/stage-only.manifest" "$OBJ/mach-package.manifest" | head -20 >&2
+    diff "$OBJ/stage-only.manifest" "$OBJ/mach-package.manifest" | sed -n 1,20p >&2 || true
     exit 1
   fi
 fi

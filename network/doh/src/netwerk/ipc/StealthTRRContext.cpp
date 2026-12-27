@@ -4,6 +4,7 @@
 
 #include "StealthTRRContext.h"
 
+#include "TRRLoadInfo.h"
 #include "mozilla/net/SocketProcessParent.h"
 #include "nsCOMPtr.h"
 #include "nsDebug.h"
@@ -15,6 +16,15 @@
 #include "nsThreadUtils.h"
 
 namespace mozilla::net {
+
+// The access `friend struct StealthLoadInfoAccess;` in TRRLoadInfo.h gives: the
+// member is read as it is, through a const reference, so no const_cast of ours
+// stands in for the missing const of the XPIDL getter.
+struct StealthLoadInfoAccess {
+  static const OriginAttributes& OriginAttributesOf(const TRRLoadInfo* aFrom) {
+    return aFrom->mOriginAttributes;
+  }
+};
 
 static const uint32_t kStealthDefaultUserContextId = 0;
 
@@ -211,6 +221,21 @@ nsresult StealthLookupContextOut(uint32_t aContext, uint32_t* aOut) {
   NS_ENSURE_ARG_POINTER(aOut);
   *aOut = aContext;
   return NS_OK;
+}
+
+bool StealthTRRSetOriginAttributes(OriginAttributes& aField,
+                                   const OriginAttributes& aValue,
+                                   nsresult* aRv) {
+  aField = aValue;
+  *aRv = NS_OK;
+  return true;
+}
+
+TRRLoadInfo* StealthTRRCloneContext(const TRRLoadInfo* aFrom,
+                                    TRRLoadInfo* aClone) {
+  (void)aClone->SetOriginAttributes(
+      StealthLoadInfoAccess::OriginAttributesOf(aFrom));
+  return aClone;
 }
 
 }  // namespace mozilla::net

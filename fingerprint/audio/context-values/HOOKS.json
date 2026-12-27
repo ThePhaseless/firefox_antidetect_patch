@@ -1,28 +1,52 @@
 [
  {
-  "file": "dom/media/webaudio/AudioContext.cpp",
+  "file": "dom/media/CubebUtils.cpp",
   "function": "",
   "kind": "add",
   "form": "registration",
   "line": "#include \"StealthAudioContextValues.h\"  // STEALTH-HOOK(fingerprint/audio/context-values)",
-  "test": "wrapper:tests/test_audio_context_values_are_declared_e2e.py::test_the_audio_context_answers_the_declared_latency_and_channel_count"
+  "test": "gtest:StealthAudioOutput.TheOutputDeviceHasTheDeclaredChannels"
  },
  {
-  "file": "dom/media/webaudio/AudioContext.cpp",
-  "function": "double AudioContext::OutputLatency() {",
-  "kind": "add",
-  "form": "anchor",
-  "line": "  if (double stealth; StealthAudioOutputLatency(&stealth)) return stealth;  // STEALTH-HOOK(fingerprint/audio/context-values)",
-  "test": "wrapper:tests/test_audio_context_values_are_declared_e2e.py::test_the_audio_context_answers_the_declared_latency_and_channel_count",
-  "anchor": "if (mIsShutDown) { return 0.0; }",
-  "why": "A guard at the head of the function would have to redo Mozilla's mIsShutDown check (a shut-down context answers 0.0, not the declared value); it stays right after that block, before the reduceFingerprinting branch and the cubeb read."
- },
- {
-  "file": "dom/media/webaudio/AudioContext.cpp",
-  "function": "uint32_t AudioContext::MaxChannelCount() const {",
+  "file": "dom/media/CubebUtils.cpp",
+  "function": "uint32_t MaxNumberOfChannels() {",
   "kind": "add",
   "form": "guard",
   "line": "  if (uint32_t stealth; StealthAudioMaxChannelCount(&stealth)) return stealth;  // STEALTH-HOOK(fingerprint/audio/context-values)",
-  "test": "wrapper:tests/test_audio_context_values_are_declared_e2e.py::test_the_audio_context_answers_the_declared_latency_and_channel_count"
+  "test": "gtest:StealthAudioOutput.TheOutputDeviceHasTheDeclaredChannels"
+ },
+ {
+  "file": "dom/media/GraphDriver.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthAudioContextValues.h\"  // STEALTH-HOOK(fingerprint/audio/context-values)",
+  "test": "gtest:StealthAudioOutput.AStartedStreamHasTheDeclaredLatency"
+ },
+ {
+  "file": "dom/media/GraphDriver.cpp",
+  "function": "TimeDuration AudioCallbackDriver::AudioOutputLatency() {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  if (TimeDuration stealth; StealthAudioOutputLatency(IsStarted(), rv, mAudioStreamState, mFallbackDriverState, &stealth)) return stealth;  // STEALTH-HOOK(fingerprint/audio/context-values)",
+  "test": "gtest:StealthAudioOutput.AStartedStreamHasTheDeclaredLatency",
+  "anchor": "right after `int rv = cubeb_stream_get_latency(...)` in AudioCallbackDriver::AudioOutputLatency",
+  "why": "the hook needs rv and the lock of mAudioStream to tell a stream that answered from one that does not exist yet; a guard at the head has neither"
+ },
+ {
+  "file": "dom/media/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"TestStealthAudioContextValues.cpp\"]  # STEALTH-HOOK(fingerprint/audio/context-values)",
+  "test": "gtest:StealthAudioOutput.TheOutputDeviceHasTheDeclaredChannels"
+ },
+ {
+  "file": "dom/media/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"TestStealthAudioOutputLatency.cpp\"]  # STEALTH-HOOK(fingerprint/audio/context-values)",
+  "test": "gtest:StealthAudioOutput.AStartedStreamHasTheDeclaredLatency"
  }
 ]

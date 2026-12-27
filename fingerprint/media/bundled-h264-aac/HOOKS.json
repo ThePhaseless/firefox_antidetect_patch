@@ -1,0 +1,83 @@
+[
+ {
+  "file": "dom/media/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"TestStealthBundledCodecs.cpp\"]  # STEALTH-HOOK(fingerprint/media/bundled-h264-aac)",
+  "test": "gtest:StealthBundledCodecs.FfvpxDecodesH264AndAac"
+ },
+ {
+  "file": "dom/media/platforms/ffmpeg/FFmpegDecoderModule.h",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthFfvpxDecodes.h\"  // STEALTH-HOOK(fingerprint/media/bundled-h264-aac)",
+  "test": "gtest:StealthBundledCodecs.SystemFFmpegRefusesH264AndAac"
+ },
+ {
+  "file": "dom/media/platforms/ffmpeg/FFmpegDecoderModule.h",
+  "function": "class FFmpegDecoderModule : public PlatformDecoderModule {",
+  "kind": "add",
+  "form": "member",
+  "line": "    if (StealthFfvpxDecodes(codecId)) return media::DecodeSupportSet{};  // STEALTH-HOOK(fingerprint/media/bundled-h264-aac)",
+  "test": "gtest:StealthBundledCodecs.SystemFFmpegRefusesH264AndAac"
+ },
+ {
+  "file": "media/ffvpx/config_override.h",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthConfigH264Aac.h\"  // STEALTH-HOOK(fingerprint/media/bundled-h264-aac)",
+  "test": "gtest:StealthBundledCodecs.FfvpxDecodesH264AndAac"
+ },
+ {
+  "file": "media/ffvpx/libavcodec/codec_list.c",
+  "function": "static const FFCodec * const codec_list[] = {",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthCodecList.h\"  // STEALTH-HOOK(fingerprint/media/bundled-h264-aac)",
+  "test": "gtest:StealthBundledCodecs.FfvpxDecodesH264AndAac"
+ },
+ {
+  "file": "media/ffvpx/libavcodec/moz.build",
+  "function": "if CONFIG['OS_TARGET'] != 'WINNT':",
+  "kind": "add",
+  "form": "registration",
+  "line": "include(\"stealth.build\")  # STEALTH-HOOK(fingerprint/media/bundled-h264-aac)",
+  "test": "gtest:StealthBundledCodecs.FfvpxDecodesH264AndAac"
+ },
+ {
+  "file": "media/ffvpx/libavcodec/parser_list.c",
+  "function": "static const FFCodecParser * const parser_list[] = {",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthParserList.h\"  // STEALTH-HOOK(fingerprint/media/bundled-h264-aac)",
+  "test": "gtest:StealthBundledCodecs.FfvpxDecodesH264AndAac"
+ },
+ {
+  "file": "media/ffvpx/libavcodec/x86/moz.build",
+  "function": "if CONFIG['TARGET_CPU'] == 'x86':",
+  "kind": "add",
+  "form": "registration",
+  "line": "include(\"stealth.build\")  # STEALTH-HOOK(fingerprint/media/bundled-h264-aac)",
+  "test": "gtest:StealthBundledCodecs.FfvpxDecodesH264AndAac"
+ },
+ {
+  "file": "media/ffvpx/libavutil/moz.build",
+  "function": "if CONFIG[\"MOZ_WIDGET_TOOLKIT\"] == \"android\":",
+  "kind": "rewrite",
+  "form": "declared-value",
+  "line": "SYMBOLS_FILE =  'StealthAvutil.symbols'  # STEALTH-HOOK(fingerprint/media/bundled-h264-aac)",
+  "removed": "SYMBOLS_FILE =  'avutil.symbols'",
+  "test": "gtest:StealthBundledCodecs.FfvpxDecodesH264AndAac"
+ },
+ {
+  "file": "media/ffvpx/libavutil/moz.build",
+  "function": "OS_LIBS += CONFIG[\"LIBATOMIC_LIBS\"]",
+  "kind": "add",
+  "form": "registration",
+  "line": "include(\"stealth.build\")  # STEALTH-HOOK(fingerprint/media/bundled-h264-aac)",
+  "test": "gtest:StealthBundledCodecs.FfvpxDecodesH264AndAac"
+ }
+]

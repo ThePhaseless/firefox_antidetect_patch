@@ -74,26 +74,19 @@
   "function": "import {",
   "kind": "add",
   "form": "registration",
-  "line": "import * as StealthUpdate from \"resource://gre/modules/StealthUpdate.sys.mjs\"; // STEALTH-HOOK(stillborn/updater)",
-  "test": "node:juggler/tests/updater_refuses_what_follows_the_check.test.mjs#a download of an update is refused after Mozilla's null check, no update still throws"
- },
- {
-  "file": "toolkit/mozapps/update/UpdateService.sys.mjs",
-  "function": "import {",
-  "kind": "add",
-  "form": "registration",
-  "line": "import { StealthNoneOffered } from \"resource://gre/modules/StealthUpdate.sys.mjs\"; // STEALTH-HOOK(stillborn/updater)",
-  "test": "node:juggler/tests/updater_refuses_what_follows_the_check.test.mjs#whatever the answer offered, the check reports none"
+  "line": "import { StealthNoneOffered, stealthRefusesDownload } from \"resource://gre/modules/StealthUpdate.sys.mjs\"; // STEALTH-HOOK(stillborn/updater)",
+  "test": "node:juggler/tests/updater_refuses_what_follows_the_check.test.mjs#our module is imported once by each file that asks it, and moz.build registers it"
  },
  {
   "file": "toolkit/mozapps/update/UpdateService.sys.mjs",
   "function": "export class UpdateService {",
   "kind": "add",
   "form": "anchor",
-  "line": "    if (StealthUpdate.refusesDownload()) return Ci.nsIApplicationUpdateService.DOWNLOAD_FAILURE_GENERIC;  // STEALTH-HOOK(stillborn/updater)",
+  "line": "    if (stealthRefusesDownload()) return Ci.nsIApplicationUpdateService.DOWNLOAD_FAILURE_GENERIC;  // STEALTH-HOOK(stillborn/updater)",
   "test": "node:juggler/tests/updater_refuses_what_follows_the_check.test.mjs#a download of an update is refused after Mozilla's null check, no update still throws",
-  "anchor": "if (!update) { throw Components.Exception(\"\", Cr.NS_ERROR_NULL_POINTER); } (at the top of #downloadUpdate)",
-  "why": "the only statement between the head of the function and the hook reads the parameter and returns nothing the hook sets (G10, verified in the design); for a null update refusesDownload is false and the throw happens as before"
+  "anchor": "throw Components.Exception(\"\", Cr.NS_ERROR_NULL_POINTER);",
+  "why": "the refusal comes after Mozilla's null check, inside downloadUpdate: a wrapper of the method would refuse before the check and change what a null update answers",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51524870311"
  },
  {
   "file": "toolkit/mozapps/update/UpdateService.sys.mjs",

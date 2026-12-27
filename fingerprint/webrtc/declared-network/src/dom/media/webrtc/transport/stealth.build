@@ -1,0 +1,19 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+# The engine's own sources of the WebRTC transport: the declared network (the
+# host addresses a page sees) and the IPv6 host address of the exit. One line in
+# common.build includes this file, so the PeerConnection build and the gtest
+# build see the same list.
+
+transport_lcppsrcs += [
+    "nr_stealth_network.cpp",
+    "nr_stealth_socket.cpp",
+    "StealthExitReflex.cpp",
+]
+
+LOCAL_INCLUDES += [
+    "/dom/media/webrtc",
+    "/netwerk/base",
+]

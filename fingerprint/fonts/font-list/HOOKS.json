@@ -39,11 +39,7 @@
   "kind": "add",
   "form": "registration",
   "line": "#include \"StealthFontListHooks.h\"  // STEALTH-HOOK(fingerprint/fonts/font-list)",
-  "test": "gtest:StealthFontListHooks.PublishCharacterMap",
-  "quiet_anchor_why": {
-   "kind": "deferred",
-   "quieter": "gfx/thebes/gfxDWriteFontList.cpp:#undef StandardFonts"
-  }
+  "test": "gtest:StealthFontListHooks.PublishCharacterMap"
  },
  {
   "file": "gfx/thebes/gfxDWriteFontList.cpp",
@@ -86,7 +82,7 @@
   "kind": "add",
   "form": "guard",
   "line": "  if (StealthFacesForFamily(this, aFamily, aFaces)) return;  // STEALTH-HOOK(fingerprint/fonts/font-list)",
-  "test": "gtest:StealthFcBundleFonts.FacesForFamilyComeFromTheManifestOnlyUnderBundleOnly"
+  "test": "gtest:StealthFcBundleFonts.FacesForFamilyComeFromTheManifest"
  },
  {
   "file": "gfx/thebes/gfxDWriteFontList.cpp",
@@ -145,7 +141,7 @@
   "kind": "add",
   "form": "guard",
   "line": "  if (StealthSkipsHostSubstitutes(this)) return NS_OK;  // STEALTH-HOOK(fingerprint/fonts/font-list)",
-  "test": "gtest:StealthFontListHooks.SkipsHostSubstitutes"
+  "test": "gtest:StealthFcBundleFonts.SkipsHostSubstitutes"
  },
  {
   "file": "gfx/thebes/gfxDWriteFontList.cpp",
@@ -153,7 +149,7 @@
   "kind": "add",
   "form": "guard",
   "line": "  if (StealthSkipsHostSubstitutes(this)) return;  // STEALTH-HOOK(fingerprint/fonts/font-list)",
-  "test": "gtest:StealthFontListHooks.SkipsHostSubstitutes"
+  "test": "gtest:StealthFcBundleFonts.SkipsHostSubstitutes"
  },
  {
   "file": "gfx/thebes/gfxDWriteFontList.cpp",
@@ -251,8 +247,8 @@
   "function": "FontFamily gfxFcPlatformFontList::GetDefaultFontForPlatform(",
   "kind": "add",
   "form": "guard",
-  "line": "  if (gfxPlatformFontList::StealthBundleOnly()) return StealthDefaultFontForPlatform(this, aFontVisibilityProvider, aLanguage);  // STEALTH-HOOK(fingerprint/fonts/font-list)",
-  "test": "gtest:StealthFcDeclaredFamilies.MozDefaultIsTheDeclaredRow"
+  "line": "  if (gfxPlatformFontList::StealthBundleOnly()) return StealthDefaultFontForPlatform(this, aFontVisibilityProvider);  // STEALTH-HOOK(fingerprint/fonts/font-list)",
+  "test": "gtest:StealthFcDeclaredFamilies.DefaultFontIsArialAsOnWindows"
  },
  {
   "file": "gfx/thebes/gfxFcPlatformFontList.cpp",
@@ -323,7 +319,7 @@
   "kind": "add",
   "form": "anchor",
   "line": "  StealthReplaceCommonFallbackFonts(this, aCh, aRunScript, aPresentation, defaultFallbacks);  // STEALTH-HOOK(fingerprint/fonts/font-list)",
-  "test": "gtest:StealthFcBundleFonts.CommonFallbackIsTheManifestListUnderBundleOnly",
+  "test": "gtest:StealthFcBundleFonts.CommonFallbackIsTheManifestList",
   "anchor": "gfxPlatform::GetPlatform()->GetCommonFallbackFonts(aCh, aRunScript, aPresentation, defaultFallbacks);",
   "why": "it replaces defaultFallbacks, which Mozilla's code below reads, with the manifest list; a call that fills an out-array in the middle of a function fits none of guard, wrap-expression or wrap-function"
  },
@@ -351,7 +347,7 @@
   "kind": "add",
   "form": "anchor",
   "line": "  StealthApplyAlias(this, key);  // STEALTH-HOOK(fingerprint/fonts/font-list)",
-  "test": "gtest:StealthFontList.AliasIsIdentityWhenNotBundleOnly",
+  "test": "gtest:StealthFcBundleFonts.AliasOfTheManifestIsApplied",
   "anchor": "GenerateFontListKey(aFamily, key);",
   "why": "it rewrites `key`, which that statement has just produced and the lookups below read"
  },
@@ -366,40 +362,12 @@
   "why": "it runs after BOTH branches of Mozilla's `if (!aFamily->IsInitialized())` and before SetupFamilyCharMap, which reads the cmaps it loads; the locals list and aFamily exist only there"
  },
  {
-  "file": "gfx/thebes/gfxPlatformFontList.cpp",
-  "function": "void gfxPlatformFontList::ResolveGenericFontNames(",
-  "kind": "add",
-  "form": "anchor",
-  "line": "  StealthPrependDeclaredGeneric(this, aGenericType, langGroupStr, genericFamilies);  // STEALTH-HOOK(fingerprint/fonts/font-list)",
-  "test": "gtest:StealthFontList.PrependGoesToIndexZeroOnlyUnderBundleOnly",
-  "anchor": "if (mFontPrefs->LookupNameList(prefName, value)) {...} (the generic font.name-list lookup)",
-  "why": "it changes genericFamilies, which GetFontFamiliesFromGenericFamilies reads below"
- },
- {
-  "file": "gfx/thebes/gfxPlatformFontList.cpp",
-  "function": "void gfxPlatformFontList::ResolveEmojiFontNames(",
-  "kind": "add",
-  "form": "anchor",
-  "line": "  StealthPrependEmojiFamily(this, genericFamilies);  // STEALTH-HOOK(fingerprint/fonts/font-list)",
-  "test": "gtest:StealthFontList.PrependGoesToIndexZeroOnlyUnderBundleOnly",
-  "anchor": "if (...) { ParseFontList(...) } (the emoji font.name-list lookup)",
-  "why": "it changes genericFamilies, which GetFontFamiliesFromGenericFamilies reads below"
- },
- {
-  "file": "gfx/thebes/gfxPlatformFontList.h",
-  "function": "class gfxPlatformFontList : public gfxFontInfoLoader {",
-  "kind": "add",
-  "form": "member",
-  "line": "  bool MayDeferCmapLoading() const;  // STEALTH-HOOK(fingerprint/fonts/font-list)",
-  "test": "gtest:StealthFcBundleFonts.FallbackNeverDefersUnderBundleOnly"
- },
- {
   "file": "gfx/thebes/gfxPlatformFontList.h",
   "function": "class gfxPlatformFontList : public gfxFontInfoLoader {",
   "kind": "add",
   "form": "member",
   "line": "  bool StealthBundleOnly() const;  // STEALTH-HOOK(fingerprint/fonts/font-list)",
-  "test": "gtest:StealthFcBundleFonts.FallbackNeverDefersUnderBundleOnly"
+  "test": "gtest:StealthFcBundleFonts.FallbackNeverDefers"
  },
  {
   "file": "gfx/thebes/gfxPlatformFontList.h",
@@ -451,20 +419,20 @@
   "test": "wrapper:tests/test_bundle_font_names_e2e.py::test_src_local_resolves_a_bundled_postscript_name_and_not_a_host_only_name"
  },
  {
-  "file": "gfx/thebes/gfxPlatformFontList.h",
-  "function": "class gfxPlatformFontList : public gfxFontInfoLoader {",
-  "kind": "add",
-  "form": "member",
-  "line": "  bool mStealthBundleOnly = true;  // STEALTH-HOOK(fingerprint/fonts/font-list)",
-  "test": "gtest:StealthFcBundleFonts.FallbackNeverDefersUnderBundleOnly"
- },
- {
   "file": "gfx/thebes/moz.build",
   "function": "USE_LIBS += [",
   "kind": "add",
   "form": "registration",
   "line": "include(\"StealthFcFontList.mozbuild\")  # STEALTH-HOOK(fingerprint/fonts/font-list)",
   "test": "wrapper:tests/test_bundle_font_names_e2e.py::test_src_local_resolves_a_bundled_postscript_name_and_not_a_host_only_name"
+ },
+ {
+  "file": "modules/libpref/init/all.js",
+  "function": "pref(\"font.size.monospace.x-math\", 13);",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include StealthWindowsFontPrefs.js",
+  "test": "py:modules/libpref/test/test_stealth_prefs_final_values.py::test_linux_has_the_font_prefs_of_windows"
  },
  {
   "file": "widget/gtk/nsLookAndFeel.cpp",
@@ -479,15 +447,24 @@
   "function": "nsLookAndFeel::nsLookAndFeel() {",
   "kind": "add",
   "form": "notice",
-  "line": "  StealthFcEmptyConfig();  // STEALTH-HOOK(fingerprint/fonts/font-list)",
+  "line": "  StealthFcEmptyConfigForGtk();  // STEALTH-HOOK(fingerprint/fonts/font-list)",
   "test": "gtest:StealthFcEmptyConfig.HookedBeforeTheFontList"
  },
  {
-  "file": "widget/gtk/nsLookAndFeel.cpp",
-  "function": "char16_t nsLookAndFeel::GetPasswordCharacterImpl() {",
+  "file": "widget/nsXPLookAndFeel.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthPasswordCharacter.h\"  // STEALTH-HOOK(fingerprint/fonts/font-list)",
+  "test": "gtest:StealthPasswordCharacter.TheLookAndFeelAnswersWindows"
+ },
+ {
+  "file": "widget/nsXPLookAndFeel.cpp",
+  "function": "char16_t LookAndFeel::GetPasswordCharacter() {",
   "kind": "add",
   "form": "guard",
-  "line": "  if (StealthAnswersPasswordCharacter()) return StealthPasswordCharacter(mSystemTheme.mInvisibleCharacter);  // STEALTH-HOOK(fingerprint/fonts/font-list)",
-  "test": "gtest:StealthPasswordCharacterCore.BundleOnlyAnswersWindows"
+  "line": "  if (const char16_t c = StealthPasswordCharacter()) return c;  // STEALTH-HOOK(fingerprint/fonts/font-list)",
+  "test": "gtest:StealthPasswordCharacter.TheLookAndFeelAnswersWindows",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51511835936"
  }
 ]

@@ -12,13 +12,9 @@ class nsIRequest;
 
 /**
  * Stealthfox (automation/downloads): lets our automation's download
- * interceptor (nsIDownloadInterceptor, installed with
- * nsIExternalHelperAppService.setDownloadInterceptor) take over a download.
- * Parent process, main thread only. Friend of nsExternalAppHandler, which
- * only calls Start and Complete, and of nsExternalHelperAppService, whose
- * mInterceptor field (set by setDownloadInterceptor, defined in
- * StealthDownloadIntercept.cpp) holds the interceptor: when it is set, Start
- * asks it to redirect each download into the automation's downloads folder.
+ * interceptor (nsIDownloadInterceptor, a service juggler/TargetRegistry.js
+ * registers) take over a download. Parent process, main thread only. Friend of
+ * nsExternalAppHandler, which only calls Start and Complete.
  */
 class StealthDownloadIntercept final {
  public:

@@ -1,0 +1,87 @@
+# Written by build/stealth_gen_ffmpeg_objs.py from FFmpeg at bf1b838f2ab88b4f8fd83443325c782ea0e0f7fa:
+# the objects its Makefiles link for what StealthConfigH264Aac.h turns on (path under
+# libavcodec without the extension, the CONFIG_ that asks for it). libavutil is
+# mozavutil's. stealth_check_build_files.py compares this list with the build files.
+# off CONFIG_DOVI_RPUDEC: itut_t35 selects the Dolby Vision parser; Mozilla's own stubs stand for it
+# sha256 5b281b249ad5ad859030b4da0a24ec105b5abff7b3d87a65b302df8bf5fd9833 configure
+# sha256 4ac6f88ab0660089b9ede52fe276057ab2d2f0d7c4d784cfca51a11b5592e6bb libavcodec/Makefile
+# sha256 f23a0eafeee71ea985f9bb40adeac0105ca230b9cb0d57ff0b0ae54d4ddd0572 libavcodec/aac/Makefile
+# sha256 79a1ed76aba44f3f97fc95714653c57581bfbb9b8d5b0a7704296bea8ff9325e libavcodec/x86/Makefile
+aac/aacdec CONFIG_AAC_DECODER
+aac/aacdec_ac CONFIG_AAC_DECODER
+aac/aacdec_float CONFIG_AAC_DECODER
+aac/aacdec_lpd CONFIG_AAC_DECODER
+aac/aacdec_tab CONFIG_AAC_DECODER
+aac/aacdec_usac CONFIG_AAC_DECODER
+aac/aacdec_usac_mps212 CONFIG_AAC_DECODER
+aac_ac3_parser CONFIG_AAC_PARSER
+aac_parser CONFIG_AAC_PARSER
+aacps_common CONFIG_AAC_DECODER
+aacps_float CONFIG_AAC_DECODER
+aacpsdsp_float CONFIG_AAC_DECODER
+aacsbr CONFIG_AAC_DECODER
+aactab CONFIG_AAC_DECODER
+adts_header CONFIG_ADTS_HEADER
+aom_film_grain CONFIG_ITUT_T35
+atsc_a53 CONFIG_ATSC_A53
+cabac CONFIG_CABAC
+cbrt_data CONFIG_AAC_DECODER
+cbrt_tablegen_common CONFIG_AAC_DECODER
+dynamic_hdr_vivid CONFIG_ITUT_T35
+golomb CONFIG_GOLOMB
+h2645_parse CONFIG_H264PARSE
+h2645_sei CONFIG_H264_SEI
+h2645_vui CONFIG_H264PARSE
+h2645data CONFIG_H264PARSE
+h264_cabac CONFIG_H264_DECODER
+h264_cavlc CONFIG_H264_DECODER
+h264_direct CONFIG_H264_DECODER
+h264_loopfilter CONFIG_H264_DECODER
+h264_mb CONFIG_H264_DECODER
+h264_parse CONFIG_H264PARSE
+h264_parser CONFIG_H264_PARSER
+h264_picture CONFIG_H264_DECODER
+h264_ps CONFIG_H264PARSE
+h264_refs CONFIG_H264_DECODER
+h264_sei CONFIG_H264_SEI
+h264_slice CONFIG_H264_DECODER
+h264chroma CONFIG_H264CHROMA
+h264data CONFIG_H264PARSE
+h264dec CONFIG_H264_DECODER
+h264dsp CONFIG_H264DSP
+h264idct CONFIG_H264DSP
+h264pred CONFIG_H264PRED
+h264qpel CONFIG_H264QPEL
+h274 CONFIG_H264_DECODER
+itut35 CONFIG_ITUT_T35
+kbdwin CONFIG_AAC_DECODER
+mpeg4audio CONFIG_MPEG4AUDIO
+mpeg4audio_sample_rates CONFIG_ADTS_HEADER
+sbrdsp CONFIG_AAC_DECODER
+sinewin CONFIG_SINEWIN
+startcode CONFIG_STARTCODE
+videodsp CONFIG_VIDEODSP
+x86/aacpsdsp CONFIG_AAC_DECODER
+x86/aacpsdsp_init CONFIG_AAC_DECODER
+x86/fpel CONFIG_H264QPEL
+x86/h264_chromamc CONFIG_H264CHROMA
+x86/h264_chromamc_10bit CONFIG_H264CHROMA
+x86/h264_deblock CONFIG_H264DSP
+x86/h264_deblock_10bit CONFIG_H264DSP
+x86/h264_idct CONFIG_H264DSP
+x86/h264_idct_10bit CONFIG_H264DSP
+x86/h264_intrapred CONFIG_H264PRED
+x86/h264_intrapred_10bit CONFIG_H264PRED
+x86/h264_intrapred_init CONFIG_H264PRED
+x86/h264_qpel CONFIG_H264QPEL
+x86/h264_qpel_10bit CONFIG_H264QPEL
+x86/h264_qpel_8bit CONFIG_H264QPEL
+x86/h264_weight CONFIG_H264DSP
+x86/h264_weight_10bit CONFIG_H264DSP
+x86/h264chroma_init CONFIG_H264CHROMA
+x86/h264dsp_init CONFIG_H264DSP
+x86/qpel CONFIG_H264QPEL
+x86/sbrdsp CONFIG_AAC_DECODER
+x86/sbrdsp_init CONFIG_AAC_DECODER
+x86/videodsp CONFIG_VIDEODSP
+x86/videodsp_init CONFIG_VIDEODSP

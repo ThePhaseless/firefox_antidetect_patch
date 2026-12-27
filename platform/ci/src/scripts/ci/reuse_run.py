@@ -10,7 +10,11 @@ It reuses a run only when ALL of this holds, and otherwise the run builds as it 
     unused: Monday's run must really compile, to keep main's warm: a release is 43 minutes with the cache and 75 without), never a dispatch, never a
     release;
   * the run was green (the whole run: its gate, its gtests), is less than MAX_AGE_DAYS old, and is not this one;
-  * its artifacts still exist: `asset-linux-x86_64`, `asset-win-x86_64` and `source-commit` (retention 7 days) are not expired;
+  * its artifacts still exist: `asset-linux-x86_64`, `asset-win-x86_64` and `source-commit` (retention 7 days) are not expired. Each is asked for by its
+    exact name (`artifacts?name=`, rule ci-06), never read out of the run's list: a candidate has 176 artifacts, GitHub gives 100 to a page, and
+    `source-commit` and `asset-linux-x86_64` of the green candidates 48417027834 and 48346209461 were on page 2, so the first page never held them and run
+    48447100097 reused nothing. The list of green runs is read page by page (`page=`) down to MAX_AGE_DAYS, not the 30 most recent, which
+    can end before the run that built this tree;
   * its gtests ran, when this run's would: the reports of BOTH legs exist (`gtest-reports-linux-x86_64`, `gtest-reports-win-x86_64`) and each one counts
     at least one test that was not disabled (a green run without them proves nothing about this tree's gtests);
   * and they were THESE gtests: the run says which filter it ran (`gtest-filter.txt` in its `source-commit` artifact) and that filter is the one this run
@@ -33,7 +37,7 @@ import sys
 import zipfile
 
 MAX_AGE_DAYS = 6          # the archives are kept 7: the gate that follows has to download them
-RUNS_LOOKED_AT = 30
+PAGE = 100               # GitHub's largest page: a page shorter than this is the last one
 NEEDED = ("asset-linux-x86_64", "asset-win-x86_64", "source-commit")
 GTEST_REPORTS = ("gtest-reports-linux-x86_64", "gtest-reports-win-x86_64")
 
@@ -71,12 +75,26 @@ class Github:
     def __init__(self, repository: str):
         self.repository = repository
 
-    def green_runs(self) -> list:
-        data = gh(["repos/%s/actions/workflows/release.yml/runs?status=success&per_page=%d" % (self.repository, RUNS_LOOKED_AT)])
-        return data.get("workflow_runs", [])
+    def green_runs(self, now=None) -> list:
+        """The green runs of release.yml, newest first, page by page until a page is short or a run is older than MAX_AGE_DAYS (the first older one ends the
+        reading: `choose` stops there too, and the next pages hold only older runs)."""
+        now = now or dt.datetime.now(dt.timezone.utc)
+        runs, page = [], 1
+        while True:
+            found = gh(["repos/%s/actions/workflows/release.yml/runs?status=success&per_page=%d&page=%d" % (self.repository, PAGE, page)]).get("workflow_runs", [])
+            runs += found
+            too_old = any((now - dt.datetime.fromisoformat(r["created_at"].replace("Z", "+00:00"))).total_seconds() > MAX_AGE_DAYS * 86400 for r in found)
+            if len(found) < PAGE or too_old:
+                return runs
+            page += 1
 
     def artifacts(self, run_id: int) -> list:
-        return gh(["repos/%s/actions/runs/%d/artifacts?per_page=100" % (self.repository, run_id)]).get("artifacts", [])
+        """The artifacts `choose` looks for (NEEDED and GTEST_REPORTS), each by its exact name: a candidate has 176 artifacts, `source-commit` was on page 2 of
+        the list (run 48447100097 reused nothing), and a list read for a name is the one thing a page limit cannot cut."""
+        found = []
+        for name in NEEDED + GTEST_REPORTS:
+            found += gh(["repos/%s/actions/runs/%d/artifacts?name=%s&per_page=%d" % (self.repository, run_id, name, PAGE)]).get("artifacts", [])
+        return found
 
     def tests_counted(self, artifact_id: int) -> int:
         """The tests that ran (not disabled) in the reports of one leg: the sum over the json of each suite."""

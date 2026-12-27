@@ -1,7 +1,7 @@
-"""The tools never assume where the Firefox source repository, the node-gate tree or Node live on a machine.
+"""The tools never assume where the Firefox source repository lives on a machine.
 
-The source repository comes from --source or FIREFOX_SOURCE, the node-gate tree from ENGINE_NODE_GATE_TREE, Node from ENGINE_NODE
-or the PATH. A command that needs one that was not named stops with a message that says what to set; the others do not ask.
+The source repository comes from --source or FIREFOX_SOURCE. A command that needs it and was not given it stops with a message that says what to
+set; the others do not ask.
 
     python -m pytest -q tools/tests/test_source_is_named.py
 """
@@ -14,12 +14,10 @@ import pytest
 
 TOOLS = Path(__file__).resolve().parents[1]
 ROOT = TOOLS.parent
-sys.path.insert(0, str(TOOLS))
-import export_gate  # noqa: E402
 
 
 def run(*args, extra_env=None):
-    env = {k: v for k, v in os.environ.items() if k not in ("FIREFOX_SOURCE", "ENGINE_SOURCE", "ENGINE_NODE_GATE_TREE")}
+    env = {k: v for k, v in os.environ.items() if k not in ("FIREFOX_SOURCE", "ENGINE_SOURCE")}
     env.update(extra_env or {})
     return subprocess.run([sys.executable, str(TOOLS / "engine.py"), *args], cwd=ROOT, env=env, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=600)
@@ -50,15 +48,10 @@ def test_prebuild_without_a_source_names_how_to_give_it():
     assert "--source" in done.stderr and "FIREFOX_SOURCE" in done.stderr, done.stderr
 
 
-def test_the_export_gate_without_a_tree_refuses_naming_the_variable(monkeypatch):
-    monkeypatch.delenv("ENGINE_NODE_GATE_TREE", raising=False)
-    with pytest.raises(SystemExit, match="ENGINE_NODE_GATE_TREE"):
-        export_gate.gate(Path("src"), "head", lambda scratch: None)
-
-
-def test_the_export_refuses_before_it_writes_when_the_tree_is_not_named(tmp_path):
+def test_the_export_of_a_folder_that_is_not_a_repository_stops_before_it_writes(tmp_path):
     done = run("export", "--source", str(tmp_path))
-    assert done.returncode != 0 and "ENGINE_NODE_GATE_TREE" in done.stderr, done.stdout + done.stderr
+    message = done.stdout + done.stderr
+    assert done.returncode != 0 and "does not descend from" in message and "\nnext: " in message, message
 
 
 def test_no_tool_names_a_path_of_one_machine():

@@ -11,7 +11,7 @@ index aaf31169b44149bd6042cea4eb2e08c87c1378e7..3efdf2f5dc5616f1902d165f0c3520f7
  LOCAL_INCLUDES += ["/dom/base"]
  
 diff --git a/js/xpconnect/src/Sandbox.cpp b/js/xpconnect/src/Sandbox.cpp
-index 34e0724f35b69447027d0791ee3755719f8a9803..b0a74f1c4aa0716bd70c4731ddea523d39867dfc 100644
+index 34e0724f35b69447027d0791ee3755719f8a9803..6ee9015c85b8a4426d75a1934a5dd98216b7c5b7 100644
 --- a/js/xpconnect/src/Sandbox.cpp
 +++ b/js/xpconnect/src/Sandbox.cpp
 @@ -112,6 +112,8 @@
@@ -40,15 +40,7 @@ index 34e0724f35b69447027d0791ee3755719f8a9803..b0a74f1c4aa0716bd70c4731ddea523d
  
    if (isSystemPrincipal) {
      options.forceSecureContext = true;
-@@ -1430,6 +1433,7 @@ nsresult xpc::CreateSandboxObject(JSContext* cx, MutableHandleValue vp,
-     MOZ_RELEASE_ASSERT(priv->isUAWidgetCompartment == options.isUAWidgetScope);
-     MOZ_RELEASE_ASSERT(priv->hasExclusiveExpandos == hasExclusiveExpandos);
-     MOZ_RELEASE_ASSERT(priv->wantXrays == wantXrays);
-+    MOZ_RELEASE_ASSERT(priv->hybridXrays == options.hybridXrays);  // STEALTH-HOOK(automation/hybrid-xrays)
-   } else {
-     CompartmentPrivate* priv = CompartmentPrivate::Get(sandbox);
-     priv->allowWaivers = options.allowWaivers;
-@@ -1437,6 +1441,7 @@ nsresult xpc::CreateSandboxObject(JSContext* cx, MutableHandleValue vp,
+@@ -1437,6 +1440,7 @@ nsresult xpc::CreateSandboxObject(JSContext* cx, MutableHandleValue vp,
      priv->isUAWidgetCompartment = options.isUAWidgetScope;
      priv->hasExclusiveExpandos = hasExclusiveExpandos;
      priv->wantXrays = wantXrays;
@@ -56,7 +48,7 @@ index 34e0724f35b69447027d0791ee3755719f8a9803..b0a74f1c4aa0716bd70c4731ddea523d
    }
  
    {
-@@ -2039,7 +2044,7 @@ bool SandboxOptions::Parse() {
+@@ -2039,7 +2043,7 @@ bool SandboxOptions::Parse() {
    /* All option names must be ASCII-only. */
    bool ok = ParseObject("sandboxPrototype", &proto) &&
              ParseObject("associatedWindow", &associatedWindow) &&
@@ -66,7 +58,7 @@ index 34e0724f35b69447027d0791ee3755719f8a9803..b0a74f1c4aa0716bd70c4731ddea523d
              ParseBoolean("wantComponents", &wantComponents) &&
              ParseBoolean("wantExportHelpers", &wantExportHelpers) &&
 diff --git a/js/xpconnect/src/xpcprivate.h b/js/xpconnect/src/xpcprivate.h
-index 4e9ab1c7a65171a7605963714cc18c6635e3e51a..34c9bb1a39e861594f8b217daa6c8855b4e166a0 100644
+index 4e9ab1c7a65171a7605963714cc18c6635e3e51a..c3c272a4b5e78941484d505f3db9b56f5c2f9501 100644
 --- a/js/xpconnect/src/xpcprivate.h
 +++ b/js/xpconnect/src/xpcprivate.h
 @@ -2272,8 +2272,10 @@ class MOZ_STACK_CLASS SandboxOptions : public OptionsBase {
@@ -80,18 +72,7 @@ index 4e9ab1c7a65171a7605963714cc18c6635e3e51a..34c9bb1a39e861594f8b217daa6c8855
    bool allowWaivers;
    bool wantComponents;
    bool wantExportHelpers;
-@@ -2555,8 +2557,10 @@ class CompartmentPrivate {
-     JS::Compartment* compartment = JS::GetCompartment(object);
-     return Get(compartment);
-   }
-+  bool StealthIsHybrid() const { return hybridXrays; }  // STEALTH-HOOK(automation/hybrid-xrays)
- 
-   bool CanShareCompartmentWith(nsIPrincipal* principal) {
-+    if (this->StealthIsHybrid()) return false;  // STEALTH-HOOK(automation/hybrid-xrays)
-     // Only share if we're same-origin with the principal.
-     if (!originInfo.IsSameOrigin(principal)) {
-       return false;
-@@ -2573,6 +2577,7 @@ class CompartmentPrivate {
+@@ -2573,6 +2575,7 @@ class CompartmentPrivate {
    // is deprecated, but is still the default for sandboxes for compatibity
    // reasons.
    bool wantXrays;
@@ -113,7 +94,7 @@ index c33c0962bb247bf0b3d2fc1cdb92048404eaef0e..0bbcb6f79da31b54369d3797465d8484
  
  ["test_structuredClone.js"]
 diff --git a/js/xpconnect/wrappers/WrapperFactory.cpp b/js/xpconnect/wrappers/WrapperFactory.cpp
-index 1d7fbf8922b654f9e4dbb1d7871dbe284668eec6..3c94ec1ced5e6526b903724cebb291ef239394f3 100644
+index 1d7fbf8922b654f9e4dbb1d7871dbe284668eec6..fa2fec16a3a2336865f7dc3355707d25387ebd00 100644
 --- a/js/xpconnect/wrappers/WrapperFactory.cpp
 +++ b/js/xpconnect/wrappers/WrapperFactory.cpp
 @@ -26,6 +26,8 @@
@@ -134,15 +115,7 @@ index 1d7fbf8922b654f9e4dbb1d7871dbe284668eec6..3c94ec1ced5e6526b903724cebb291ef
            CompartmentsMayHaveHadTransparentCCWs(originCompartmentPrivate,
                                                  targetCompartmentPrivate)) {
          // We should have a transparent CCW, unless we have a cross-origin
-@@ -468,6 +470,7 @@ JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,
-           ? AccessCheck::subsumesConsideringDomain(target, origin)
-           : AccessCheck::subsumesConsideringDomainIgnoringFPD(target, origin);
-   bool sameOrigin = targetSubsumesOrigin && originSubsumesTarget;
-+  mozilla::StealthNoteCallerObject(origin, target, targetIsChrome, targetSubsumesOrigin);  // STEALTH-HOOK(automation/hybrid-xrays)
- 
-   const Wrapper* wrapper;
- 
-@@ -516,7 +519,7 @@ JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,
+@@ -516,7 +518,7 @@ JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,
             // the more-likely-to-pass checks for wantXrays.
             IsCrossOriginAccessibleObject(obj) &&
             (!targetSubsumesOrigin || (!originCompartmentPrivate->wantXrays &&
@@ -151,19 +124,16 @@ index 1d7fbf8922b654f9e4dbb1d7871dbe284668eec6..3c94ec1ced5e6526b903724cebb291ef
      wrapper = &CrossOriginObjectWrapper::singleton;
    }
  
-@@ -524,9 +527,9 @@ JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,
-   // web-like contexts (symmetric security relationships, no forced Xrays).  In
-   // this situation, if the two compartments may ever have had transparent CCWs
+@@ -526,7 +528,7 @@ JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,
    // between them, we want to keep using transparent CCWs.
--  else if (originSubsumesTarget == targetSubsumesOrigin &&
-+  else if (mozilla::StealthNotCallerObject(originSubsumesTarget == targetSubsumesOrigin) &&  // STEALTH-HOOK(automation/hybrid-xrays)
+   else if (originSubsumesTarget == targetSubsumesOrigin &&
             !originCompartmentPrivate->wantXrays &&
 -           !targetCompartmentPrivate->wantXrays &&
 +           !mozilla::StealthTargetWantsXrays(cx, targetCompartmentPrivate->wantXrays) &&  // STEALTH-HOOK(automation/hybrid-xrays)
             CompartmentsMayHaveHadTransparentCCWs(originCompartmentPrivate,
                                                   targetCompartmentPrivate)) {
      isTransparentWrapperDueToDocumentDomain = true;
-@@ -551,7 +554,7 @@ JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,
+@@ -551,7 +553,7 @@ JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,
      // Xrays are a bidirectional protection, since it affords clarity to the
      // caller and privacy to the callee.
      bool sameOriginXrays = originCompartmentPrivate->wantXrays ||
@@ -172,7 +142,7 @@ index 1d7fbf8922b654f9e4dbb1d7871dbe284668eec6..3c94ec1ced5e6526b903724cebb291ef
      bool wantXrays = !sameOrigin || sameOriginXrays;
  
      XrayType xrayType = wantXrays ? GetXrayType(obj) : NotXray;
-@@ -562,7 +565,7 @@ JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,
+@@ -562,7 +564,7 @@ JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,
                        targetCompartmentPrivate->allowWaivers &&
                        HasWaiveXrayFlag(obj);
  
@@ -181,6 +151,15 @@ index 1d7fbf8922b654f9e4dbb1d7871dbe284668eec6..3c94ec1ced5e6526b903724cebb291ef
    }
  
    if (!targetSubsumesOrigin && !isTransparentWrapperDueToDocumentDomain) {
+@@ -579,6 +581,8 @@ JSObject* WrapperFactory::Rewrap(JSContext* cx, HandleObject existing,
+     }
+   }
+ 
++  wrapper = mozilla::StealthPageViewOfCaller(origin, target, targetIsChrome, targetSubsumesOrigin, wrapper);  // STEALTH-HOOK(automation/hybrid-xrays)
++
+   DEBUG_CheckUnwrapSafety(obj, wrapper, origin, target);
+ 
+   if (existing) {
 diff --git a/js/xpconnect/wrappers/XrayWrapper.h b/js/xpconnect/wrappers/XrayWrapper.h
 index 061f207b99c3f5bb2dee5e6d7d3fe5f2ca1a91ac..427e28e04bfde9d4b1f7a44aad16357da463dc1c 100644
 --- a/js/xpconnect/wrappers/XrayWrapper.h

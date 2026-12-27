@@ -1,30 +1,49 @@
 # fingerprint/locale-time/language
 
 Category: build, other, spoof
-Prefs: none read directly (the language comes from `juggler.locale.override` through `intl::SessionLanguageTag`, in `fingerprint/locale-time/session-declaration`)
-Test: `Intl_Locale_StealthSystemLocales.TheDeclaredLanguageIsTheRegionalLanguage`, `.ADeclaredLanguageOfAnotherLanguageKeepsTheAppLocales`, `.WithTheOSLocalesPreferenceTheDeclaredLanguageIsTheOnlyOne`, `.ADeclaredLanguageIsAnsweredBeforeTheOperatingSystemIsAsked`, `.TheLanguageAtomServiceAnswersAWorkersDeclaredLanguage` (gtest, `intl/locale/tests/gtest/TestStealthRegionalLocales.cpp`); `Intl_Locale_StealthSystemLocales.AWorkerThreadKeepsItsOwnDeclaredLanguage` (gtest of session-declaration); wrapper e2e `tests/test_context_locale_e2e.py::test_an_offscreen_canvas_of_a_worker_draws_with_the_language_group_of_its_context` and `::test_text_without_lang_takes_the_language_group_of_the_session_language` (to write)
+Prefs: none read here (the language comes from `juggler.locale.override` through `intl::SessionLanguageTag`, in
+`fingerprint/locale-time/session-declaration`)
+Test: gtests `Intl_Locale_StealthSystemLocales.*` (intl/locale/tests/gtest), wrapper:tests/test_context_locale_e2e.py,
+wrapper:tests/test_a_change_of_the_language_in_the_persona_file_is_one_languagechange_in_a_window_and_a_dedicated_worker_e2e.py
 
 ## What it does
 
-The language the session declares is the language of "the machine" for the two process-wide questions that have no context to ask: the regional locales (`LocaleService::GetRegionalPrefsLocales`, which feed the web-exposed locales, the date and time inputs and `AppDateTimeFormat`) and the language of text that declares none (`nsLanguageAtomService::GetLocaleLanguage`, which picks the font language group of a canvas without `lang`, of `nsFontCache` and of `EncodingToLang`). Both ask the host's `OSPreferences` when nothing is declared; when a language is declared the host is not asked, so a page does not measure the machine.
+The language the session declares is the machine's language for the two questions that have no context to ask: the regional
+preferences locales (web-exposed locales, date and time inputs, `AppDateTimeFormat`) and the language of text that declares none (the
+font language group of a canvas with no `lang`, `nsFontCache`, `EncodingToLang`). Both read `OSPreferences::GetRegionalPrefsLocales`, so
+the value is declared there and the operating system is not asked. Mozilla's own rule stays: the regional language is used only when it
+matches the app locale, unless the OS regional preferences are asked for.
 
-Only the input changes. The rule of `GetRegionalPrefsLocales` stays Mozilla's: the regional language is used only when it matches the app locale (a real en-US build on a de-DE machine formats as en-US), so a declared `ja-JP` in an en-US build leaves the app locales. When nothing is declared (the engine launched without the core) every caller keeps Firefox's own path.
+The atom of text with no `lang` is one per process. A worker asks first for the language its realm carries (`WorkerLocaleLanguage`), so an
+OffscreenCanvas in a worker of a context with its own language draws with that language group; the main thread of a second context keeps
+the session's. With nothing declared Firefox's own path runs.
 
-The atom is one per process, cached under `mLock` at the first call; a worker thread asks first for the language its realm carries (`WorkerLocaleLanguage`, a thread-local set at the birth of the realm), so an OffscreenCanvas in a worker of a context with its own language draws with that context's language group. A second context with its own language keeps the session's language for the main thread's layout and canvas.
-
-The logic is in `intl/locale/StealthSessionPrefs.cpp` (folder `fingerprint/locale-time/session-declaration`): `StealthDeclaredRegionalPrefsLocales` (in namespace `mozilla::intl`: when a language is declared, the declared tag as the only entry and the answer true; when nothing is declared, false with the list left as it was), `SessionLocaleLanguage` (the declared tag as a lowercase atom, else null), `WorkerLocaleLanguage`.
+A change of a context's language is one `languagechange` in windows and dedicated workers, as in a retail Firefox.
 
 ## Hooks in Mozilla files
 
-- `intl/locale/nsLanguageAtomService.cpp`: registration, an include of `StealthSessionPrefs.h` in a block of ours after Mozilla's includes; guard, first statement of `GetLocaleLanguage`: `if (nsAtom* worker = intl::WorkerLocaleLanguage()) return worker;` (the name has no `Stealth` prefix because the gtests of session-declaration call it, G41; the guard has an initializer because the result is the return value); anchor, inside `if (!mLocaleLanguage) {` before the OS lookup: `if ((mLocaleLanguage = intl::SessionLocaleLanguage())) return mLocaleLanguage;`. The anchor is a declared exception: it is a mid-function branch inside Mozilla's lazy initialisation under the write lock, which no guard or wrap of the function expresses without running Mozilla's initialisation first.
-- `intl/locale/LocaleService.cpp`: registration, an include of `StealthSessionPrefs.h` in a block of ours after Mozilla's includes; Mozilla's `OSPreferences::GetInstance()->GetRegionalPrefsLocales` calls stay as Mozilla wrote them, and two anchors of ours decide first. The first, as the first statement of Mozilla's `if (useOSLocales) {`: `if (StealthDeclaredRegionalPrefsLocales(aRetVal)) return NS_OK;` (it answers only when the OS regional preferences are used; `OSPreferences` has two other callers, `Troubleshoot.sys.mjs` and `TelemetryEnvironment.sys.mjs`, which keep the host's value, so the declaration is not applied at the source, and a guard at the head of the function would also answer when the preference is off). The second, an unbraced `if (!StealthDeclaredRegionalPrefsLocales(regionalPrefsLocales))` right after `LocaleService::GetInstance()->GetAppLocaleAsBCP47(appLocale);` and before Mozilla's untouched `if (NS_FAILED(OSPreferences::GetInstance()->GetRegionalPrefsLocales(...)))`: it conditions Mozilla's host query, so the host is not asked when a language is declared and the declared list goes through Mozilla's language match (`regionalPrefsLocales` is Mozilla's local, declared a few lines above, so a guard at the head of the function would run before it exists).
-- `intl/locale/moz.build`: registration of `StealthSessionPrefs.h` and `StealthSessionPrefs.cpp` (marker of session-declaration, which owns the files).
-- `intl/locale/tests/gtest/moz.build`: registration of `TestStealthRegionalLocales.cpp`.
+Each with what goes red without it.
 
-## Tests
+- `intl/locale/OSPreferences.cpp`: first statement of `GetRegionalPrefsLocales`, the declared tag as the only entry (the include is the one
+  of `session-declaration`). Gtests `TheDeclaredLanguageIsTheRegionalLanguage`, `WithTheOSLocalesPreferenceTheDeclaredLanguageIsTheOnlyOne`.
+- `intl/locale/nsLanguageAtomService.cpp`: include, and first statement of `GetLocaleLanguage` the worker's own language. Gtest
+  `TheLanguageAtomServiceAnswersAWorkersDeclaredLanguage`.
+- `docshell/base/BrowsingContext.cpp`: one call at the end of `DidSet(LanguageOverride)`, `StealthAnnounceLanguageOfTheContext` (of
+  `session-declaration`), that says the change once to the sandboxes of the automation and then to the windows. The persona file e2e.
+- `dom/base/nsGlobalWindowInner.cpp`: include, and the guard that lets Firefox's `intl.accept_languages` event pass only when the context's
+  field did not already say it. The persona file e2e (its control with no change of the resolved list).
+- `intl/locale/tests/gtest/moz.build`: our gtest.
 
-`TestStealthRegionalLocales.cpp` goes through `LocaleService::GetRegionalPrefsLocales`, the entry every caller uses: a declared `en-TT, en, en-US` is the only regional locale (the control with nothing declared is not `en-TT`); a declared `ja-JP` leaves the app locales (Mozilla's rule); with `intl.regional_prefs.use_os_locales` the declared `ja-JP` is the only locale (control: not `ja-JP` with nothing declared). The atom of the first call is not tested in-process: the service caches it for the life of the process.
+## Our own files
 
-`ADeclaredLanguageIsAnsweredBeforeTheOperatingSystemIsAsked` calls `StealthDeclaredRegionalPrefsLocales` on a list holding a sentinel: with a language declared the list is that language alone and the answer is true; with nothing declared the answer is false and the list is untouched, so Mozilla's call fills it. `TheLanguageAtomServiceAnswersAWorkersDeclaredLanguage` asks `nsLanguageAtomService::GetLocaleLanguage` from a worker thread that carries a declared language.
+- `intl/locale/tests/gtest/TestStealthRegionalLocales.cpp`
+- `juggler/tests/the_language_event_is_told_once_per_change_by_the_four_hooks_of_the_language.test.mjs`
 
-The gtest passes an empty list to `GetRegionalPrefsLocales` (Mozilla's function wants one) and leaves no state in the process: nothing it declares or caches outlives a test.
+No copy of Mozilla code.
+
+## Shape
+
+chosen: hooks=7 files=5 removed=1 conflicts=0; two calls at the end of DidSet of the language override: hooks=8 files=5 removed=1 conflicts=0; why one function of ours holds the order of the two announcements, and Mozilla's function gets one line.
+
+The other shape adds a second line to BrowsingContext::DidSet(FieldIndex<IDX_LanguageOverride>) in docshell/base/BrowsingContext.cpp: the
+declared language is announced, then the languagechange event, both after the field has changed, so the two belong to one call.

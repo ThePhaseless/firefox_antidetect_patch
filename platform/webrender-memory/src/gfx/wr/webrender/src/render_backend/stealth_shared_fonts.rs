@@ -22,6 +22,8 @@
 //! `FontTemplateMap::delete_fonts`, `FontInstanceMap::clear_namespace`, `FontInstanceMap::delete_font_instances`,
 //! `FontInstanceKeyMap::clear_namespace` and `FontKeyMap::clear_namespace`: the steps of
 //! `ResourceCache::clear_namespace` that work on the shared resources, in the same order.
+//! STEALTH-MIRROR(resourcecache-clear-namespace) ResourceCache::clear_namespace
+//! of resource_cache.rs at FIREFOX_159_0_RELEASE.
 
 use api::IdNamespace;
 use api::FontKey;

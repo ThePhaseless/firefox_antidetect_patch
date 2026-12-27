@@ -12,6 +12,12 @@ without them says `<dest> not verified` and trusts the pin. Every closed file is
 of tools/gtest-suites.json the directory defines, derived by tools/gtest_list.py from the files, so the list holds a suite whose sources are
 closed. Nothing in CLOSED.json is written by hand: `pin` reads the commit from the checkout, hashes the directory and derives the rows.
 
+WHAT THE OPEN CODE AND THE CLOSED CODE SHARE. A symbol of ours that only the closed files call is listed in `closed_callers` of the FOLDER.json of the
+folder that holds the CLOSED.json: tools/dead_code.py accepts exactly those symbols, and a build that has the closed files is red when one of them is not
+used there (`caller_problems`). The names of the closed source files are written nowhere in the series: a build that has the files looks for each of
+them in every file of the series (`name_problems`), and `check`, which has no list of them, refuses a path under a closed `dest` that names a file no
+MANIFEST registers (`path_problems`). No failure of the three prints a name of a closed file.
+
     python tools/closed.py tree-sha256 <dir>                  prints the tree_sha256 of a directory
     python tools/closed.py pin --folder <series folder> --dest <dest> --repo <owner/name> --path <path in the repo> --checkout <local checkout>
                                                               writes <series folder>/CLOSED.json from a clean checkout of the private repo
@@ -24,6 +30,10 @@ closed. Nothing in CLOSED.json is written by hand: `pin` reads the commit from t
     problems(entry, directory)         -> list[Failure]       the directory is not the pinned one
     lay_in(source, dest, directory, env)                      puts every file at dest/<relative path> into the index of `env`, mode 100644
     not_verified(dest)                 -> str                 the line printed when a check ran without the closed files
+    closed_callers(root, folder)       -> list[str]           the `closed_callers` of the folder's FOLDER.json
+    caller_problems(root, entry, directory) -> list[Failure]  a declared symbol the closed files do not use outside their tests
+    name_problems(root, entry, directory)   -> list[Failure]  one per line of the series that names a closed source file
+    path_problems(root, dests)         -> list[Failure]       one per line that names a file under a closed dest no MANIFEST registers
 """
 from __future__ import annotations
 
@@ -38,6 +48,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dead_code import TEST, strip  # noqa: E402
 from failure import fail  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -46,6 +57,10 @@ MODE = "100644"
 KEYS = ("dest", "repo", "path", "commit", "tree_sha256", "gtest_suites")
 ROW_KEYS = {"suite", "windows_only", "linux_only"}
 REGULAR_MODES = (b"100644", b"100755")
+CALLERS = "closed_callers"
+SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".h", ".inc", ".mm", ".rs", ".s", ".asm"}
+SKIPPED_DIRS = {".git", "__pycache__", ".pytest_cache"}
+RULE_SERIES = "series-01-export-is-the-only-writer"
 RULE = "repo-06-what-a-tool-can-write-a-tool-writes"
 RULE_TOOL = "repo-04-every-failure-says-where-what-fix-rule"
 REPO = re.compile(r"[\w.-]+/[\w.-]+")
@@ -194,6 +209,88 @@ def _tree_text(pairs) -> str:
 
 def _digest(pairs) -> str:
     return hashlib.sha256(_tree_text(pairs).encode("utf-8")).hexdigest()
+
+
+def closed_callers(root: Path, folder: str) -> list:
+    """The `closed_callers` of `folder`'s FOLDER.json; [] when there is none. tools/folders.py judges the shape."""
+    try:
+        data = json.loads((Path(root) / folder / "FOLDER.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    names = data.get(CALLERS) if isinstance(data, dict) else None
+    return [n for n in names if isinstance(n, str) and re.fullmatch(r"\w+", n)] if isinstance(names, list) else []
+
+
+def caller_problems(root: Path, entry: dict, directory) -> list:
+    """A declared symbol no file of the closed directory uses, tests and comments apart."""
+    names = closed_callers(root, entry["folder"])
+    if not names:
+        return []
+    base = Path(directory)
+    code = "\n".join(strip((base / rel).read_text(encoding="utf-8", errors="replace"), Path(rel).suffix)
+                     for rel in files_of_dir(base) if not TEST.search(rel))
+    return [fail("%s/FOLDER.json" % entry["folder"], "%s lists `%s`, and the files of %s do not use it outside their tests" % (CALLERS, name, entry["dest"]),
+                 "remove it from %s (and the symbol, if nothing else uses it), or call it in the closed repository and pin that commit" % CALLERS,
+                 RULE_SERIES) for name in names if not re.search(r"\b%s\b" % name, code)]
+
+
+def _series_lines(root: Path, wanted):
+    """(relative path, line number, line) of every line of each text file of the series checkout at `root` in which `wanted` is found.
+    `wanted` never matches across a newline, so a file it does not find anywhere has no line to give and is not split into lines."""
+    root = Path(root)
+    for current, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in SKIPPED_DIRS)
+        for name in sorted(names):
+            path = Path(current) / name
+            data = path.read_bytes() if path.is_file() else b"\0"
+            if b"\0" in data[:8192]:
+                continue
+            text = data.decode("utf-8", errors="replace")
+            if not wanted.search(text):
+                continue
+            relative = path.relative_to(root).as_posix()
+            for number, line in enumerate(text.split("\n"), 1):
+                yield relative, number, line
+
+
+def _registered(root: Path) -> set:
+    """Every path of the tree a MANIFEST.json of the series lists as modified or added."""
+    found = set()
+    for path in Path(root).rglob("MANIFEST.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            found.update(data.get("modified", []))
+            found.update(data.get("added", {}))
+    return found
+
+
+def name_problems(root: Path, entry: dict, directory) -> list:
+    """One failure per line of the series that holds the name of a source file of the closed directory. The names the series itself
+    carries (registered files) are not secrets of the closed directory. The name is never printed."""
+    public = {path.rsplit("/", 1)[-1] for path in _registered(root)}
+    names = {rel.rsplit("/", 1)[-1] for rel in files_of_dir(directory) if Path(rel).suffix.lower() in SOURCE_SUFFIXES} - public
+    if not names:
+        return []
+    wanted = re.compile(r"(?<![\w.-])(?:%s)(?![\w-])" % "|".join(map(re.escape, sorted(names, key=len, reverse=True))))
+    return [fail("%s:%d" % (rel, number), "it names a source file of the closed directory of %s/%s (the name is not printed)" % (entry["folder"], NAME),
+                 "write \"the closed directory\" in place of the file name", RULE_SERIES)
+            for rel, number, line in _series_lines(root, wanted) if wanted.search(line)]
+
+
+def path_problems(root: Path, dests: list) -> list:
+    """One failure per line of the series that writes a file under a closed `dest` no MANIFEST.json registers. It needs no list of the closed files."""
+    if not dests:
+        return []
+    heads = "|".join(r"[\\/]".join(map(re.escape, dest.split("/"))) for dest in dests)
+    wanted = re.compile(r"(?<![\w-])(?:%s)(?:[\\/][\w.-]+)*[\\/][\w-]+(?:\.[A-Za-z0-9]+)+(?![\w-])" % heads, re.I)
+    registered = _registered(root)
+    return [fail("%s:%d" % (rel, number), "it names a file under a closed directory that no MANIFEST.json registers (the name is not printed)",
+                 "write \"the closed directory\" (or a directory of it) in place of the file path", RULE_SERIES)
+            for rel, number, line in _series_lines(root, wanted)
+            if any(m.group(0).replace("\\", "/") not in registered for m in wanted.finditer(line))]
 
 
 def _file_sha256(path: Path) -> str:

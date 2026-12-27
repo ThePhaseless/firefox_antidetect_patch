@@ -1,76 +1,42 @@
 [
  {
-  "file": "dom/media/webspeech/synth/SpeechSynthesis.cpp",
-  "function": "",
+  "file": "dom/base/test/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [\"TestStealthContainerTimezone.cpp\"]  # STEALTH-HOOK(fingerpr",
   "kind": "add",
   "form": "registration",
-  "line": "#include \"StealthSpeechVoices.h\"  // STEALTH-HOOK(fingerprint/media/speech-voices)",
-  "test": "wrapper:tests/test_voices_e2e.py::test_the_voices_are_retail_windows_in_its_order_and_none_is_the_default"
- },
- {
-  "file": "dom/media/webspeech/synth/SpeechSynthesis.cpp",
-  "function": "void SpeechSynthesis::GetVoices(",
-  "kind": "add",
-  "form": "anchor",
-  "line": "  if (StealthGetVoices(this, aResult, mVoiceCache)) return;  // STEALTH-HOOK(fingerprint/media/speech-voices)",
-  "test": "wrapper:tests/test_voices_e2e.py::test_the_voices_are_retail_windows_in_its_order_and_none_is_the_default",
-  "anchor": "if (nsContentUtils::ShouldResistFingerprinting(docShell, RFPTarget::SpeechSynthesis)) { return; }",
-  "why": "a guard at the head would run before aResult.Clear() and the RFP check, and would have to redo both inside our function (G28/G16); G32 does not apply because RFP is only false by default, not locked"
- },
- {
-  "file": "dom/media/webspeech/synth/SpeechSynthesisVoice.cpp",
-  "function": "",
-  "kind": "add",
-  "form": "registration",
-  "line": "#include \"StealthSpeechVoice.h\"  // STEALTH-HOOK(fingerprint/media/speech-voices)",
-  "test": "wrapper:tests/test_voices_e2e.py::test_the_voice_uri_is_the_retail_form_and_an_empty_list_falls_to_the_registry"
- },
- {
-  "file": "dom/media/webspeech/synth/SpeechSynthesisVoice.cpp",
-  "function": "void SpeechSynthesisVoice::GetVoiceURI(nsString& aRetval) const {",
-  "kind": "add",
-  "form": "guard",
-  "line": "  if (StealthVoiceRetailURI(mUri, aRetval)) return;  // STEALTH-HOOK(fingerprint/media/speech-voices)",
-  "test": "wrapper:tests/test_voices_e2e.py::test_the_voice_uri_is_the_retail_form_and_an_empty_list_falls_to_the_registry"
- },
- {
-  "file": "dom/media/webspeech/synth/SpeechSynthesisVoice.cpp",
-  "function": "void SpeechSynthesisVoice::GetName(nsString& aRetval) const {",
-  "kind": "add",
-  "form": "guard",
-  "line": "  if (StealthVoiceName(mUri, aRetval)) return;  // STEALTH-HOOK(fingerprint/media/speech-voices)",
-  "test": "wrapper:tests/test_voices_e2e.py::test_the_voices_are_retail_windows_in_its_order_and_none_is_the_default"
- },
- {
-  "file": "dom/media/webspeech/synth/SpeechSynthesisVoice.cpp",
-  "function": "void SpeechSynthesisVoice::GetLang(nsString& aRetval) const {",
-  "kind": "add",
-  "form": "guard",
-  "line": "  if (StealthVoiceLang(mUri, aRetval)) return;  // STEALTH-HOOK(fingerprint/media/speech-voices)",
-  "test": "wrapper:tests/test_voices_e2e.py::test_the_voices_are_retail_windows_in_its_order_and_none_is_the_default"
- },
- {
-  "file": "dom/media/webspeech/synth/SpeechSynthesisVoice.cpp",
-  "function": "bool SpeechSynthesisVoice::LocalService() const {",
-  "kind": "add",
-  "form": "guard",
-  "line": "  if (bool stealth = false; StealthVoiceLocal(mUri, &stealth)) return stealth;  // STEALTH-HOOK(fingerprint/media/speech-voices)",
-  "test": "wrapper:tests/test_voices_e2e.py::test_the_voices_are_retail_windows_in_its_order_and_none_is_the_default"
- },
- {
-  "file": "dom/media/webspeech/synth/SpeechSynthesisVoice.cpp",
-  "function": "bool SpeechSynthesisVoice::Default() const {",
-  "kind": "add",
-  "form": "guard",
-  "line": "  if (bool stealth = false; StealthVoiceDefault(mUri, &stealth)) return stealth;  // STEALTH-HOOK(fingerprint/media/speech-voices)",
-  "test": "wrapper:tests/test_voices_e2e.py::test_the_voices_are_retail_windows_in_its_order_and_none_is_the_default"
+  "line": "UNIFIED_SOURCES += [\"TestStealthSpeechVoices.cpp\"]  # STEALTH-HOOK(fingerprint/media/speech-voices)",
+  "test": "gtest:StealthSpeechVoices.AChangeOfTheListIsOneNoticeAndTheSameListIsNone"
  },
  {
   "file": "dom/media/webspeech/synth/moz.build",
   "function": "UNIFIED_SOURCES += [",
   "kind": "add",
   "form": "registration",
-  "line": "UNIFIED_SOURCES += [\"StealthSpeechVoice.cpp\", \"StealthSpeechVoices.cpp\"]  # STEALTH-HOOK(fingerprint/media/speech-voices)",
-  "test": "wrapper:tests/test_voices_e2e.py::test_the_voices_are_retail_windows_in_its_order_and_none_is_the_default"
+  "line": "DIRS += [\"stealth\"]  # STEALTH-HOOK(fingerprint/media/speech-voices)",
+  "test": "gtest:StealthSpeechVoices.TheCategoryHoldsOnlyTheBackendsWeKnow"
+ },
+ {
+  "file": "dom/media/webspeech/synth/nsSynthVoiceRegistry.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"mozilla/dom/StealthSpeechService.h\"  // STEALTH-HOOK(fingerprint/media/speech-voices)",
+  "test": "gtest:StealthSpeechVoices.TheServiceHoldsTheListInTheRegistryAsTheVoicesOfSapi"
+ },
+ {
+  "file": "dom/media/webspeech/synth/nsSynthVoiceRegistry.cpp",
+  "function": "nsSynthVoiceRegistry::AddVoice(nsISpeechService* aService,",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (StealthDivertHostVoice(aService, aUri, aName, aLang, aLocalService, aQueuesUtterances)) return NS_OK;  // STEALTH-HOOK(fingerprint/media/speech-voices)",
+  "test": "gtest:StealthSpeechVoices.AServiceOfTheHostPublishesNothingWhileAListIsDeclared"
+ },
+ {
+  "file": "dom/media/webspeech/synth/nsSynthVoiceRegistry.cpp",
+  "function": "nsSynthVoiceRegistry::NotifyVoicesChanged() {",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (StealthHostNotifySuppressed()) return NS_OK;  // STEALTH-HOOK(fingerprint/media/speech-voices)",
+  "test": "gtest:StealthSpeechVoices.AServiceOfTheHostPublishesNothingWhileAListIsDeclared"
  }
 ]

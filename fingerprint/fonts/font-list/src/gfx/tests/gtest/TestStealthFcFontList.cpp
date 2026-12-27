@@ -162,9 +162,7 @@ TEST(StealthFcFontList, PatternWithoutFamily)
 
 TEST(StealthFcFontList, SkipsSystemFontSet)
 {
-  EXPECT_TRUE(StealthSkipsSystemFontSetCore(true));
-  // Negative control: stock Firefox enumerates the system font set.
-  EXPECT_FALSE(StealthSkipsSystemFontSetCore(false));
+  EXPECT_TRUE(StealthSkipsSystemFontSet(nullptr));
 }
 
 // A page's screenshot goes to the parent as a font file and an index, and the
@@ -277,7 +275,7 @@ TEST_F(StealthFcBundleFonts, TheFontOfAFileOfTheBundleIsMadeFromThatFile)
 // The other question, apart from the file: a collection (.ttc) holds several
 // faces, and the descriptor of one is the path and the index of that face. The
 // parent has to make the face it was told (Cambria Math is index 1 of
-// cambria6_99.ttc, not Cambria), or WebRender draws another face of the file.
+// cambria.ttc, not Cambria), or WebRender draws another face of the file.
 TEST_F(StealthFcBundleFonts, EachFaceOfACollectionIsMadeWithItsOwnIndex)
 {
   using mozilla::gfx::UnscaledFontFontconfig;
@@ -324,7 +322,7 @@ TEST_F(StealthFcBundleFonts, EachFaceOfACollectionIsMadeWithItsOwnIndex)
                           f.mFile.get(), f.mIndex, fc->GetIndex());
     }
   }
-  // The bundle has collections (cambria6_99.ttc, msgothic5_32.ttc, ...): none
+  // The bundle has collections (cambria.ttc, msgothic.ttc, ...): none
   // would make the loop above prove nothing.
   ASSERT_GT(collectionFaces, 0u);
   EXPECT_EQ(0u, wrong) << wrong << " of " << collectionFaces
@@ -334,22 +332,44 @@ TEST_F(StealthFcBundleFonts, EachFaceOfACollectionIsMadeWithItsOwnIndex)
 
 // The hooks of the font list that read the manifest (the Linux gtest run has the
 // bundle, as the two tests above need it).
-TEST_F(StealthFcBundleFonts, FacesForFamilyComeFromTheManifestOnlyUnderBundleOnly)
+// The manifest carries the aliases, so the host substitute tables are not read.
+TEST_F(StealthFcBundleFonts, SkipsHostSubstitutes)
+{
+  EXPECT_TRUE(StealthSkipsHostSubstitutes(nullptr));
+}
+
+// An alias of the manifest (the `A|Helv|Microsoft Sans Serif` record) becomes
+// its target, lowercased, through the overload the hook calls.
+TEST_F(StealthFcBundleFonts, AliasOfTheManifestIsApplied)
+{
+  nsAutoCString key("helv"_ns);
+  StealthApplyAlias(gfxPlatformFontList::PlatformFontList(), key);
+  EXPECT_STREQ(key.get(), "microsoft sans serif");
+}
+
+TEST_F(StealthFcBundleFonts, FacesForFamilyComeFromTheManifest)
 {
   StealthBundleFontList* bundle = StealthBundleFontList::Get();
   ASSERT_FALSE(bundle->Families().IsEmpty());
-  const auto& family = bundle->Families()[0];
-  // Negative control: stock Firefox asks the platform, so the hook appends
-  // nothing.
-  nsTArray<mozilla::fontlist::Face::InitData> none;
-  EXPECT_FALSE(StealthFacesForFamilyCore(false, family.mName, none));
-  EXPECT_TRUE(none.IsEmpty());
+  gfxPlatformFontList* list = gfxPlatformFontList::PlatformFontList();
+  ASSERT_TRUE(list);
+  ASSERT_TRUE(list->SharedFontList());
+  mozilla::fontlist::Family* family = nullptr;
+  {
+    nsTArray<FamilyAndGeneric> families;
+    ASSERT_TRUE(list->FindAndAddFamilies(
+        nullptr, mozilla::StyleGenericFontFamily::None,
+        nsCString(bundle->Families()[0].mName), &families,
+        gfxPlatformFontList::FindFamiliesFlags(0)));
+    family = families[0].mFamily.mShared;
+  }
+  ASSERT_TRUE(family);
   nsTArray<mozilla::fontlist::Face::InitData> faces;
-  EXPECT_TRUE(StealthFacesForFamilyCore(true, family.mName, faces));
+  EXPECT_TRUE(StealthFacesForFamily(list, family, faces));
   EXPECT_FALSE(faces.IsEmpty());
 }
 
-TEST_F(StealthFcBundleFonts, CommonFallbackIsTheManifestListUnderBundleOnly)
+TEST_F(StealthFcBundleFonts, CommonFallbackIsTheManifestList)
 {
   StealthBundleFontList* bundle = StealthBundleFontList::Get();
   nsTArray<const char*> expected;
@@ -358,8 +378,9 @@ TEST_F(StealthFcBundleFonts, CommonFallbackIsTheManifestListUnderBundleOnly)
   ASSERT_FALSE(expected.IsEmpty());
   nsTArray<const char*> list;
   list.AppendElement("Platform");
-  StealthReplaceCommonFallbackFontsCore(
-      true, 'a', mozilla::intl::Script::LATIN, FontPresentation::Any, list);
+  StealthReplaceCommonFallbackFonts(gfxPlatformFontList::PlatformFontList(),
+                                    'a', mozilla::intl::Script::LATIN,
+                                    FontPresentation::Any, list);
   ASSERT_EQ(expected.Length(), list.Length());
   for (size_t i = 0; i < expected.Length(); ++i) {
     EXPECT_STREQ(expected[i], list[i]);
@@ -409,12 +430,9 @@ TEST_F(StealthFcBundleFonts, ReportBundleFiles)
 }
 
 // gfxTextRun.cpp: gfxFontGroup::FindFallbackFaceForChar asks the same predicate
-// as GlobalFontFallback; with the font list built (bundle-only) it never
-// defers, whatever the async pref says. The negative control is the
-// aBundleOnly = false row of StealthFontListHooks.MayDeferCmapLoading.
-TEST_F(StealthFcBundleFonts, FallbackNeverDefersUnderBundleOnly)
+// as GlobalFontFallback; it never defers, whatever the async pref says.
+TEST_F(StealthFcBundleFonts, FallbackNeverDefers)
 {
-  ASSERT_TRUE(gfxPlatformFontList::PlatformFontList()->StealthBundleOnly());
   EXPECT_FALSE(StealthFallbackMayDefer(true));
   EXPECT_FALSE(StealthFallbackMayDefer(false));
 }
@@ -476,7 +494,7 @@ void MakeEveryBundledEntry(nsTArray<BundledEntry>& aOut, nsCString& aWhy) {
 // mapping), and the question "is there this table" gets the same answer. A
 // zero-length directory entry is the one place the two differ (the old path
 // answered a blob of length 0, FreeType's size test says "no table"), and the
-// bundle has one (monbaiti5_54.ttf, fpgm): an empty table is an absent one for
+// bundle has one (monbaiti.ttf, fpgm): an empty table is an absent one for
 // every reader (FreeType reads the hinting tables from its own stream; no
 // Gecko code asks for fpgm), so the two answers are the same table.
 TEST_F(StealthFcBundleFonts, EveryFaceAnswersTheTablesTheOldPathAnswered)
@@ -498,7 +516,7 @@ TEST_F(StealthFcBundleFonts, EveryFaceAnswersTheTablesTheOldPathAnswered)
     RefPtr<StealthBundleFontList::FileBlob> blob = bundle->GetFaceBlob(e.mFile);
     ASSERT_TRUE(blob) << e.mFile.get();
     const mozilla::SFNTHeader* header =
-        gfxFontUtils::FindSfntOffset(blob->Data(), e.mIndex);
+        StealthFindSfntOffset(blob->Data(), e.mIndex);
     ASSERT_TRUE(header) << e.mFile.get();
     const uint32_t numTables = header->numTables;
     const auto* dir =
@@ -515,7 +533,7 @@ TEST_F(StealthFcBundleFonts, EveryFaceAnswersTheTablesTheOldPathAnswered)
 
     for (uint32_t tag : tags) {
       hb_blob_t* oldBlob =
-          gfxFontUtils::GetTableFromFontData(blob->Data(), tag, e.mIndex);
+          StealthGetTableFromFontData(blob->Data(), tag, e.mIndex);
       hb_blob_t* newBlob = e.mEntry->GetFontTable(tag);
       if (emptyTags.Contains(tag)) {
         // Empty in the directory: the old path's blob has no bytes and the new
@@ -693,7 +711,7 @@ TEST(StealthBundleFTFace, TheFaceSurvivesTheCallerDroppingItsBlob)
   nsCString tried;
   // The test's own reference: the count it reads is the face's share on top.
   RefPtr<StealthBundleFontList::FileBlob> watch = BlobOfConsolas(tried);
-  ASSERT_TRUE(watch) << "the bundled consola7_00.ttf could not be read;"
+  ASSERT_TRUE(watch) << "the bundled consola.ttf could not be read;"
                      << " looked at:" << tried.get();
   const int32_t before = RefCountOf(watch);
   RefPtr<SharedFTFace> face;
@@ -701,12 +719,12 @@ TEST(StealthBundleFTFace, TheFaceSurvivesTheCallerDroppingItsBlob)
     RefPtr<StealthBundleFontList::FileBlob> blob = watch;
     EXPECT_EQ(before + 1, RefCountOf(watch));
     face =
-        StealthCreateBundleSharedFTFace(blob, "/bundle/consola7_00.ttf"_ns, 0);
+        StealthCreateBundleSharedFTFace(blob, "/bundle/consola.ttf"_ns, 0);
     ASSERT_TRUE(face);
     // The face took exactly one reference of its own.
     EXPECT_EQ(before + 2, RefCountOf(watch));
     EXPECT_EQ(nullptr, face->GetFontData().get());
-    EXPECT_STREQ("/bundle/consola7_00.ttf", face->GetFilename());
+    EXPECT_STREQ("/bundle/consola.ttf", face->GetFilename());
     EXPECT_EQ(0, face->GetFaceIndex());
     // The face's stream reads the blob's own bytes.
     EXPECT_EQ(static_cast<const void*>(blob->Data()),

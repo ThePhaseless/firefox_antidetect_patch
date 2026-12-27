@@ -16,8 +16,25 @@
 //
 // This engine is a full Firefox, so Remote Settings is there and would sync all
 // three collections from the network. The hook in RemoteSecuritySettings.init()
-// asks ownsSync() and returns before any of the three clients exists: Remote
-// Settings never syncs them, at any launch.
+// asks ownsSync() and returns before any of the three clients exists: while
+// ownsSync() is true Remote Settings does not sync them.
+//
+// The data the core puts in the profile have an age, and cert_storage trusts the
+// CRLite filters for ten days. The core says when it generated them, in seconds, in
+// zoom.stealth.securitystate.generated_at:
+//
+//   absent  nothing is known: the module owns the sync for the whole session;
+//   0       the core put nothing: ownsSync() is false at once, and Mozilla's code
+//           runs as in a retail Firefox with a new profile;
+//   N       the module owns the sync until the clock passes N + 7 days. Then the
+//           sync goes back to Remote Settings, once, for the rest of the session.
+//
+// The clock is read at each poll of Remote Settings (its own 24 hours, and the
+// startup one), never on a timer of ours. Going back is in order: first the bundle of
+// the intermediates is put in the attachments cache, as IntermediatePreloads does
+// for a new profile, then RemoteSecuritySettings.init(). Done the other way round,
+// the end of the poll would find no bundle yet and fetch the intermediates one by one.
+// A bundle that fails leaves the sync here and is tried again at the next poll.
 //
 // The engine has one job here, and it is not done at a normal launch. A normal
 // launch imports nothing: cert_storage opens <profile>/security_state/ by itself
@@ -70,6 +87,14 @@ const PREF_GENERATE = "zoom.stealth.securitystate.generate";
 const PREF_INTERMEDIATES = "zoom.stealth.intermediates.file";
 const PREF_ONECRL = "zoom.stealth.onecrl.file";
 const PREF_CRLITE = "zoom.stealth.crlite.file";
+const PREF_GENERATED_AT = "zoom.stealth.securitystate.generated_at";
+// Three days short of the ten cert_storage allows, and Remote Settings polls once a day.
+const STALE_AFTER_S = 7 * 24 * 60 * 60;
+// The intermediates client as the constructor of IntermediatePreloads asks for it
+// (RemoteSecuritySettings.sys.mjs): the same client is then the one it gets.
+const SECURITY_STATE_BUCKET = "security-state";
+const SECURITY_STATE_SIGNER = "onecrl.content-signature.mozilla.org";
+const INTERMEDIATES_LOCAL_FIELDS = ["cert_import_complete"];
 const FORMAT = 1;
 const RESULT_FILE = "securitystate-result.json";
 const RESULT_FORMAT = 1;
@@ -85,10 +110,14 @@ const READY_TIMEOUT_MS = 30000;
 
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
+  RemoteSecuritySettings:
+    "resource://gre/modules/psm/RemoteSecuritySettings.sys.mjs",
+  RemoteSettings: "resource://services-settings/remote-settings.sys.mjs",
   clearTimeout: "resource://gre/modules/Timer.sys.mjs",
   setTimeout: "resource://gre/modules/Timer.sys.mjs",
 });
 
+// STEALTH-MIRROR(security-state-classes) CertInfo and the revocation states, RemoteSecuritySettings.sys.mjs at FIREFOX_159_0_RELEASE
 class CertInfo {
   constructor(cert, subject) {
     this.cert = cert;
@@ -306,6 +335,13 @@ export const StealthSecurityState = {
   lastReady: null,
   _ready: null,
 
+  // The hand back to Remote Settings (see the head of the file).
+  _handedBack: false,
+  _watching: false,
+  _polling: false,
+  _caching: null,
+  _cached: false,
+
   /**
    * Whether this module, and not Remote Settings, owns the sync of the three
    * collections of the security-state bucket. RemoteSecuritySettings.init() returns
@@ -314,7 +350,93 @@ export const StealthSecurityState = {
    * @returns {boolean}
    */
   ownsSync() {
+    if (this._handedBack) {
+      return false;
+    }
+    if (Services.prefs.getBoolPref(PREF_GENERATE, false)) {
+      return true;
+    }
+    const generatedAt = Services.prefs.getIntPref(PREF_GENERATED_AT, -1);
+    if (generatedAt == 0) {
+      this._handedBack = true;
+      return false;
+    }
+    if (generatedAt > 0) {
+      this._watch(generatedAt);
+    }
     return true;
+  },
+
+  // Once: looks at the age now and at the start of each poll of Remote Settings.
+  _watch(generatedAt) {
+    if (this._watching) {
+      return;
+    }
+    this._watching = true;
+    const staleAt = (generatedAt + STALE_AFTER_S) * 1000;
+    Services.obs.addObserver(() => {
+      this._polling = true;
+      this._cacheWhenStale(staleAt);
+    }, "remote-settings:changes-poll-start");
+    // A client registered while a poll is running is forgotten when the poll ends
+    // (_invalidatePolling in remote-settings.sys.mjs): init() waits for the end.
+    // pollChanges() notifies sync-error once, after its last collection, so it is an
+    // end. A request for the changes that fails notifies nothing: _polling stays
+    // true and init() waits for the end of the next poll, a day later (the data are
+    // then nine days old at the sync, within the ten of cert_storage).
+    const ended = () => {
+      this._polling = false;
+      if (this._cached) {
+        this._handBack();
+      }
+    };
+    Services.obs.addObserver(ended, "remote-settings:changes-poll-end");
+    Services.obs.addObserver(ended, "remote-settings:sync-error");
+    this._cacheWhenStale(staleAt);
+  },
+
+  _cacheWhenStale(staleAt) {
+    if (this._handedBack || this._cached || this._caching) {
+      return;
+    }
+    if (Date.now() < staleAt) {
+      return;
+    }
+    this._caching = this._cacheIntermediatesBundle().then(cached => {
+      this._caching = null;
+      this._cached = cached;
+      if (cached && !this._polling) {
+        this._handBack();
+      }
+    });
+  },
+
+  // cacheAll() resolves true when it filled the cache, null when it skipped (offline,
+  // or the cache already has data) and false when something failed.
+  async _cacheIntermediatesBundle() {
+    try {
+      const client = lazy.RemoteSettings("intermediates", {
+        bucketName: SECURITY_STATE_BUCKET,
+        signerName: SECURITY_STATE_SIGNER,
+        localFields: INTERMEDIATES_LOCAL_FIELDS,
+      });
+      const filled = await client.attachments.cacheAll();
+      return (
+        filled === true ||
+        (filled === null && (await client.attachments.cacheImpl.hasData()))
+      );
+    } catch (e) {
+      return false;
+    }
+  },
+
+  _handBack() {
+    if (this._handedBack) {
+      return;
+    }
+    // Before init(), which asks ownsSync().
+    this._handedBack = true;
+    lazy.RemoteSecuritySettings.init();
   },
 
   /**

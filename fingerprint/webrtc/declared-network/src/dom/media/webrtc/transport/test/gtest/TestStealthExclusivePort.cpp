@@ -28,6 +28,7 @@
 
 // nICEr is C++: its headers are not wrapped in extern "C".
 // clang-format off
+#include "nr_stealth_nicer_config.h"
 #include <csi_platform.h>
 #include "nr_api.h"
 #include "transport_addr.h"
@@ -37,6 +38,7 @@
 // clang-format on
 
 #include "nr_socket_prsock.h"
+#include "nr_stealth_socket.h"
 #include "nr_stealth_network.h"
 #include "nricectx.h"
 #include "mozilla/RefPtr.h"
@@ -139,7 +141,7 @@ TEST(StealthExclusivePort, APortHeldOnTheLoopbackIsRefusedToADeclaredHostSocket)
   const uint16_t held = PortOf(holder);
 
   nr_transport_addr heldAddr = UdpAddr(kDeclared, held);
-  RefPtr<NrSocket> refused = new NrSocket();
+  RefPtr<NrSocket> refused = new StealthNrSocket();
   int result = -1;
   OnSocketThread([&] { result = refused->create(&heldAddr); });
   if (result == 0) {
@@ -209,7 +211,7 @@ TEST(StealthExclusivePort, AfterTheBindOfADeclaredHostSocketNoOtherSocketCanBind
     PR_Close(probe);
 
     nr_transport_addr addr = UdpAddr(kDeclared, port);
-    RefPtr<NrSocket> ours = new NrSocket();
+    RefPtr<NrSocket> ours = new StealthNrSocket();
     int result = -1;
     OnSocketThread([&] { result = ours->create(&addr); });
     if (result != 0) {

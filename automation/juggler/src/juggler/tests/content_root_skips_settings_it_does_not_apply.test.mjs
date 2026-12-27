@@ -19,14 +19,14 @@ const root = () => {
 };
 
 test('a setting the root does not apply is skipped at initialize, the others are applied', () => {
-  let tree;
-  assert.doesNotThrow(() => {
-    ({ tree } = initializeRoot({
-      browsingContext: root(),
-      settings: { somethingFromTheFuture: 1, bypassCSP: true },
-    }));
-  });
-  assert.deepEqual(tree.docShellSettings.slice(0, 1), [{ bypassCSP: true }]);
+  const applied = [];
+  const browsingContext = root();
+  browsingContext.setGeolocationServiceOverride = (...args) => applied.push(args);
+  assert.doesNotThrow(() => initializeRoot({
+    browsingContext,
+    settings: { somethingFromTheFuture: 1, geolocation: null },
+  }));
+  assert.deepEqual(applied, [[]]);
 });
 
 test('a setting the root does not apply is skipped when the parent sends it, whatever the name', () => {

@@ -4,7 +4,18 @@
 
 const uuidGen = Cc["@mozilla.org/uuid-generator;1"].getService(Ci.nsIUUIDGenerator);
 
+const {setTimeout, clearTimeout} = ChromeUtils.importESModule('resource://gre/modules/Timer.sys.mjs');
+
 export class Helper {
+  // The touch screen is the declared machine's (dom.maxtouchpoints.testing.value), which Firefox itself reads for everything a
+  // page asks about touch. No command turns it on: a page with touch events and no touch points is a PC nobody has.
+  requireTouchScreen() {
+    if (Services.prefs.getIntPref('dom.maxtouchpoints.testing.value', 0) <= 0) {
+      throw new Error('This browser declares a PC without a touch screen: use click(), or declare a touch screen ' +
+          'in the persona (hardware.max_touch_points).');
+    }
+  }
+
   decorateAsEventEmitter(objectToDecorate) {
     const { EventEmitter } = ChromeUtils.importESModule('resource://gre/modules/EventEmitter.sys.mjs');
     const emitter = new EventEmitter();
@@ -48,13 +59,11 @@ export class Helper {
   }
 
   // What a docShell is told by the client, written to every docShell of the page that is in this process: the
-  // flags live on the docShell, and the code that reads them (the CSP bypass, the file chooser of an <input>)
+  // flags live on the docShell, and the code that reads them (the file chooser of an <input>)
   // reads the docShell of the document it runs for, not the root's. `settings` names only what it sets.
   applyDocShellSettings(docShell, settings) {
     if (!docShell)
       return;
-    if (settings.bypassCSP !== undefined)
-      docShell.bypassCSPEnabled = !!settings.bypassCSP;
     if (settings.interceptFileChooser !== undefined)
       docShell.fileInputInterceptionEnabled = !!settings.interceptFileChooser;
   }
@@ -102,6 +111,22 @@ export class Helper {
     });
   }
 
+  // True at the first of `eventNames` on `receiver`, false when `ms` pass first. Nothing is left listening either way.
+  awaitFirst(receiver, eventNames, ms) {
+    return new Promise(resolve => {
+      const done = heard => {
+        clearTimeout(timer);
+        for (const name of eventNames)
+          receiver.removeEventListener(name, onEvent);
+        resolve(heard);
+      };
+      const onEvent = () => done(true);
+      const timer = setTimeout(() => done(false), ms);
+      for (const name of eventNames)
+        receiver.addEventListener(name, onEvent);
+    });
+  }
+
   on(receiver, eventName, handler, options) {
     // The toolkit/modules/EventEmitter.jsm dispatches event name as a first argument.
     // Fire event listeners without it for convenience.
@@ -134,19 +159,6 @@ export class Helper {
   generateId() {
     const string = uuidGen.generateUUID().toString();
     return string.substring(1, string.length - 1);
-  }
-
-  getLoadContext(channel) {
-    let loadContext = null;
-    try {
-      if (channel.notificationCallbacks)
-        loadContext = channel.notificationCallbacks.getInterface(Ci.nsILoadContext);
-    } catch (e) {}
-    try {
-      if (!loadContext && channel.loadGroup)
-        loadContext = channel.loadGroup.notificationCallbacks.getInterface(Ci.nsILoadContext);
-    } catch (e) { }
-    return loadContext;
   }
 
   getNetworkErrorStatusText(status) {

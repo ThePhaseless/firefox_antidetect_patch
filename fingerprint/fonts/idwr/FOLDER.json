@@ -1,3 +1,5 @@
 {
- "relation": "product"
+ "relation": "product",
+ "on": "always",
+ "closed_callers": ["StealthUsesInvisibleLibraries"]
 }

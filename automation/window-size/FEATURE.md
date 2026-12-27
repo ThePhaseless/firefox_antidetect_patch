@@ -2,24 +2,20 @@
 
 Category: juggler
 Prefs: none read directly
-Test: juggler/tests/explicit_size_flag_is_free.test.mjs (node, in the candidate's node step: the C++ and the JS side use the same bit, no CHROME_* flag of nsIWebBrowserChrome uses it); the wrapper's popup tests (tests/test_popup_pages.py)
+Test: juggler/tests/explicit_size_flag_is_free.test.mjs (node, in the candidate's node step: the C++ and the JS side use the same bit, no CHROME_* flag of nsIWebBrowserChrome uses it); wrapper:tests/test_popup_pages.py::test_window_open_with_a_size_keeps_that_size (the call and the include)
 
 ## What it does
 
 A popup that a page opens with window.open(url, '', 'width=500,height=400') must
 report the size the page asked for. Juggler can only tell that popup from one that
 gave no size if the chrome flags carry a bit for it. `JugglerPopupChromeFlags`
-(toolkit/components/windowwatcher/JugglerWindowSize.cpp) returns the popup flags
-of Mozilla and adds that bit when the features give a size. It has two forms: one
-that starts from CHROME_MINIMAL_POPUP, and one that takes the popup flags the
-caller already holds (the caller passes Mozilla's own operand, so a change of
-Mozilla's popup flags is followed).
+(an inline function of toolkit/components/windowwatcher/JugglerWindowSize.h) returns the popup flags
+of Mozilla and adds that bit when the features give a size. The caller passes
+Mozilla's own flags, so a change of Mozilla's popup flags is followed.
 
 ## Hooks in Mozilla files
 
-- `toolkit/components/windowwatcher/moz.build` (registration, after the closing `]`): `UNIFIED_SOURCES += ["JugglerWindowSize.cpp"]`. Without it the link fails (`JugglerPopupChromeFlags` undefined), which is the red case.
 - The call in `nsWindowWatcher::CalculateChromeFlagsForContent` (popup branch) and the include of `JugglerWindowSize.h` are in `toolkit/components/windowwatcher/nsWindowWatcher.cpp`, a file that fingerprint/screen-window/popup-position owns (one owner per Mozilla file); the call is `mozilla::JugglerPopupChromeFlags(aFeatures, nsIWebBrowserChrome::CHROME_MINIMAL_POPUP)`.
-- The next line of the same moz.build, `StealthWindowPlacement.cpp`, belongs to fingerprint/screen-window/popup-position.
 
 ## The explicit-size flag
 
@@ -34,3 +30,9 @@ in nsIWebBrowserChrome.idl (where the Mozilla comment
 "Two bits are free here." counted one bit that Firefox 159 gives to
 CHROME_MEDIA_PIP). juggler/tests/explicit_size_flag_is_free.test.mjs checks that
 both sides agree and that no CHROME_* flag uses the bit.
+
+## Shape
+
+chosen: hooks=2 files=1 removed=1 conflicts=0; the flag function in a source file of its own: hooks=3 files=2 removed=1 conflicts=0; why the function is a few lines that only the caller of nsWindowWatcher uses, so a header holds it.
+
+The other shape also touches `toolkit/components/windowwatcher/moz.build` to add its source file, a second Mozilla file and a third line to carry to the next version.

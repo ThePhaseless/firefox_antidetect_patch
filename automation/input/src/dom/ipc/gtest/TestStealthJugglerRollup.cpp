@@ -21,6 +21,11 @@
 
 using namespace mozilla;
 
+// The names of this file live in a namespace of their own: a unified build puts
+// the files of this directory in one unit, where an anonymous namespace does not
+// keep them apart from those of the other files.
+namespace stealth_juggler_rollup {
+
 namespace {
 
 char sPopupSlot;
@@ -430,3 +435,5 @@ TEST(StealthJugglerRollup, APanelOfTheChainThatTakesNoPartIsNotInsideButTheMenuI
   EXPECT_EQ(Mouse(listener, false, LayoutDeviceIntPoint(150, 150), 0, 1, g).mPopup,
             AsWidget(&sPopupSlot));
 }
+
+}  // namespace stealth_juggler_rollup

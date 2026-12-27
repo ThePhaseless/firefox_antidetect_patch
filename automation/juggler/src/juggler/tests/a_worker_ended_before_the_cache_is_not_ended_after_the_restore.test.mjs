@@ -70,7 +70,7 @@ function handlerOnly() {
   h._reportedFrameIds = new Set(); h._liveFrameIds = new Set(); h._parentOfFrame = new Map(); h._droppedFrameIds = new Set();
   h._frameEventsBeforeFrame = new Map(); h._contextFrame = new Map(); h._contextsOfFrame = new Map();
   h._workers = new Map(); h._hitWaiters = new Set(); h._landingVerdicts = new Map(); h._pendingEventWatchers = new Set();
-  h._heldBackFrames = new Map(); h._eventsAfterName = new Map(); h._frameNavigations = { forget() {} };
+  h._heldBackFrames = new Map(); h._frameNavigations = { forget() {} };
   h._eventListeners = []; h._pageNetwork = null; h._frameLifecycle = { reannounceBelow() {}, dispose() {} };
   return { h, events };
 }

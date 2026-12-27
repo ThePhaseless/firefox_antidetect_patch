@@ -14,6 +14,7 @@
 #include "mozilla/dom/Navigator.h"
 #include "mozilla/dom/WorkerLoadInfo.h"
 #include "mozilla/dom/WorkerPrivate.h"
+#include "mozilla/dom/WorkerScope.h"
 #include "mozilla/intl/StealthSessionPrefs.h"
 #include "nsString.h"
 #include "nsTArray.h"
@@ -30,10 +31,17 @@ namespace mozilla::dom {
 // Fills aLoadInfo's mLanguageOverrideLocale, mTimezoneOverride and
 // mLanguageOverride with what this worker declares.
 //
-// The owner's language and zone, or the session's when the owner carries none
-// (a service worker spawned while no page of its context is open, a chrome
-// worker). From here on aLoadInfo holds what this worker declares, and its
-// nested workers copy it (WorkerPrivate::GetLoadInfo).
+// The owner's language and zone, or, when the owner carries none (a service
+// worker spawned while no page of its context is open, a chrome worker), the
+// language and the zone of the worker's container, then the session's
+// (stealthfox.language.containers and stealthfox.timezone.containers, the same
+// entries the callback of StealthContainerTimezone.cpp follows while the worker
+// is alive, so that the worker is born with what it would be moved to;
+// aLoadInfo.mOriginAttributes is
+// filled by now: from the document for a worker of a window, from the
+// principal for a remote worker, RemoteWorkerChild.cpp). From here on aLoadInfo
+// holds what this worker declares, and its nested workers copy it
+// (WorkerPrivate::GetLoadInfo).
 //
 // Then navigator.languages of this worker, from the same LanguageOverride its
 // owner's window reads (Navigator::GetLanguages). GetLoadInfo already resolved
@@ -62,37 +70,16 @@ namespace mozilla::dom {
 inline void StealthDeclareWorkerLanguageAndZone(WorkerLoadInfo& aLoadInfo) {
   MOZ_ASSERT(NS_IsMainThread());
 
-  intl::OrSessionLanguage(aLoadInfo.mLanguageOverrideLocale);
-  intl::OrSessionTimezone(aLoadInfo.mTimezoneOverride);
+  intl::OrContainerLanguage(aLoadInfo.mOriginAttributes.mUserContextId,
+                            aLoadInfo.mLanguageOverrideLocale);
+  intl::OrContainerTimezone(aLoadInfo.mOriginAttributes.mUserContextId,
+                            aLoadInfo.mTimezoneOverride);
 
   if (!aLoadInfo.mLanguageOverrideLocale.IsEmpty() &&
       aLoadInfo.mLanguageOverride.IsEmpty()) {
     Navigator::GetAcceptLanguages(aLoadInfo.mLanguageOverride,
                                   &aLoadInfo.mLanguageOverrideLocale);
   }
-}
-
-// Worker thread. The realm's Intl default locale for aLanguageOverride (an
-// Accept-Language list or a single tag), as its primary tag.
-//
-// The override may be an Accept-Language list ("fr-FR, fr"); the realm's Intl
-// default locale is a single BCP-47 tag, as at birth (SetDeclaredRealmTimeAndLanguage)
-// and in the window (BrowsingContext::DidSet). Touches only its argument.
-// UpdateLanguageOverrideInternal calls JS::SetRealmLocaleOverride with it: the
-// tag lives until the end of that statement, as long as the call needs it.
-class MOZ_TEMPORARY_CLASS StealthLocaleTag {
- public:
-  explicit StealthLocaleTag(const char* aLanguageOverride) {
-    intl::PrimaryLanguageTag(nsDependentCString(aLanguageOverride), mTag);
-  }
-  operator const char*() const { return mTag.get(); }
-
- private:
-  nsAutoCString mTag;
-};
-
-inline StealthLocaleTag StealthWorkerRealmLocale(const char* aLanguageOverride) {
-  return StealthLocaleTag(aLanguageOverride);
 }
 
 // Worker thread. True when the worker follows its owner's LanguageOverride,
@@ -105,6 +92,38 @@ inline StealthLocaleTag StealthWorkerRealmLocale(const char* aLanguageOverride) 
 inline bool StealthWorkerFollowsOwnerLanguage(const WorkerPrivate* aWorker) {
   return !aWorker->GetLanguageOverride().IsEmpty();
 }
+
+// Worker thread. `languagechange` in a worker whose languages changed, once, as
+// a retail Firefox says it (WorkerPrivate::UpdateLanguagesInternal, the pref's
+// broadcast, which a worker that follows its owner ignores: it would say it for
+// a list that did not change). The scope is the first statement of
+// WorkerPrivate::UpdateLanguageOverrideInternal: it reads the list the worker
+// held BEFORE the function overwrites it, and tells the worker's scope when the
+// function has returned, with the realm, the navigator and the nested workers
+// already on the new list. The decision is intl::StealthLanguageChangeAnnounced.
+class MOZ_RAII StealthWorkerLanguageEventScope {
+ public:
+  StealthWorkerLanguageEventScope(WorkerPrivate* aWorker,
+                                  const nsCString& aNewOverride)
+      : mWorker(aWorker),
+        mAnnounce(intl::StealthLanguageChangeAnnounced(
+            aWorker->GetLanguageOverrideLocale(), aNewOverride)) {}
+
+  ~StealthWorkerLanguageEventScope() {
+    if (!mAnnounce) {
+      return;
+    }
+    WorkerGlobalScope* globalScope = mWorker->GlobalScope();
+    if (!globalScope) {
+      return;
+    }
+    globalScope->DispatchTrustedEvent(u"languagechange"_ns);
+  }
+
+ private:
+  WorkerPrivate* mWorker;
+  const bool mAnnounce;
+};
 
 }  // namespace mozilla::dom
 

@@ -40,6 +40,9 @@
 # (--no-deps: pip does not choose between two files of one name and version by hash, so the layer never sees the root) and `pip check`, which says whether the gate lock
 # holds what the layer requires. It is kept beside lock.txt as lock-<file name>, and is part of the spec and the key and of "The wheelhouse is the lock's". A layer's wheels are not built from a ref: they are the ones the index holds. A call without `layer_locks` does what it did before.
 #
+# A CALLER OF ANOTHER REPOSITORY (the wrapper's branch run) passes series_repository and series_ref: a called workflow's checkout without `repository:` reads
+# the CALLER's repository, so the resolver and the series' locks would not be there.
+#
 # A CONSUMER (a job that `needs:` the call): download the artifact, install from it, offline, by name:
 #
 #     - uses: actions/download-artifact@<pin>
@@ -110,6 +113,14 @@ on:
         description: 'files of lock_repository, one per line, each relative to its root and read at lock_ref, whose packages sit on the lock (e.g. ci/py-lock/published.txt); their wheels come from the index, hash-checked; empty for none'
         type: string
         default: ''
+      series_repository:
+        description: 'the series repository, for a caller of another repository (oss-invisible/firefox_antidetect_patch): the resolver, the series'' locks and retail_ref.py are read from it; empty for this repository; needs series_ref'
+        type: string
+        default: ''
+      series_ref:
+        description: 'the commit of series_repository to read them at (the one this workflow is called at); empty for this repository''s commit'
+        type: string
+        default: ''
       runners:
         description: JSON list of the runner labels that need a wheelhouse, one job each, at most one per OS (ubuntu-24.04, windows-latest, windows-2022)
         type: string
@@ -148,6 +159,8 @@ jobs:
       - name: Checkout the resolver and the series' locks
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
+          repository: ${{ inputs.series_repository || github.repository }}
+          ref: ${{ inputs.series_ref }}
           path: py-deps-tools
           fetch-depth: 1
           persist-credentials: false
@@ -203,8 +216,11 @@ jobs:
           EXTRA_LOCKS: ${{ inputs.extra_locks }}
           LAYER_LOCKS: ${{ inputs.layer_locks }}
           LOCK_REF: ${{ inputs.lock_ref }}
+          SERIES_REPOSITORY: ${{ inputs.series_repository }}
+          SERIES_REF: ${{ inputs.series_ref }}
         run: |
           set -euo pipefail
+          [ -z "$SERIES_REPOSITORY" ] || [ -n "$SERIES_REF" ] || { echo "ERROR: series_repository needs series_ref: without it the resolver is read at a branch that moves"; exit 1; }
           : "${ImageOS:?no ImageOS: not a GitHub runner image}" "${ImageVersion:?no ImageVersion: not a GitHub runner image}"
           python - "$PYTHON_WANTED" <<'PY'
           import sys
@@ -293,11 +309,23 @@ jobs:
           [ -s "$HOUSE/spec.txt" ] && cmp "$RUNNER_TEMP/py-deps-spec.txt" "$HOUSE/spec.txt" || { echo "ERROR: the entry's spec is not this run's"; exit 1; }
       - name: The wheelhouse for the jobs of this run
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_1
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
         with:
           name: py-deps-${{ inputs.name }}-${{ steps.spec.outputs.os }}
           path: ${{ runner.temp }}/py-deps-house
           retention-days: 1
           if-no-files-found: error
+      - name: The wheelhouse for the jobs of this run (second attempt)
+        if: success() && steps.upload_1.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: py-deps-${{ inputs.name }}-${{ steps.spec.outputs.os }}
+          path: ${{ runner.temp }}/py-deps-house
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
 
   # THE RETAIL REFERENCE of the run (see the header): one job per runner, the same runners as `wheels`. Only the key step and the fetch reach archive.mozilla.org, and the
   # fetch only on a miss; the verification is the same step on a miss and on a hit.
@@ -324,6 +352,8 @@ jobs:
       - name: Checkout the resolver
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
+          repository: ${{ inputs.series_repository || github.repository }}
+          ref: ${{ inputs.series_ref }}
           path: py-deps-tools
           fetch-depth: 1
           persist-credentials: false
@@ -389,8 +419,20 @@ jobs:
           key: ${{ steps.key.outputs.key }}
       - name: The house for the legs of this run
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_1
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
         with:
           name: retail-firefox-${{ inputs.retail_firefox }}-${{ startsWith(matrix.runner, 'windows') && 'windows' || 'linux' }}
           path: ${{ runner.temp }}/retail-house
           retention-days: 1
           if-no-files-found: error
+      - name: The house for the legs of this run (second attempt)
+        if: success() && steps.upload_1.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: retail-firefox-${{ inputs.retail_firefox }}-${{ startsWith(matrix.runner, 'windows') && 'windows' || 'linux' }}
+          path: ${{ runner.temp }}/retail-house
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true

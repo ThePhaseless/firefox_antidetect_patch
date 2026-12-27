@@ -52,7 +52,13 @@ const { Helper } = load('Helper.js', {
 const newProxyInfoFor = proxy => ({ proxyInfoOf: proxy.host });
 const proxyForHost = (record, host) =>
   !record || record.bypass.some(suffix => host.endsWith(suffix)) ? null : record;
-const modules = { Helper, newProxyInfoFor, proxyForHost, syncTrrPrefs() {}, GoneContexts: { recordFor: () => null, entries: () => [] } };
+// The road of a command, as the commands carry it: the forms all accepted, the exit with IPv4 and no IPv6, no UDP.
+const ROAD = {
+  forms: { name: 'accepted', address: 'accepted', port_80: 'accepted' },
+  exit: { v4: true, v6: null, udp: 'none' },
+};
+
+const modules = { Helper, newProxyInfoFor, proxyForHost, deriveRoad() {}, GoneContexts: { recordFor: () => null, entries: () => [] } };
 
 // A fresh TargetRegistry class, so the static state of one test is not the next one's.
 function freshClass() {
@@ -79,7 +85,7 @@ function instance(TargetRegistry) {
   return registry;
 }
 
-const PROXY = { type: 'socks', host: 'gw', port: 1080, bypass: [] };
+const PROXY = { type: 'socks', host: 'gw', port: 1080, bypass: [], road: ROAD };
 
 // ---- the road of the session, as the parent asks it ----
 
@@ -118,7 +124,7 @@ test('Browser.setNoBrowserProxy decides: the road is direct on purpose', () => {
   const TargetRegistry = freshClass();
   TargetRegistry.markDriven();
   const registry = instance(TargetRegistry);
-  registry.setNoBrowserProxy();
+  registry.setNoBrowserProxy(ROAD);
   assert.deepEqual({ ...TargetRegistry.roadOfSession(0) }, { decided: true, proxy: null });
 });
 
@@ -200,7 +206,7 @@ test('decided with a proxy: the child starts and carries the record', () => {
 test('decided as no proxy: the child starts with a null record, direct on purpose', () => {
   const TargetRegistry = freshClass();
   TargetRegistry.markDriven();
-  instance(TargetRegistry).setNoBrowserProxy();
+  instance(TargetRegistry).setNoBrowserProxy(ROAD);
   const { log } = start(TargetRegistry);
   assert.deepEqual(log.map(e => e[0]), ['env', 'run', 'env']);
   assert.equal(JSON.parse(log[0][2]).proxy, null);

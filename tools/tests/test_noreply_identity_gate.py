@@ -57,11 +57,18 @@ def test_the_identity_job_of_checks_yml_is_inline_and_reads_the_judge_from_main_
     assert checkouts[0]["fetch-depth"] == 0
     # Commits and tags only: the full clone of this repository did not fit the job.
     assert checkouts[0]["filter"] == "tree:0"
-    assert checkouts[0]["sparse-checkout"].split() == ["/.github/", "/platform/ci/src/scripts/ci/export_commit_names.py", "/tools/export_paths.py"]   # the workflows, the script of the export-commit rule and its classes
+    assert checkouts[0]["sparse-checkout"].split() == ["/.github/", "/platform/ci/src/scripts/ci/export_commit_names.py", "/platform/ci/src/scripts/ci/git_network.py", "/tools/export_paths.py"]   # the workflows, the script of the export-commit rule and its classes
     assert checkouts[0]["sparse-checkout-cone-mode"] is False
     judge = [c for c in checkouts if c.get("repository") == "oss-invisible/core"]
-    assert len(judge) == 1 and judge[0]["ref"] == "main"
+    # the core's main as this run pinned it (one commit for every job of the run), never the name main
+    assert len(judge) == 1 and judge[0]["ref"] == "${{ needs.core-ref.outputs.core_main }}"
     assert judge[0]["path"] == ".noreply-judge" and judge[0]["persist-credentials"] is False
+    # the judge's default ref (`origin/main`) is the series' main as this run pinned it, fetched before the judge runs
+    steps = job["steps"]
+    pin = [i for i, st in enumerate(steps) if 'git fetch --no-tags origin "+$SERIES_MAIN:refs/remotes/origin/main"' in st.get("run", "")]
+    judge_at = [i for i, st in enumerate(steps) if "ci_noreply_identity.py" in st.get("run", "")]
+    assert len(pin) == 1 and judge_at and pin[0] < judge_at[0], "the pinned main of the series is fetched into origin/main before the judge"
+    assert steps[pin[0]]["env"]["SERIES_MAIN"] == "${{ needs.core-ref.outputs.series_main }}"
     # No bootstrap: a judge missing from main of the core is an error, not a pass.
     assert "BOOTSTRAP" not in _steps_text(job)
     assert "exit 1" in _steps_text(job)

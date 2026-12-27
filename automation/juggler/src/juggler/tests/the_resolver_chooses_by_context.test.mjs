@@ -6,9 +6,10 @@
 // StealthSessionResolver.cpp), which sets the TRR mode bits of its flags:
 //  - the context of the lookup has a proxy: TRR_ONLY (DoH only, fail closed);
 //  - it has none: TRR disabled (the native resolver, as retail).
-// "Has a proxy" is read from the transport pref network.trr.stealth.contexts,
-// which Juggler writes: "*" (the browser-wide proxy: every context without its
-// own is proxied) and/or decimal user context ids. A global mode of 3 would
+// "Has a proxy" is read from the transport pref network.trr.stealth.roads,
+// which Juggler writes: one entry per road, the key "*" (the browser-wide
+// road: every context without its own takes it) or a decimal user context id,
+// and a road has a proxy when its entry names a proxy type. A global mode of 3 would
 // couple the contexts: a context without a proxy would resolve through DoH.
 //
 // This file pins: the two call sites pass the attributes of the lookup, the
@@ -26,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 const TREE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = rel => fs.readFileSync(path.join(TREE, rel), 'utf8');
 
-const PREF = 'network.trr.stealth.contexts';
+const PREF = 'network.trr.stealth.roads';
 
 function body(text, startMarker, endMarker) {
   const start = text.indexOf(startMarker);
@@ -43,13 +44,13 @@ const withoutComments = text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\
 test('both call sites pass the attributes of the lookup', () => {
   const text = read('netwerk/dns/nsHostResolver.cpp');
   const resolve = body(text, 'nsresult nsHostResolver::ResolveHost(', 'nsAutoCString host(aHost);');
-  assert.match(resolve, /nsResolveHostCallback\* aCallback\) \{\n  StealthApplySessionFlags\(aHost, aOriginAttributes, &flags\);  \/\/ STEALTH-HOOK\(network\/doh\)\n  $/);
+  assert.match(resolve, /nsResolveHostCallback\* aCallback\) \{\n  flags = StealthFlagsFollowSession\(aHost, aOriginAttributes, flags\);  \/\/ STEALTH-HOOK\(network\/doh\)\n  $/);
   const detach = body(text, 'void nsHostResolver::DetachCallback(', 'RefPtr<nsHostRecord> rec;');
-  assert.match(detach, /nsresult status\) \{\n  StealthApplySessionFlags\(host, aOriginAttributes, &flags\);  \/\/ STEALTH-HOOK\(network\/doh\)\n  $/);
+  assert.match(detach, /nsresult status\) \{\n  flags = StealthFlagsFollowSession\(host, aOriginAttributes, flags\);  \/\/ STEALTH-HOOK\(network\/doh\)\n  $/);
   // The parameters those names refer to are the attributes of the lookup.
   assert.match(resolve, /const OriginAttributes& aOriginAttributes,/);
   assert.match(detach, /const OriginAttributes& aOriginAttributes,/);
-  assert.equal((text.match(/StealthApplySessionFlags\(/g) || []).length, 2);
+  assert.equal((text.match(/= StealthFlagsFollowSession\(/g) || []).length, 2);
 });
 
 test('a lookup and its cancellation resolve with the same flags', () => {
@@ -63,7 +64,7 @@ test('a lookup and its cancellation resolve with the same flags', () => {
 
 test(`${PREF} is declared once, as a thread-safe static string`, () => {
   const yaml = read('modules/libpref/init/StealthPrefList.yaml');
-  assert.match(yaml, new RegExp(`- name: ${PREF.replace(/\./g, '\\.')}\\n  type: DataMutexString\\n  value: ""\\n  mirror: always\\n`));
+  assert.match(yaml, new RegExp(`- name: ${PREF.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n  type: DataMutexString\\n  value: ""\\n  mirror: always\\n`));
   for (const file of [
     'modules/libpref/init/StealthPrefs.js',
     'modules/libpref/init/StaticPrefList.yaml',
@@ -72,13 +73,19 @@ test(`${PREF} is declared once, as a thread-safe static string`, () => {
   ]) {
     assert.ok(!read(file).includes(PREF), `${file} declares ${PREF} a second time`);
   }
-  assert.equal(yaml.split(`name: ${PREF}`).length - 1, 1);
+  // The exact name: the three prefs the registry replaced (the list of the contexts and its two lists of families) are declared nowhere any more.
+  const declarations = name => yaml.split('\n').filter(line => line === `- name: ${name}`).length;
+  assert.equal(declarations(PREF), 1);
+  for (const gone of ['contexts', 'contexts-without-ipv6', 'contexts-without-ipv4'])
+    assert.equal(declarations(`network.trr.stealth.${gone}`), 0, gone);
 });
 
 test('the pref is read through the static pref API, on any thread', () => {
   const cpp = read('netwerk/dns/StealthSessionResolver.cpp');
-  assert.match(cpp, /#include "mozilla\/StaticPrefs_network\.h"/);
-  assert.match(cpp, /StaticPrefs::network_trr_stealth_contexts\(\)/);
+  assert.match(cpp, /StealthDeclaredRoads\(\)/);
+  const route = read('netwerk/base/StealthRoute.cpp');
+  assert.match(route, /#include "mozilla\/StaticPrefs_network\.h"/);
+  assert.match(route, /StaticPrefs::network_trr_stealth_roads\(\)/);
   // Not through the Preferences service, which is main-thread only.
   assert.doesNotMatch(cpp, /Preferences::Get|nsIPrefBranch|Services\.prefs/);
 });
@@ -93,7 +100,7 @@ test('the rule does not depend on the global mode', () => {
 
 test('the pure functions: list parsing, flags, and the signature of the hook', () => {
   const h = read('netwerk/dns/StealthSessionResolver.h');
-  assert.match(h, /bool StealthContextHasProxy\(uint32_t aUserContextId,\s*const nsACString& aList\);/);
+  assert.match(h, /bool StealthContextHasProxy\(uint32_t aUserContextId,\s*const nsACString& aRoads\);/);
   assert.match(h, /nsIDNSService::DNSFlags StealthResolverFlags\(nsIDNSService::DNSFlags aFlags,\s*bool aContextHasProxy,\s*bool aHostIsTRRServer\);/);
   assert.match(h, /nsIDNSService::DNSFlags StealthFlagsFollowSession\(\s*const nsACString& aHost, const OriginAttributes& aAttrs,\s*nsIDNSService::DNSFlags aFlags\);/);
   const cpp = read('netwerk/dns/StealthSessionResolver.cpp');
@@ -106,7 +113,7 @@ test('the pure functions: list parsing, flags, and the signature of the hook', (
   assert.match(flags, /nsIDNSService::RESOLVE_TRR_DISABLED_MODE/);
   assert.doesNotMatch(flags, /RESOLVE_DISABLE_TRR/);
   // The context id comes from the attributes of the lookup.
-  const hook = body(cpp, 'nsIDNSService::DNSFlags StealthFlagsFollowSession(', '}  // namespace mozilla::net');
+  const hook = body(cpp, 'static StealthLookupRoute RouteOfLookup(', '}  // namespace mozilla::net');
   assert.match(hook, /aAttrs\.mUserContextId/);
 });
 
@@ -115,5 +122,6 @@ test('the gtest covers the list, the contexts, the flags and the DoH server', ()
   for (const name of ['ListParsing', 'ContextAgainstList', 'ProxiedLookupIsDoHOnly',
     'UnproxiedLookupIsNative', 'OtherFlagsStay', 'TheDoHServerKeepsItsRequest'])
     assert.match(gtest, new RegExp(`TEST\\(TestStealthSessionResolver,\\s*${name}\\)`));
+  assert.match(gtest, /TEST\(TestStealthSessionResolver,\s*OneDecisionSaysWhetherALookupGoesToTheSessionsDoH\)/);
   assert.doesNotMatch(gtest, /MODE_TRRONLY|ResolverMode|NeedsHost/);
 });

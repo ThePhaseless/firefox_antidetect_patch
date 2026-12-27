@@ -93,3 +93,14 @@ add_task(async function test_the_module_reads_no_preference() {
   Assert.ok(!src.includes("usage_ping"), "no usage_ping preference is read");
   Assert.ok(!src.includes("Services.prefs"), "no preference is read at all");
 });
+
+add_task(async function test_the_category_fires_the_counter() {
+  // The one start of the counter in a browser: the entry of StealthLaunchCounter.manifest in the category BrowserGlue runs.
+  Assert.equal(
+    Services.catMan.getCategoryEntry(
+      "browser-before-ui-startup",
+      "resource:///modules/StealthLaunchCounter.sys.mjs"
+    ),
+    "StealthLaunchCounter.fire"
+  );
+});

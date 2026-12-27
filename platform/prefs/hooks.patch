@@ -47,67 +47,15 @@ index c18e30b24e407fe97518150b004b7291de392c2a..bdf50e8590bffcb4ba45dd83429b7c50
  #include init/all.js
 +// STEALTH-HOOK(platform/prefs)
 +#include init/StealthPrefs.js
-diff --git a/modules/libpref/init/all.js b/modules/libpref/init/all.js
-index 26753001966ab944c524b4ede79d58afe3b4f4de..15ce93f214584925c2030095eb4beab744c50c84 100644
---- a/modules/libpref/init/all.js
-+++ b/modules/libpref/init/all.js
-@@ -2687,19 +2687,19 @@ pref("font.size.monospace.x-math", 13);
-   pref("font.name-list.sans-serif.ar", "sans-serif");
-   pref("font.name-list.monospace.ar", "monospace");
-   pref("font.name-list.cursive.ar", "cursive");
--  pref("font.size.monospace.ar", 12);
-+  pref("font.size.monospace.ar", 13);  // STEALTH-HOOK(platform/prefs)
- 
-   pref("font.name-list.serif.el", "serif");
-   pref("font.name-list.sans-serif.el", "sans-serif");
-   pref("font.name-list.monospace.el", "monospace");
-   pref("font.name-list.cursive.el", "cursive");
--  pref("font.size.monospace.el", 12);
-+  pref("font.size.monospace.el", 13);  // STEALTH-HOOK(platform/prefs)
- 
-   pref("font.name-list.serif.he", "serif");
-   pref("font.name-list.sans-serif.he", "sans-serif");
-   pref("font.name-list.monospace.he", "monospace");
-   pref("font.name-list.cursive.he", "cursive");
--  pref("font.size.monospace.he", 12);
-+  pref("font.size.monospace.he", 13);  // STEALTH-HOOK(platform/prefs)
- 
-   pref("font.name-list.serif.ja", "serif");
-   pref("font.name-list.sans-serif.ja", "sans-serif");
-@@ -2736,7 +2736,7 @@ pref("font.size.monospace.x-math", 13);
-   pref("font.name-list.sans-serif.x-cyrillic", "sans-serif");
-   pref("font.name-list.monospace.x-cyrillic", "monospace");
-   pref("font.name-list.cursive.x-cyrillic", "cursive");
--  pref("font.size.monospace.x-cyrillic", 12);
-+  pref("font.size.monospace.x-cyrillic", 13);  // STEALTH-HOOK(platform/prefs)
- 
-   pref("font.name-list.serif.x-devanagari", "serif");
-   pref("font.name-list.sans-serif.x-devanagari", "sans-serif");
-@@ -2807,13 +2807,13 @@ pref("font.size.monospace.x-math", 13);
-   pref("font.name-list.sans-serif.x-unicode", "sans-serif");
-   pref("font.name-list.monospace.x-unicode", "monospace");
-   pref("font.name-list.cursive.x-unicode", "cursive");
--  pref("font.size.monospace.x-unicode", 12);
-+  pref("font.size.monospace.x-unicode", 13);  // STEALTH-HOOK(platform/prefs)
- 
-   pref("font.name-list.serif.x-western", "serif");
-   pref("font.name-list.sans-serif.x-western", "sans-serif");
-   pref("font.name-list.monospace.x-western", "monospace");
-   pref("font.name-list.cursive.x-western", "cursive");
--  pref("font.size.monospace.x-western", 12);
-+  pref("font.size.monospace.x-western", 13);  // STEALTH-HOOK(platform/prefs)
- 
-   pref("font.name-list.serif.zh-CN", "serif");
-   pref("font.name-list.sans-serif.zh-CN", "sans-serif");
 diff --git a/modules/libpref/moz.build b/modules/libpref/moz.build
-index 2c8b218c618f8fa73ab4b21f4155d5f063bc1bb4..6d2097721b47abb9a683d252d9d96d73404b3292 100644
+index 2c8b218c618f8fa73ab4b21f4155d5f063bc1bb4..04df2d125bb7fd87e6247bf6f755731217927132 100644
 --- a/modules/libpref/moz.build
 +++ b/modules/libpref/moz.build
 @@ -92,6 +92,7 @@ pref_groups = [
      "widget",
      "zoom",
  ]
-+pref_groups += ["juggler"]  # STEALTH-HOOK(platform/prefs)
++pref_groups += ["juggler", "stealthfox"]  # STEALTH-HOOK(platform/prefs)
  if CONFIG["OS_TARGET"] == "Android":
      pref_groups += [
          "android",
@@ -115,7 +63,7 @@ index 2c8b218c618f8fa73ab4b21f4155d5f063bc1bb4..6d2097721b47abb9a683d252d9d96d73
      "Preferences.cpp",
      "SharedPrefMap.cpp",
  ]
-+UNIFIED_SOURCES += ["StealthPrefSanitize.cpp"]  # STEALTH-HOOK(platform/prefs)
++SOURCES += ["StealthPrefSanitize.cpp"]  # STEALTH-HOOK(platform/prefs)
  
  gen_all_tuple = tuple(gen_h + gen_cpp + gen_rs)
  

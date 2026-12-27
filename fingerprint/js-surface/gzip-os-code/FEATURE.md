@@ -13,6 +13,12 @@ CompressionStream('gzip') writes the gzip header of zlib-rs: with USE_LIBZ_RS (m
 - `third_party/rust/zlib-rs/src/c_api.rs` (gz_header::OS_CODE, the cfg!(unix) branch, declared-value): the literal 3 becomes 10, the value cfg!(windows) gives.
 - `modules/zlib/src/moz.build` (end of modules/zlib/src/moz.build, after the -Wno-deprecated-non-prototype CFLAGS, registration): one include line of StealthZlibOsCode.mozbuild, which registers the gtest directory stealth-gtest.
 
+## Shape
+
+chosen: hooks=2 files=2 removed=1 conflicts=0; a header of ours given to `deflateSetHeader` by `FormatZlib.cpp`: hooks=3 files=2 removed=0 conflicts=0; why the byte is changed where it is born, with one literal, and every caller of zlib-rs gets it, while the other shape serves one caller and keeps a header alive for it.
+
+The numbers of the other shape are an estimate: an include and a call in `FormatZlib.cpp` plus the line of the gtest. At a port the literal is changed again in the `cfg!(unix)` branch of `OS_CODE`. It falls if Gecko stops using zlib-rs.
+
 ## Our own files
 
 - `modules/zlib/src/StealthZlibOsCode.mozbuild`

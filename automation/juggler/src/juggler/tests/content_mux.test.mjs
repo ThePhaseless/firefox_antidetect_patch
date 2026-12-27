@@ -381,7 +381,8 @@ test('6. unbinding an actor that is no longer the bound one does nothing', {time
   assert.equal(w.mux.endpointFor(2).actor, newContent.actor);
   const answer = await w.page.send('describeNode', {frameId: 'f2'});
   assert.equal(answer.answeredBy, 'new');
-  assert.deepEqual(oldContent.methods(), []);
+  // The one it was bound to before is asked its last question (SimpleChannel.letPeerLeave), and no request.
+  assert.deepEqual(oldContent.methods(), ['barrier']);
 
   // The bound one can be unbound.
   const gone = w.mux.unbindRoot(2, newContent.actor);
@@ -547,6 +548,14 @@ test('11b. every method of ROUTES resolves to a route', () => {
   assert.deepEqual(plain(routeOf('adoptNode', {executionContextId: 1})), {kind: 'ctx', id: 1});
   assert.equal(routeOf('setInitScripts', params).kind, 'broadcast');
   assert.equal(routeOf('dispatchKeyEvent', params).kind, 'main');
+});
+
+test('11c. every command the page agent registers has a route', () => {
+  const agent = fs.readFileSync(path.join(ROOT, 'content/PageAgent.js'), 'utf8');
+  const block = agent.split("browserChannel.register('page', {")[1].split('\n      }),')[0];
+  const registered = [...block.matchAll(/^ {8}(\w+):/gm)].map(match => match[1]);
+  assert.ok(registered.includes('getContentSecurityPolicy') && registered.includes('evaluate'), registered.join(' '));
+  assert.deepEqual(registered.filter(name => !ROUTES[name]), []);
 });
 
 test('12. a new main root takes over the endpoint of the old one: pending requests, contexts and landings follow', {timeout: 10000}, async () => {

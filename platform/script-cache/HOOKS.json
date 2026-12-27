@@ -14,10 +14,18 @@
   "function": "Result<Ok, nsresult> ScriptPreloader::WriteCache() {",
   "kind": "add",
   "form": "anchor",
-  "line": "  StealthAdoptWrittenCache(cacheFile);  // STEALTH-HOOK(platform/script-cache)",
-  "test": "wrapper:tests/test_script_cache_written_is_adopted_e2e.py::test_a_fresh_profile_reports_its_written_cache_as_mapped",
+  "line": "  StealthMapWrittenCache(cacheFile);  // STEALTH-HOOK(platform/script-cache)",
+  "test": "gtest:StealthScriptCache.TheSaveThreadLeavesTheEntriesToTheMainThread",
   "anchor": "MOZ_TRY(cacheFile->MoveTo(nullptr, mBaseName + u\".bin\"_ns));",
   "why": "needs the local cacheFile after MoveTo updated it to the final path, and only on the path that wrote a file; a head guard or a wrap of WriteCache cannot tell that a file was written"
+ },
+ {
+  "file": "js/xpconnect/loader/ScriptPreloader.cpp",
+  "function": "void ScriptPreloader::CacheWriteComplete() {",
+  "kind": "add",
+  "form": "notice",
+  "line": "  StealthAdoptWrittenCache();  // STEALTH-HOOK(platform/script-cache)",
+  "test": "wrapper:tests/test_script_cache_written_is_adopted_e2e.py::test_a_fresh_profile_reports_its_written_cache_as_mapped"
  },
  {
   "file": "js/xpconnect/loader/ScriptPreloader.cpp",
@@ -32,6 +40,22 @@
   "function": "class ScriptPreloader : public nsIObserver,",
   "kind": "add",
   "form": "member",
+  "line": "  friend struct StealthScriptCacheTest;  // STEALTH-HOOK(platform/script-cache)",
+  "test": "gtest:StealthScriptCache.TheSaveThreadLeavesTheEntriesToTheMainThread"
+ },
+ {
+  "file": "js/xpconnect/loader/ScriptPreloader.h",
+  "function": "class ScriptPreloader : public nsIObserver,",
+  "kind": "add",
+  "form": "member",
+  "line": "  void StealthAdoptWrittenCache();  // STEALTH-HOOK(platform/script-cache)",
+  "test": "gtest:StealthScriptCache.TheMainThreadAdoptsTheWrittenCacheOfBothCaches"
+ },
+ {
+  "file": "js/xpconnect/loader/ScriptPreloader.h",
+  "function": "class ScriptPreloader : public nsIObserver,",
+  "kind": "add",
+  "form": "member",
   "line": "  void StealthReportWrittenCache(nsIHandleReportCallback* aHandleReport, nsISupports* aData);  // STEALTH-HOOK(platform/script-cache)",
   "test": "wrapper:tests/test_script_cache_written_is_adopted_e2e.py::test_a_fresh_profile_reports_its_written_cache_as_mapped"
  },
@@ -40,8 +64,8 @@
   "function": "class ScriptPreloader : public nsIObserver,",
   "kind": "add",
   "form": "member",
-  "line": "  void StealthAdoptWrittenCache(nsIFile* aCacheFile);  // STEALTH-HOOK(platform/script-cache)",
-  "test": "wrapper:tests/test_script_cache_written_is_adopted_e2e.py::test_a_fresh_profile_reports_its_written_cache_as_mapped"
+  "line": "  void StealthMapWrittenCache(nsIFile* aCacheFile);  // STEALTH-HOOK(platform/script-cache)",
+  "test": "gtest:StealthScriptCache.TheSaveThreadLeavesTheEntriesToTheMainThread"
  },
  {
   "file": "js/xpconnect/loader/ScriptPreloader.h",
@@ -50,5 +74,21 @@
   "form": "member",
   "line": "  AutoMemMap mStealthWrittenCacheData;  // STEALTH-HOOK(platform/script-cache)",
   "test": "wrapper:tests/test_script_cache_written_is_adopted_e2e.py::test_a_fresh_profile_reports_its_written_cache_as_mapped"
+ },
+ {
+  "file": "js/xpconnect/loader/ScriptPreloader.h",
+  "function": "class ScriptPreloader : public nsIObserver,",
+  "kind": "add",
+  "form": "member",
+  "line": "  size_t mStealthWrittenCacheAdoptedSize = 0;  // STEALTH-HOOK(platform/script-cache)",
+  "test": "gtest:StealthScriptCache.TheMainThreadAdoptsTheWrittenCacheOfBothCaches"
+ },
+ {
+  "file": "js/xpconnect/loader/moz.build",
+  "function": "EXPORTS.mozilla.dom += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "include(\"StealthScriptCacheTests.mozbuild\")  # STEALTH-HOOK(platform/script-cache)",
+  "test": "gtest:StealthScriptCache.TheSaveThreadLeavesTheEntriesToTheMainThread"
  }
 ]

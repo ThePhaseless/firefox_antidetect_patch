@@ -74,3 +74,48 @@ def test_a_removed_name_is_no_longer_declared_by_the_engine_and_has_no_value_row
     declared_by_engine = [n for n in removed if "- name: %s" % n in yaml_text.splitlines()]
     assert declared_by_engine == [], "a removed row names a pref that StealthPrefList.yaml still declares: remove the declaration or the row"
     assert not [r["name"] for r in rows if r.get("kind") != "removed" and r["name"] in removed]
+
+
+def compare(tmp_path, rows, system, base_value, candidate_value):
+    """prefs-compare of two one-pref dumps of `system`, with `rows` declared; (exit code of the judge of the series)."""
+    files = []
+    for name, value in (("published.json", base_value), ("candidate.json", candidate_value)):
+        dump = {"meta": {"os": system}, "default": {"a.b": {"type": "bool", "value": value, "locked": False}}, "user": {}}
+        files.append(tmp_path / name)
+        files[-1].write_text(json.dumps(dump), encoding="utf-8")
+    declared = tmp_path / "declared.json"
+    declared.write_text(json.dumps(rows), encoding="utf-8")
+    return judge().prefs_compare(files[0], files[1], declared=declared)
+
+
+LINUX_ROW = {"name": "a.b", "branch": "default", "type": "bool", "value": False, "reason": "r", "decided_by": "pm", "os": "linux", "why_os": "only Linux differs"}
+
+
+def test_a_row_of_one_system_applies_on_that_system_and_not_on_the_other(tmp_path, capsys):
+    assert compare(tmp_path, [LINUX_ROW], "linux", True, False) == 0
+    assert compare(tmp_path, [LINUX_ROW], "windows", True, True) == 0
+    assert "1 row(s) of the other system not applied" in capsys.readouterr().out
+    # the row excuses nothing on the other system: the same difference on Windows stays red
+    assert compare(tmp_path, [LINUX_ROW], "windows", True, False) == 1
+
+
+def test_a_row_of_one_system_is_stale_on_that_system_when_the_difference_is_not_there(tmp_path, capsys):
+    assert compare(tmp_path, [LINUX_ROW], "linux", False, False) == 1
+    assert "stale row: default a.b" in capsys.readouterr().out
+    published = tmp_path / "published.json"
+    declared = tmp_path / "declared.json"
+    assert judge().prefs_stale(published, declared) == 1
+    published.write_text(published.read_text(encoding="utf-8").replace('"linux"', '"windows"'), encoding="utf-8")
+    assert judge().prefs_stale(published, declared) == 0
+
+
+def test_a_row_with_a_system_nobody_knows_is_refused():
+    found = judge().declared_problems([dict(LINUX_ROW, os="macos")])
+    assert len(found) == 1 and "os is linux or windows" in found[0], found
+
+
+def test_a_row_with_os_without_why_os_is_refused():
+    for bad in ({k: v for k, v in LINUX_ROW.items() if k != "why_os"}, dict(LINUX_ROW, why_os=" "), {k: v for k, v in LINUX_ROW.items() if k != "os"}):
+        found = judge().declared_problems([bad])
+        assert len(found) == 1 and "why_os" in found[0], (bad, found)
+    assert judge().declared_problems([LINUX_ROW]) == []

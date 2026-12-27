@@ -21,6 +21,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import py_deps as pd  # noqa: E402
+import test_every_upload_is_tried_a_second_time as upload_rule  # noqa: E402
+from zip_fixture import zipped  # noqa: E402
 
 WORKFLOW = HERE.parent.parent / ".github" / "workflows" / "py-deps.yml"
 MISS = "steps.restore.outputs.cache-hit != 'true'"
@@ -77,9 +79,11 @@ def workflow_problems(text: str) -> list:
     builds = [s for s in steps if "py_deps.py build" in s.get("run", "")]
     if len(builds) != 1:
         problems.append("%d steps run `py_deps.py build`, not one" % len(builds))
-    uploads = [s for s in steps if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+    uploads = [s for s in steps if str(s.get("uses", "")).startswith("actions/upload-artifact@") and not upload_rule.is_second_attempt(s)]
     if len(uploads) != 1 or uploads[0]["with"].get("name") != "py-deps-${{ inputs.name }}-${{ steps.spec.outputs.os }}":
         problems.append("the artifact is not py-deps-<name>-<os>")
+    elif upload_rule.pair_problems_of(steps, uploads[0]):
+        problems.append("the artifact has no second attempt right after its upload (test_every_upload_is_tried_a_second_time.py)")
     for s in steps:
         uses = str(s.get("uses", ""))
         if uses and not re.search(r"@[0-9a-f]{40}$", uses.split(" ")[0]):
@@ -91,6 +95,11 @@ def workflow_problems(text: str) -> list:
     sparse = str((first.get("with") or {}).get("sparse-checkout", "")).split()
     if first.get("with", {}).get("path") != "py-deps-tools" or sparse != ["platform/ci/src/scripts/ci/py_deps.py", "platform/ci/src/scripts/ci/locks"]:
         problems.append("the resolver and the locks are not checked out from platform/ci/src/scripts/ci/ of the series")
+    series = [s for job in ("wheels", "retail-ref") for s in doc["jobs"][job]["steps"] if (s.get("with") or {}).get("path") == "py-deps-tools"]
+    if len(series) != 2 or any(s["with"].get("repository") != "${{ inputs.series_repository || github.repository }}" or s["with"].get("ref") != "${{ inputs.series_ref }}" for s in series):
+        problems.append("a checkout of the series does not read series_repository at series_ref (a caller of another repository would read its own)")
+    if 'series_repository needs series_ref' not in spec:
+        problems.append("series_repository without series_ref is not refused")
     runs = "\n".join(str(s.get("run", "")) for s in steps)
     calls = re.findall(r"python (\S*py_deps\.py) ", runs)
     if not calls or any(c != "py-deps-tools/platform/ci/src/scripts/ci/py_deps.py" for c in calls):
@@ -98,7 +107,7 @@ def workflow_problems(text: str) -> list:
     if 'LOCK_FILE="py-deps-tools/platform/ci/src/$LOCK"' not in spec or 'LOCK_FILE="py-deps-lock/$LOCK"' not in spec:
         problems.append("a series lock is not relative to platform/ci/src/, or a lock of another repository is not relative to its root")
     inputs = doc[True]["workflow_call"]["inputs"] if True in doc else doc["on"]["workflow_call"]["inputs"]
-    for need in ("name", "python", "lock", "lock_repository", "lock_ref", "core_ref", "wrapper_ref", "extra_locks", "layer_locks", "runners"):
+    for need in ("name", "python", "lock", "lock_repository", "lock_ref", "core_ref", "wrapper_ref", "extra_locks", "layer_locks", "runners", "series_repository", "series_ref"):
         if need not in inputs:
             problems.append("no input %s" % need)
     # The extra locks (the build leg's wheelhouse also holds the taskgraph site's lock): in the spec and so the key, downloaded into the same house and proved by
@@ -451,12 +460,11 @@ def cases() -> list:
             len(steps) == 3 and [steps[0][n + 1] for n, a in enumerate(steps[0]) if a == "--find-links"] == [str(house)]
             and [steps[1][n + 1] for n, a in enumerate(steps[1]) if a == "--find-links"] == [str(house / "published")])
 
-    # ── the proof of a layer with REAL pip and real wheels (built here with zipfile): two wheels of one name and version with different bytes, the one built from a ref in the
+    # ── the proof of a layer with REAL pip and real wheels (built here): two wheels of one name and version with different bytes, the one built from a ref in the
     # root and the published one in published/. pip does not choose between them by the hash a lock names, so a single call over both folders is red when the root is read first;
     # the three steps are green in both orders, red on a lock that names neither file, and red (pip check) on a layer that requires what the gate lock does not provide.
     import hashlib
     import subprocess
-    import zipfile
 
     def tiny_wheel(folder, name, which, requires=()):
         folder.mkdir(parents=True, exist_ok=True)
@@ -465,9 +473,7 @@ def cases() -> list:
                  "%s-1.0.dist-info/METADATA" % name: "Metadata-Version: 2.1\nName: %s\nVersion: 1.0\n%s" % (name, "".join("Requires-Dist: %s\n" % r for r in requires)),
                  "%s-1.0.dist-info/WHEEL" % name: "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"}
         files["%s-1.0.dist-info/RECORD" % name] = "".join("%s,,\n" % n for n in files) + "%s-1.0.dist-info/RECORD,,\n" % name
-        with zipfile.ZipFile(path, "w") as z:
-            for n, text in files.items():
-                z.writestr(n, text)
+        path.write_bytes(zipped(files))
         return path
 
     def sha(path):
@@ -532,11 +538,15 @@ def cases() -> list:
         add("py-deps.yml: %s is red (%s)" % (label, expect), any(expect in p for p in found))
 
     red("a key without ImageOS", text.replace("py-deps-$ImageOS-", "py-deps-"), "image's OS")
+    red("an artifact upload without its second attempt", re.sub(r"      - name: The wheelhouse for the jobs of this run \(second attempt\)\n(?:        .*\n)+", "", text), "no second attempt")
     red("a key without the image's release", text.replace("-$RELEASE-py", "-py"), "image's release")
     red("a key without the Python's minor", text.replace("-py$PYMINOR-", "-"), "Python's minor")
     red("a key without the spec's hash", text.replace("py$PYMINOR-$SHA\"", "py$PYMINOR\""), "spec's hash")
     red("a release that is the whole ImageVersion (a key per build)", text.replace('RELEASE="${ImageVersion%%.*}"', 'RELEASE="$ImageVersion"'), "first number of ImageVersion")
     red("a build step without the cache-miss condition", re.sub(r"(      - name: A new image, Python, lock or ref[^\n]*\n)        if: [^\n]*\n", r"\1", text), "reaches the index")
+    red("a checkout of the series that reads the caller's repository", text.replace("          repository: ${{ inputs.series_repository || github.repository }}\n", "", 1), "a checkout of the series")
+    red("a checkout of the series at a moving commit", text.replace("          ref: ${{ inputs.series_ref }}\n", "", 1), "a checkout of the series")
+    red("a series_repository without a series_ref accepted", text.replace("series_repository needs series_ref", "series_repository"), "is not refused")
     red("a cache save without the cache-miss condition", text.replace("      - name: Keep the entry\n        if: steps.restore.outputs.cache-hit != 'true'\n",
                                                                      "      - name: Keep the entry\n"), "save step has no cache-miss condition")
     red("an added unpinned pip install with no condition",
@@ -647,7 +657,7 @@ def retail_problems(text: str) -> list:
     fetch = find(lambda s: "firefox_build.py fetch" in run_of(s))
     verify = find(lambda s: "retail_ref.py verify" in run_of(s))
     save = find(lambda s: str(s.get("uses", "")).startswith("actions/cache/save@"))
-    upload = find(lambda s: str(s.get("uses", "")).startswith("actions/upload-artifact@"))
+    upload = find(lambda s: str(s.get("uses", "")).startswith("actions/upload-artifact@") and not upload_rule.is_second_attempt(s))
     if len(fetch) != 1 or "--platform" not in run_of(steps[fetch[0]]) or "retail_ref.py house" not in run_of(steps[fetch[0]]):
         problems.append("the fetch (firefox_build.py fetch, then retail_ref.py house) is not one step")
     if len(verify) != 1 or "if" in steps[verify[0]] or steps[verify[0]].get("continue-on-error") \
@@ -661,6 +671,8 @@ def retail_problems(text: str) -> list:
             or steps[upload[0]]["with"].get("path") != "${{ runner.temp }}/retail-house" or steps[upload[0]]["with"].get("retention-days") != 1 \
             or steps[upload[0]]["with"].get("if-no-files-found") != "error":
         problems.append("the artifact is not retail-firefox-<version>-<os> of the house, kept 1 day, red when empty")
+    elif upload_rule.pair_problems_of(steps, steps[upload[0]]):
+        problems.append("the artifact of the house has no second attempt right after its upload (test_every_upload_is_tried_a_second_time.py)")
     if restore and fetch and verify and save and upload:
         if not (restore[0] < fetch[0] < verify[0] < save[0] < upload[0]):
             problems.append("the order is not restore, fetch, verify, save, upload (the entry is saved only after it is proved)")
@@ -682,6 +694,7 @@ def retail_workflow_cases(add, text: str) -> None:
         got = retail_problems(mutated) if mutated != text else []
         add("py-deps.yml: %s is red (%s)" % (label, expect), any(expect in p for p in got))
 
+    red("an artifact upload without its second attempt", re.sub(r"      - name: The house for the legs of this run \(second attempt\)\n(?:        .*\n)+", "", text), "no second attempt")
     red("a job that also runs when retail_firefox is empty", text.replace("    if: inputs.retail_firefox != ''\n", ""), "only when retail_firefox is set")
     red("an empty core_ref that is not red", text.replace("        if: inputs.core_ref == ''\n", "        if: inputs.core_ref == 'x'\n"), "empty core_ref is not red")
     red("a cache of the house keyed by something else than the signed sha256 key", text.replace("          path: ${{ runner.temp }}/retail-house\n          key: ${{ steps.key.outputs.key }}\n      - name: A new build",

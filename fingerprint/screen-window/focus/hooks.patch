@@ -1,3 +1,74 @@
+diff --git a/widget/gtk/nsWindow.cpp b/widget/gtk/nsWindow.cpp
+index 4d497b3a741bb2e57d9e160b3d37be8c6d6be6c3..6b131059452c8ee13efae83de2d4be8954999ddf 100644
+--- a/widget/gtk/nsWindow.cpp
++++ b/widget/gtk/nsWindow.cpp
+@@ -116,6 +116,8 @@
+ #endif
+ 
+ #include "StealthHostPointerGtk.h"  // STEALTH-HOOK(fingerprint/input/host-pointer)
++#include "StealthWindowFocusGtk.h"  // STEALTH-HOOK(fingerprint/screen-window/focus)
++
+ using namespace mozilla;
+ using namespace mozilla::gfx;
+ using namespace mozilla::layers;
+@@ -961,6 +963,7 @@ void nsWindow::Show(bool aState) {
+ 
+   NativeShow(aState);
+   RefreshWindowClass();
++  StealthFocusAtShow(this, aState, mAlwaysOnTop, mPiPType, mIsAlert, StealthGtkWindow::StealthNoWindowManager(this));  // STEALTH-HOOK(fingerprint/screen-window/focus)
+ }
+ 
+ LayoutDeviceIntPoint nsWindow::ToLayoutDevicePixels(
+@@ -1356,6 +1359,7 @@ void nsWindow::SetFocus(Raise aRaise, mozilla::dom::CallerType aCallerType) {
+       }
+ #endif
+     }
++    StealthFocusAccess::ActivateAtRaise(toplevelWindow);  // STEALTH-HOOK(fingerprint/screen-window/focus)
+     return;
+   }
+ 
+@@ -3224,7 +3228,7 @@ void nsWindow::OnContainerFocusOutEvent(GdkEventFocus* aEvent) {
+       return !sourceNode;
+     }();
+ 
+-    if (shouldRollupMenus) {
++    if (StealthRollupAtFocusOut(this, shouldRollupMenus)) {  // STEALTH-HOOK(fingerprint/screen-window/focus)
+       RollupAllMenus();
+     }
+ 
+diff --git a/widget/gtk/nsWindow.h b/widget/gtk/nsWindow.h
+index 8613fdfd1976a3df90d995ce59753c2ef1919f7f..ef2d805bc99450631128db0d4e0a7218ff8cc4a6 100644
+--- a/widget/gtk/nsWindow.h
++++ b/widget/gtk/nsWindow.h
+@@ -270,6 +270,7 @@ class nsWindow : public nsIWidget {
+                                    nsIRunnable* aCallback) override;
+   already_AddRefed<mozilla::widget::Screen> GetWidgetScreen() override;
+   nsresult MakeFullScreen(bool aFullScreen) override;
++  friend struct StealthFocusAccess;  // STEALTH-HOOK(fingerprint/screen-window/focus)
+   void HideWindowChrome(bool aShouldHide) override;
+ 
+   /**
+diff --git a/widget/windows/nsWindow.cpp b/widget/windows/nsWindow.cpp
+index e505d3ce0126aa5563b8f704ac041707706f26a8..cb5a8d8c14846d5d517e9c807c87caf74835c658 100644
+--- a/widget/windows/nsWindow.cpp
++++ b/widget/windows/nsWindow.cpp
+@@ -214,6 +214,8 @@
+ #include "mozilla/layers/KnowsCompositor.h"
+ #include "mozilla/webrender/WebRenderAPI.h"
+ 
++#include "StealthWindowFocusWin.h"  // STEALTH-HOOK(fingerprint/screen-window/focus)
++
+ using namespace mozilla;
+ using namespace mozilla::dom;
+ using namespace mozilla::gfx;
+@@ -1844,6 +1846,7 @@ void nsWindow::Show(bool aState) {
+   if (mOpeningAnimationSuppressed) {
+     SuppressAnimation(false);
+   }
++  StealthFocusAtShow(*this, aState, mAlwaysOnTop, mPiPType, mIsAlert);  // STEALTH-HOOK(fingerprint/screen-window/focus)
+ }
+ 
+ /**************************************************************
 diff --git a/xpfe/appshell/AppWindow.cpp b/xpfe/appshell/AppWindow.cpp
 index 30846e962723cc7103b22531fa72cae88db70a96..d6ec22e9f4d84d9a9b832a2fc971ef5bb3d4e980 100644
 --- a/xpfe/appshell/AppWindow.cpp

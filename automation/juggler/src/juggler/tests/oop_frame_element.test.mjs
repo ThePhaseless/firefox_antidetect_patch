@@ -7,7 +7,7 @@
 // a frame, and the frame behind an element, must be found through the BrowsingContext:
 //   - Page.adoptNode without an object (the client's frame_element()) reads `bc.embedderElement`;
 //   - Page.describeNode (content_frame(), frame_locator) reads `element.browsingContext`;
-//   - `frameName` reads the name of the <iframe> in the embedder's process;
+//   - the embedder's process says the name of the <iframe> (`juggler:frame-name`, beside the channel), at attach and at every change;
 //   - the frame the client is told about must already be announced to it.
 //
 // Run: node --test juggler/tests/*.test.mjs
@@ -41,9 +41,12 @@ const { FrameTree } = load('content/FrameTree.js', {
   dump: () => {},
 }, ['FrameTree']);
 
+// The <iframe> elements the agent gave to the native observer of their name (juggler/framename).
+const watched = [];
 const { PageAgent } = load('content/PageAgent.js', {
   Components: { interfaces: {}, results: {}, utils: {} },
-  Cc: new Proxy({}, { get: () => ({ getService: () => ({}) }) }),
+  Cc: new Proxy({}, { get: (_, contract) => ({ getService: () => (
+    contract === '@mozilla.org/juggler/frame-name;1' ? { watch: element => watched.push(element) } : {}) }) }),
   ChromeUtils: { importESModule: () => ({ Helper, NetUtil: {}, setTimeout }) },
   dump: () => {},
 }, ['PageAgent']);
@@ -209,6 +212,7 @@ const { PageHandler } = load('protocol/PageHandler.js', {
 
 function describingHandler(answer) {
   const handler = Object.create(PageHandler.prototype);
+  handler._repliesHeld = new Set();
   handler._workersNotToldYet = new Map();
   handler._restoreBeingSaid = false;
   const sent = [];
@@ -221,7 +225,6 @@ function describingHandler(answer) {
   handler._heldBackFrames = new Map();
   handler._frameNavigations = { forget() {} };
   handler._frameEventsBeforeFrame = new Map();
-  handler._eventsAfterName = new Map();
   handler._contextFrame = new Map();
   handler._contextsOfFrame = new Map();
   handler._workers = new Map();
@@ -256,20 +259,48 @@ test('an element that holds no frame is described as it was', async () => {
   assert.equal(result.ownerFrameId, MAIN);
 });
 
-// ---- frameName: the name of an <iframe>, read in the process of its embedder -------------------
+// ---- juggler:frame-name: the name of an <iframe>, said by the process of its embedder ---------------
 
-test('the name of an out-of-process frame is the name of its <iframe>, else its id, else empty', () => {
-  const { agent } = embedderAgent();
-  const name = childFrameId => JSON.parse(JSON.stringify(agent._frameName({ childFrameId })));
-  assert.deepEqual(name(PAYMENT), { name: 'pay' });
-  assert.deepEqual(name(WIDGET), { name: 'widget' });
-  const bare = bc(31, top, { getAttribute: () => null });
-  assert.deepEqual(name(helper.browsingContextToFrameId(bare)), { name: '' });
-  const detached = bc(32, top, null);
-  assert.deepEqual(name(helper.browsingContextToFrameId(detached)), { name: '' });
+// An agent with no frame watched yet, one <iframe> of browsing context 30; `said` gets what it sends to the parent.
+function watchingAgent() {
+  const said = [];
+  const element = { browsingContext: { id: 30 } };
+  const agent = Object.create(PageAgent.prototype);
+  agent._namedFrames = new Set();
+  agent._browserChannel = { sendBesideTheChannel: (message, data) => said.push([message, JSON.parse(JSON.stringify(data))]) };
+  watched.length = 0;
+  return { agent, element, said };
+}
+
+test('the <iframe> of a child frame is watched once, and a frame with no element not at all', () => {
+  const { agent, element, said } = watchingAgent();
+  agent._watchFrameName('subframe-31', undefined);
+  agent._watchFrameName('subframe-30', element);
+  agent._watchFrameName('subframe-30', element);
+  assert.equal(watched.length, 1);
+  assert.equal(watched[0], element);
+  assert.deepEqual(said, []);
 });
 
-test('the name of a frame that is not in the tree is an error, as for any frame', () => {
-  const { agent } = embedderAgent();
-  assert.throws(() => agent._frameName({ childFrameId: 'subframe-999' }), /Failed to find frame with id = subframe-999/);
+test('a name the observer says is sent for a frame this agent watches, and for no other', () => {
+  const { agent, element, said } = watchingAgent();
+  agent._watchFrameName('subframe-30', element);
+  agent._onFrameName({ id: 30 }, 'juggler-frame-name', 'pay');
+  agent._onFrameName({ id: 30 }, 'juggler-frame-name', '');
+  agent._onFrameName({ id: 99 }, 'juggler-frame-name', 'of another agent');
+  assert.deepEqual(said, [
+    ['juggler:frame-name', { browsingContextId: 30, name: 'pay' }],
+    ['juggler:frame-name', { browsingContextId: 30, name: '' }],
+  ]);
+});
+
+test('a frame that detaches is no longer watched: nothing of it is kept, and nothing more is said of it', () => {
+  const { agent, element, said } = watchingAgent();
+  agent._isFragmentRootOfAnotherProcess = () => false;
+  agent._browserPage = { emit() {} };
+  agent._watchFrameName('subframe-30', element);
+  agent._onFrameDetached({ id: () => 'subframe-30', _browsingContext: { id: 30 } });
+  assert.equal(agent._namedFrames.size, 0);
+  agent._onFrameName({ id: 30 }, 'juggler-frame-name', 'late');
+  assert.deepEqual(said, []);
 });

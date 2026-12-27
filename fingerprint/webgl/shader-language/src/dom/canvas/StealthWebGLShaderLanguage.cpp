@@ -15,6 +15,7 @@
 #include <string>
 
 #include "GLContext.h"
+#include "GLSLANG/StealthInterpolatorNoiseScope.h"
 #include "StealthWebGLShaderLanguage.h"
 #include "WebGLContext.h"
 #include "WebGLShader.h"
@@ -67,24 +68,53 @@ ShShaderOutput StealthShaderOutputLanguage(gl::GLContext* gl,
   return ShaderOutputForDriver(gl);
 }
 
-// What the PAGE reads (WebGLContext::GetCompileResult), when the language is
-// declared and differs from the one of the GL context. The driver has already
-// received `mObjectCode` in `WebGLShader::CompileShader` and it is not touched:
-// the pixels do not change. Empty means "nothing to declare", which is the case
-// of every Windows build, where the context goes through ANGLE and is already
-// in the right language.
-//
-// The rendering meant for the PAGE, in the declared language. Empty when there
-// is nothing to declare or when the declared language is already the one the
-// context uses - that is, on Windows, where the context goes through ANGLE and
-// is already GLES: there this field stays empty and nothing is paid.
+// What the PAGE reads (WebGLContext::GetCompileResult): its own translation of
+// the source, made the first time the page asks for it. The driver has already
+// received `mObjectCode` in `WebGLShader::CompileShader` and it is not touched.
 //
 // It is not a second source of truth for the same thing: they are two different
 // consumers of the same validated tree, the driver and the page. What is
 // declared is the LANGUAGE, which has a finite domain with a single element;
 // the string stays computed by the translator, because its domain is infinite
-// and a table would be forbidden.
+// and a table would be forbidden. The page's translation also leaves out the
+// noise of the interpolators, which is not part of the shader the page wrote.
+//
+// Empty means "the driver's translation is the page's": on Windows with the
+// noise off, where the context goes through ANGLE and is already in the
+// declared language.
 const std::string& WebGLShader::ObjectCodeForPage() const {
+  if (mStealthPageSource.empty() || !mContext || !mContext->gl) {
+    return mObjectCodeForPage;
+  }
+  const std::string source = std::move(mStealthPageSource);
+  mStealthPageSource.clear();
+
+  // The bit "this is the translation for the page" travels in a field of the
+  // context (WebGLContext::mStealthPerPage), true only around this synchronous
+  // call: every other validator (the driver's, in CompileShader) is built as
+  // before. The noise of the interpolators is on only in CompileShader, so this
+  // translation leaves it out.
+  struct PerPageScope {
+    bool& mFlag;
+    explicit PerPageScope(bool& aFlag) : mFlag(aFlag) { mFlag = true; }
+    ~PerPageScope() { mFlag = false; }
+  };
+  PerPageScope scope(mContext->mStealthPerPage);
+
+  const auto forPage = mContext->CreateShaderValidator(mType);
+  if (!forPage) {
+    return mObjectCodeForPage;
+  }
+  const auto translation = forPage->ValidateAndTranslate(source.c_str());
+  // If the second translation fails, the driver's is kept: an answer in the
+  // wrong language is a realness defect, an empty answer is a broken page.
+  if (translation && translation->mValid) {
+    mObjectCodeForPage = translation->mObjectCode;
+  } else {
+    NS_WARNING(
+        "the rendering for the page did not validate; "
+        "getTranslatedShaderSource will return the driver's one");
+  }
   return mObjectCodeForPage;
 }
 
@@ -101,7 +131,7 @@ const std::string& StealthPageObjectCode(const WebGLShader& aShader,
 
 // Called by WebGLShader::CompileShader once the validation for the driver is
 // final (mCompileResults), before Mozilla's `if (!success) return;`: sets
-// `mObjectCodeForPage`, the value the page reads. It is cleared first, so a
+// what `ObjectCodeForPage` translates when asked. It is cleared first, so a
 // compilation with nothing to declare, or one that failed, leaves no string of
 // a previous compilation.
 //
@@ -110,65 +140,19 @@ const std::string& StealthPageObjectCode(const WebGLShader& aShader,
 // only `WebGLShader` as a friend (WebGLContext.h `friend class WebGLShader`).
 void WebGLShader::StealthSetObjectCodeForPage() {
   mObjectCodeForPage.clear();
+  mStealthPageSource.clear();
   if (!mCompileResults->mValid) {
     return;
   }
 
-  // The rendering for the PAGE, when the declared language is not the one the
-  // GL context imposes.
-  //
-  // The translation made in CompileShader is compiled for the driver, so the
-  // rendering does not change by a pixel, and a second rendering is produced in
-  // the declared language for whoever reads `getTranslatedShaderSource`. Both
-  // come out of the same ANGLE translator shipped with the same declared
-  // resources, so the second is identical to that of a Windows build by
-  // CONSTRUCTION, not by a measured coincidence.
-  //
-  // On Windows the context goes through ANGLE, which presents itself as GLES,
-  // so the declared language is the same as the context's, the comparison below
-  // is false and nothing is translated twice. Only the platform that has the
-  // defect pays the cost, and only for shaders that are actually compiled.
-  //
-  // WARNING: the exposed string is not the compiled one. No page can notice -
-  // the driver is not observable from there - but it must be written down,
-  // because it is true.
-  gl::GLContext* const gl = mContext->gl;
+  // The driver's translation is the page's too, unless it was made in a language
+  // other than the declared one or carries the noise of the interpolators. Then
+  // the source is kept, as the page may replace it before asking.
   const auto declared = webgl::StealthDeclaredShaderOutput();
-  if (!declared || *declared == ShaderOutputForDriver(gl)) {
-    return;
+  if ((declared && *declared != ShaderOutputForDriver(mContext->gl)) ||
+      StealthInterpolatorNoiseApplied()) {
+    mStealthPageSource = mSource;
   }
-
-  // The bit "this is the translation for the page" travels in a field of the
-  // context (WebGLContext::mStealthPerPage), true only around this synchronous
-  // call, on the context's thread: every other validator (the driver's, in
-  // CompileShader) sees it false and is built as before. The guard sets it back
-  // to false on every exit.
-  struct PerPageScope {
-    bool& mFlag;
-    explicit PerPageScope(bool& aFlag) : mFlag(aFlag) { mFlag = true; }
-    ~PerPageScope() { mFlag = false; }
-  };
-  std::unique_ptr<webgl::ShaderValidator> forPage;
-  {
-    bool& flag = mContext->mStealthPerPage;
-    PerPageScope scope(flag);
-    forPage = mContext->CreateShaderValidator(mType);
-  }
-  if (!forPage) {
-    return;
-  }
-
-  const auto translation = forPage->ValidateAndTranslate(mSource.c_str());
-  // If the second translation fails, the driver's is kept: an answer in the
-  // wrong language is a realness defect, an empty answer is a broken page.
-  if (translation && translation->mValid) {
-    mObjectCodeForPage = translation->mObjectCode;
-    return;
-  }
-
-  NS_WARNING(
-      "the rendering in the declared language did not validate; "
-      "getTranslatedShaderSource will return the driver's one");
 }
 
 }  // namespace mozilla

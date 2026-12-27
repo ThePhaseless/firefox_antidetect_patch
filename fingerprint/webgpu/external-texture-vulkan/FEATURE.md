@@ -2,7 +2,7 @@
 
 Category: backport, spoof
 Prefs: none read directly
-Test: gtest StealthWebGPUExternalTexture.* (gfx/tests/gtest/TestStealthWebGPUExternalTexture.cpp, calling gfx/wgpu_bindings/src/stealth_external_texture.rs)
+Test: gtest StealthWebGPUExternalTexture.* (gfx/tests/gtest/TestStealthWebGPUExternalTexture.cpp, calling gfx/wgpu_bindings/src/stealth_external_texture.rs; the SPIR-V the shaders compile to), wrapper:tests/test_webgpu_external_texture_e2e.py::test_an_imported_video_frame_is_sampled_with_its_colours_on_every_os_e2e (a VideoFrame imported, sampled and read back: binding and sampling on the real device)
 
 ## What it does
 
@@ -29,14 +29,10 @@ when Mozilla vendors a wgpu that has the feature (`drop_when`). The Cargo.toml t
 Cargo.lock line of the `bytemuck` dependency of naga-types come from the third commit by rule;
 `workspace_dependencies` gives the workspace table they expand.
 
-Checked outside Firefox on the same code: wgpu's GPU tests on Vulkan (Mesa lavapipe)
-371/374 (all 11 external-texture tests run and pass; the 3 failures need dxc), naga's
-tests, spirv-val on every external-texture module at SPIR-V 1.0 and 1.3.
-
 ## Hooks in Mozilla files
 
 - `Cargo.lock` (the naga-types package's dependencies, hard): naga-types depends on bytemuck from upstream wgpu 66e992c3a (ExternalTextureTransferFunction moved there); the lock says what the vendored Cargo.toml says.
-- `gfx/wgpu_bindings/src/lib.rs` (the module list after RawString, already-hook): Declares our module with the function the gtest StealthWebGPUExternalTexture calls; the module is ours.
+- `gfx/wgpu_bindings/src/lib.rs` (the module list after RawString): Declares our module with the function the gtest StealthWebGPUExternalTexture calls; the module is ours.
 - `third_party/rust/naga-types/.cargo-checksum.json` (the hashes of the files the backport changes, hard): Cargo verifies vendored crates against these hashes; each changed or added file of the crate has its new sha256.
 - `third_party/rust/naga-types/Cargo.toml` (upstream wgpu code (see BACKPORT.json), hard): Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.
 - `third_party/rust/naga-types/src/lib.rs` (upstream wgpu code (see BACKPORT.json), hard): Upstream wgpu's Vulkan external-texture code, as BACKPORT.json lists it, on the vendored 4f4dc63.
@@ -78,3 +74,9 @@ tests, spirv-val on every external-texture module at SPIR-V 1.0 and 1.3.
 - `third_party/rust/naga/src/common/external_texture.rs` is upstream's file, created by the
   second commit (upstream eb4678dd0), not ours: the replay writes it, `check` compares it, and
   once Mozilla vendors it the replay drops it.
+
+## Shape
+
+chosen: hooks=2 files=33 removed=523 conflicts=1; leave the defect: hooks=0 files=0 removed=0 conflicts=0; why without it `GPUDevice.importExternalTexture` exists on a Linux host but every external texture fails validation, so a page reads an error where the retail browser on Windows gets a texture, and video in WebGPU does not work.
+
+The other shape touches no Mozilla file. The wgpu that Firefox vendors (`third_party/rust/wgpu-hal/src/vulkan/device.rs`, `third_party/rust/naga/src/back/spv/image.rs`) has no external textures on Vulkan: there is no pref or hook point that provides them, the code has to be in the vendored crates, taken from upstream wgpu commits plus our fixes. The folder is dropped when Mozilla vendors a wgpu that has it.

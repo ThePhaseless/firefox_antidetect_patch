@@ -1,0 +1,89 @@
+diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
+index 2969307257181915e675a4d1b23a40282b619e48..e50c662ac8f140f0a02ba8e7e1b0e02b43f0a6d6 100644
+--- a/dom/canvas/WebGLShader.cpp
++++ b/dom/canvas/WebGLShader.cpp
+@@ -16,6 +16,7 @@
+ #include "nsString.h"
+ #include "prenv.h"
+ 
++#include "StealthInterpolatorNoiseSeed.h"  // STEALTH-HOOK(fingerprint/webgl/interpolator-noise)
+ namespace mozilla {
+ 
+ static void PrintLongString(const char* const begin, const size_t len) {
+@@ -88,6 +89,7 @@ void WebGLShader::CompileShader() {
+     const auto validator = mContext->CreateShaderValidator(mType);
+     MOZ_ASSERT(validator);
+ 
++    const StealthInterpolatorNoiseScope stealthNoise(StealthInterpolatorNoiseSeed(*gl));  // STEALTH-HOOK(fingerprint/webgl/interpolator-noise)
+     mCompileResults = validator->ValidateAndTranslate(mSource.c_str());
+   }
+ 
+diff --git a/dom/canvas/WebGLShader.h b/dom/canvas/WebGLShader.h
+index 2fbffc4442274b679c8849643341b445b6060d08..2faa9e32bba65cc9d368c34e52e32880a4a3c1a5 100644
+--- a/dom/canvas/WebGLShader.h
++++ b/dom/canvas/WebGLShader.h
+@@ -65,6 +65,7 @@ class WebGLShader final : public WebGLContextBoundObject {
+   std::unique_ptr<const webgl::ShaderValidatorResults>
+       mCompileResults;  // Never null.
+   bool mCompilationSuccessful = false;
++  mutable std::string mStealthPageSource;  // STEALTH-HOOK(fingerprint/webgl/interpolator-noise)
+   std::string mCompilationLog;
+ };
+ 
+diff --git a/dom/canvas/gtest/moz.build b/dom/canvas/gtest/moz.build
+index e1fd0c7e9f8d4e9d0f7b8e6c430ce5b8a4679e5a..2f92033ccbbb6d82deae86ed7f7a72a2f3a78a62 100644
+--- a/dom/canvas/gtest/moz.build
++++ b/dom/canvas/gtest/moz.build
+@@ -12,6 +12,8 @@ UNIFIED_SOURCES += [
+     "TestSanitizeRenderer.cpp",
+     "TestWebGLTextureUploadInit.cpp",
+ ]
++LOCAL_INCLUDES += ["/third_party/angle/include"]  # STEALTH-HOOK(fingerprint/webgl/interpolator-noise)
++SOURCES += ["TestStealthInterpolatorNoise.cpp"]  # STEALTH-HOOK(fingerprint/webgl/interpolator-noise)
+ 
+ include("/ipc/chromium/chromium-config.mozbuild")
+ 
+diff --git a/dom/canvas/moz.build b/dom/canvas/moz.build
+index b5809a1fca1bed238396bfdac6dec054a7a72a4d..e150e406ad74bbe3dc02563b96344e8095ba6b7e 100644
+--- a/dom/canvas/moz.build
++++ b/dom/canvas/moz.build
+@@ -164,6 +164,7 @@ UNIFIED_SOURCES += [
+     "WebGLVertexArrayFake.cpp",
+     "WebGLVertexArrayGL.cpp",
+ ]
++SOURCES += ["StealthInterpolatorNoiseSeed.cpp"]  # STEALTH-HOOK(fingerprint/webgl/interpolator-noise)
+ 
+ SOURCES += [
+     "MurmurHash3.cpp",
+diff --git a/third_party/angle/src/compiler/translator/Compiler.cpp b/third_party/angle/src/compiler/translator/Compiler.cpp
+index e0627ab6cc25dd3b403a1344d03f995cd22f63c8..7afe2726b81e7575d060b16a1e60d7a55574827b 100644
+--- a/third_party/angle/src/compiler/translator/Compiler.cpp
++++ b/third_party/angle/src/compiler/translator/Compiler.cpp
+@@ -58,6 +58,7 @@
+ #include "compiler/translator/tree_util/ReplaceVariable.h"
+ #include "compiler/translator/util.h"
+ 
++#include "compiler/translator/tree_ops/StealthInterpolatorNoise.h"  // STEALTH-HOOK(fingerprint/webgl/interpolator-noise)
+ // #define ANGLE_FUZZER_CORPUS_OUTPUT_DIR "corpus/"
+ 
+ #if defined(ANGLE_FUZZER_CORPUS_OUTPUT_DIR)
+@@ -1197,6 +1198,7 @@ bool TCompiler::checkAndSimplifyAST(TIntermBlock *root,
+             return false;
+         }
+     }
++    if (!StealthInterpolatorNoise(this, root, &mExtensionBehavior)) return false;  // STEALTH-HOOK(fingerprint/webgl/interpolator-noise)
+ 
+     if (compileOptions.rewriteRepeatedAssignToSwizzled)
+     {
+diff --git a/third_party/angle/translator_gn/moz.build b/third_party/angle/translator_gn/moz.build
+index d93d96f668589a8022d7ab599d4bdfd2a0f20a75..91b1a39e1eba4228437d3d11cc851505ad019679 100644
+--- a/third_party/angle/translator_gn/moz.build
++++ b/third_party/angle/translator_gn/moz.build
+@@ -143,6 +143,7 @@ UNIFIED_SOURCES += [
+     "/third_party/angle/src/compiler/translator/ValidateGlobalInitializer.cpp",
+     "/third_party/angle/src/compiler/translator/ValidateVaryingLocations.cpp"
+ ]
++SOURCES += ["/third_party/angle/src/compiler/translator/tree_ops/StealthInterpolatorNoise.cpp"]  # STEALTH-HOOK(fingerprint/webgl/interpolator-noise)
+ 
+ USE_LIBS += [
+     "angle_common_gn",

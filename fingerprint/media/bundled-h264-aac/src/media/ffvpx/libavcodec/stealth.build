@@ -1,0 +1,55 @@
+# -*- Mode: python; -*-
+# The H.264 and AAC decoders in ffvpx (fingerprint/media/bundled-h264-aac).
+
+if (CONFIG['OS_TARGET'] == 'Linux' and CONFIG['TARGET_CPU'] == 'x86_64'
+        and not CONFIG['MOZ_FFVPX_AUDIOONLY']):
+    SOURCES += [
+        'aac/aacdec.c',
+        'aac/aacdec_ac.c',
+        'aac/aacdec_float.c',
+        'aac/aacdec_lpd.c',
+        'aac/aacdec_tab.c',
+        'aac/aacdec_usac.c',
+        'aac/aacdec_usac_mps212.c',
+        'aac_ac3_parser.c',
+        'aac_parser.c',
+        'aacps_common.c',
+        'aacps_float.c',
+        'aacpsdsp_float.c',
+        'aacsbr.c',
+        'aactab.c',
+        'cabac.c',
+        'cbrt_data.c',
+        'cbrt_tablegen_common.c',
+        'h2645_parse.c',
+        'h2645_sei.c',
+        'h2645_vui.c',
+        'h2645data.c',
+        'h264_cabac.c',
+        'h264_cavlc.c',
+        'h264_direct.c',
+        'h264_loopfilter.c',
+        'h264_mb.c',
+        'h264_parse.c',
+        'h264_parser.c',
+        'h264_picture.c',
+        'h264_ps.c',
+        'h264_refs.c',
+        'h264_sei.c',
+        'h264_slice.c',
+        'h264chroma.c',
+        'h264data.c',
+        'h264dec.c',
+        'h264dsp.c',
+        'h264idct.c',
+        'h264qpel.c',
+        'h274.c',
+        'kbdwin.c',
+        'sbrdsp.c',
+        'sinewin.c',
+        'startcode.c',
+    ]
+    # asm.h: MANGLE is rip-relative only with PIC, which FFmpeg's configure passes.
+    DEFINES['PIC'] = True
+    # cbrtf and log2f of the AAC decoder (StealthConfigH264Aac.h).
+    DEFINES['STEALTH_FFVPX_FDLIBM_FLOAT'] = True

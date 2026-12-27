@@ -104,8 +104,8 @@ def _archive(path: Path, *, version: str, build_id: str, marked: bool = True,
     check - the first draft of this fixture failed eight cases for that reason
     alone, which is worth keeping written down.
 
-    `.zip` gets an omni.ja; `.tar.gz` ships the juggler loose, which is what
-    linux_release.sh actually produces.
+    `.zip` gets an omni.ja; `.tar.gz` here is the loose layout, the other one the
+    reader must accept.
     """
     entries: dict = {}
     if app_ini:

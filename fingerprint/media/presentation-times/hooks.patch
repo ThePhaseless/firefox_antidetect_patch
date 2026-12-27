@@ -1,0 +1,110 @@
+diff --git a/dom/media/gtest/moz.build b/dom/media/gtest/moz.build
+index c93a9176d02019c1eeb86d12523de9fab6369aef..9ab363759bae41279df62e3505d775fb4b3c3ec2 100644
+--- a/dom/media/gtest/moz.build
++++ b/dom/media/gtest/moz.build
+@@ -106,6 +106,7 @@ SOURCES += ["TestStealthAudioContextValues.cpp"]  # STEALTH-HOOK(fingerprint/aud
+ SOURCES += ["TestStealthAudioOutputLatency.cpp"]  # STEALTH-HOOK(fingerprint/audio/context-values)
+ SOURCES += ["TestStealthMediaDeclaration.cpp"]  # STEALTH-HOOK(fingerprint/media/decode-declaration)
+ SOURCES += ["TestStealthMediaEnumeration.cpp"]  # STEALTH-HOOK(fingerprint/media/enumeration)
++SOURCES += ["TestStealthPresentationTimes.cpp"]  # STEALTH-HOOK(fingerprint/media/presentation-times)
+ SOURCES += ["TestStealthSilentCubeb.cpp"]  # STEALTH-HOOK(fingerprint/audio/silent-output)
+ SOURCES += ["TestStealthPlayReadyNames.cpp"]  # STEALTH-HOOK(fingerprint/media/key-systems)
+ 
+diff --git a/dom/media/moz.build b/dom/media/moz.build
+index b16f687be27375d3981dd4435f3f7bae9bb74a7c..ba4044920fcb5ad5ddadec5a209f339ea9d41e7c 100644
+--- a/dom/media/moz.build
++++ b/dom/media/moz.build
+@@ -224,6 +224,7 @@ EXPORTS += [
+     "XiphExtradata.h",
+ ]
+ EXPORTS += ["StealthMediaDeclaration.h"]  # STEALTH-HOOK(fingerprint/media/decode-declaration)
++EXPORTS += ["StealthPresentationTimes.h"]  # STEALTH-HOOK(fingerprint/media/presentation-times)
+ 
+ EXPORTS.mozilla += [
+     "MediaFragmentURIParser.h",
+@@ -347,6 +348,7 @@ UNIFIED_SOURCES += [
+     "XiphExtradata.cpp",
+ ]
+ UNIFIED_SOURCES += ["StealthMediaDeclaration.cpp"]  # STEALTH-HOOK(fingerprint/media/decode-declaration)
++UNIFIED_SOURCES += ["StealthPresentationTimes.cpp"]  # STEALTH-HOOK(fingerprint/media/presentation-times)
+ SOURCES += ["StealthSilentCubeb.cpp"]  # STEALTH-HOOK(fingerprint/audio/silent-output)
+ 
+ if CONFIG["OS_TARGET"] == "Linux":
+diff --git a/dom/media/platforms/ffmpeg/FFmpegDecoderModule.h b/dom/media/platforms/ffmpeg/FFmpegDecoderModule.h
+index 10ddaa50da51332d074dee9950b9541dc109bd78..decb04ae66d9cae3cedfe57547ded79aa7247910 100644
+--- a/dom/media/platforms/ffmpeg/FFmpegDecoderModule.h
++++ b/dom/media/platforms/ffmpeg/FFmpegDecoderModule.h
+@@ -172,6 +172,7 @@ class FFmpegDecoderModule : public PlatformDecoderModule {
+         aParams.mOptions.contains(
+             CreateDecoderParams::Option::Output8BitPerChannel),
+         aParams.mTrackingId, aParams.mCDM);
++    decoder->mStealthTimes.StealthKeep(aParams, V);  // STEALTH-HOOK(fingerprint/media/presentation-times)
+ 
+ #ifdef XP_WIN
+     // Ensure that decoding is exclusively performed using HW decoding in
+diff --git a/dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp b/dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp
+index ce8305cf1b0689ccde4a2fcba3fbd2b7a4ada384..bcc82a0e72c91c544c96182e6cf40a9905c641a6 100644
+--- a/dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp
++++ b/dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp
+@@ -1486,6 +1486,7 @@ void FFmpegVideoDecoder<LIBAV_VER>::InitCodecContext() {
+     }
+   }
+ 
++  mStealthTimes.StealthDepth(&mCodecContext->has_b_frames);  // STEALTH-HOOK(fingerprint/media/presentation-times)
+   // FFmpeg will call back to this to negotiate a video pixel format.
+   mCodecContext->get_format = ChoosePixelFormat;
+ #ifdef CUSTOMIZED_BUFFER_ALLOCATION
+@@ -1549,6 +1550,7 @@ void FFmpegVideoDecoder<LIBAV_VER>::InitHWCodecContext(ContextType aType) {
+   } else {
+     mCodecContext->extra_hw_frames = EXTRA_HW_FRAMES;
+   }
++  mStealthTimes.StealthDepth(&mCodecContext->has_b_frames);  // STEALTH-HOOK(fingerprint/media/presentation-times)
+   if (mLowLatency) {
+     mCodecContext->flags |= AV_CODEC_FLAG_LOW_DELAY;
+   }
+@@ -1588,6 +1590,7 @@ MediaResult FFmpegVideoDecoder<LIBAV_VER>::DoDecode(
+   packet->pts = aSample->mTime.ToMicroseconds();
+   packet->flags = aSample->mKeyframe ? AV_PKT_FLAG_KEY : 0;
+   packet->pos = aSample->mOffset;
++  mStealthTimes.StealthPacket(packet->pts, aData, aSize, aSample);  // STEALTH-HOOK(fingerprint/media/presentation-times)
+ 
+   mTrackingId.apply([&](const auto& aId) {
+     MediaInfoFlag flag = MediaInfoFlag::None;
+@@ -1728,6 +1731,7 @@ MediaResult FFmpegVideoDecoder<LIBAV_VER>::DoDecode(
+           RESULT_DETAIL("avcodec_receive_frame error: %s", errStr));
+     }
+ 
++    mStealthTimes.StealthPicture(&mFrame->pts, mCodecContext->has_b_frames, IsKeyFrame(mFrame));  // STEALTH-HOOK(fingerprint/media/presentation-times)
+     MediaResult rv;
+ #  ifdef MOZ_USE_HWDECODE
+     if (IsHardwareAccelerated()) {
+@@ -2548,6 +2552,7 @@ FFmpegVideoDecoder<LIBAV_VER>::ProcessFlush() {
+   MOZ_ASSERT(mTaskQueue->IsOnCurrentThread());
+ #if LIBAVCODEC_VERSION_MAJOR >= 58
+   mHasSentDrainPacket = false;
++  mStealthTimes.StealthClear();  // STEALTH-HOOK(fingerprint/media/presentation-times)
+ #endif
+ #if LIBAVCODEC_VERSION_MAJOR < 58
+   mPtsContext.Reset();
+diff --git a/dom/media/platforms/ffmpeg/FFmpegVideoDecoder.h b/dom/media/platforms/ffmpeg/FFmpegVideoDecoder.h
+index ae239c49209801eb790b70f542f0646c04ed5bfb..9c958ec40fb2061354c5d94f242bb93f7042b7a8 100644
+--- a/dom/media/platforms/ffmpeg/FFmpegVideoDecoder.h
++++ b/dom/media/platforms/ffmpeg/FFmpegVideoDecoder.h
+@@ -46,6 +46,8 @@
+ #  include "nsTHashSet.h"
+ #endif
+ 
++#include "StealthPresentationTimes.h"  // STEALTH-HOOK(fingerprint/media/presentation-times)
++
+ #if LIBAVCODEC_VERSION_MAJOR < 58 || defined(MOZ_WIDGET_ANDROID)
+ #  define MOZ_FFMPEG_USE_INPUT_INFO_MAP
+ #endif
+@@ -99,6 +101,8 @@ class FFmpegVideoDecoder<LIBAV_VER>
+ 
+   ~FFmpegVideoDecoder();
+ 
++  StealthPresentationTimes mStealthTimes;  // STEALTH-HOOK(fingerprint/media/presentation-times)
++
+   RefPtr<InitPromise> Init() override;
+   void InitCodecContext() MOZ_REQUIRES(sMutex) override;
+   nsCString GetDescriptionName() const override {

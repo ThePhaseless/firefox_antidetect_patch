@@ -51,7 +51,7 @@ def default_checks():
 
 #: The default checks that read the series' own rows against the tag, which a fixture's tag cannot satisfy: check 14's mirror ledger names
 #: Mozilla files the fixture does not have. Every other default check runs.
-ROWS_AGAINST_THE_TAG = {"14"}
+ROWS_AGAINST_THE_TAG = {"14", "19"}
 
 
 def prebuild(repo):

@@ -1,3 +1,4 @@
 {
- "relation": "product"
+ "relation": "product",
+ "on": "pref:zoom.stealth.focus.ignore_os_deactivation"
 }

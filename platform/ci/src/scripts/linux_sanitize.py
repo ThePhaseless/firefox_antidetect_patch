@@ -17,8 +17,7 @@ from pathlib import Path
 # list of one user's directories says whose machine it was, and it goes stale when the
 # next build runs from another user or another folder.
 #
-#   * the source tree (topsrcdir, which holds the objdir): SOURCE_DIR, which
-#     scripts/linux_release.sh exports;
+#   * the source tree (topsrcdir, which holds the objdir): SOURCE_DIR, when set;
 #   * the build state (MOZBUILD_STATE_PATH, else ~/.mozbuild): the toolchains
 #     bootstrap fetches, clang, sccache, the sysroot;
 #   * the home directory of the user running the build (os.path.expanduser("~")).

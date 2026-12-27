@@ -71,6 +71,7 @@ function page({ ready = false, url = 'about:blank' } = {}) {
     id() { return this._frameId; }, url() { return this._url; }, name: () => '', parentFrame: () => frame,
     pendingNavigationId() { return this._pendingNavigationId; }, lastCommittedNavigationId() { return this._lastCommittedNavigationId; },
     docShell: () => ({ QueryInterface() {}, currentURI: { spec: 'https://b.test/' } }),
+    domWindow: () => ({ location: { href: 'https://b.test/' } }),
   };
   const listeners = new Map();
   const runtime = new Proxy({}, { get: (_, name) => name === 'executionContexts' ? () => []

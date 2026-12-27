@@ -1,19 +1,11 @@
 [
  {
-  "file": "browser/components/BrowserGlue.sys.mjs",
-  "function": "BrowserGlue.prototype = {",
-  "kind": "add",
-  "form": "notice",
-  "line": "    ChromeUtils.importESModule(\"resource:///modules/StealthLaunchCounterLoader.sys.mjs\").StealthLaunchCounterLoader.fire();  // STEALTH-HOOK(platform/launch-counter)",
-  "test": "node:juggler/tests/the_launch_counter_starts_from_one_hook_at_final_ui_startup.test.mjs#BrowserGlue starts the launch counter from one line, the first statement of _beforeUIStartup, and from nowhere else"
- },
- {
   "file": "browser/components/moz.build",
   "function": "MOZ_SRC_FILES += [",
   "kind": "add",
   "form": "registration",
-  "line": "EXTRA_JS_MODULES += [\"StealthLaunchCounter.sys.mjs\", \"StealthLaunchCounterLoader.sys.mjs\"]  # STEALTH-HOOK(platform/launch-counter)",
-  "test": "node:juggler/tests/the_launch_counter_starts_from_one_hook_at_final_ui_startup.test.mjs#the module and its loader are one tagged line of moz.build"
+  "line": "include(\"StealthLaunchCounter.mozbuild\")  # STEALTH-HOOK(platform/launch-counter)",
+  "test": "node:juggler/tests/the_launch_counter_starts_from_one_category_entry_at_final_ui_startup.test.mjs#one tagged line of moz.build includes our file, which lists the module and the manifest"
  },
  {
   "file": "browser/components/tests/unit/xpcshell.toml",
@@ -21,6 +13,7 @@
   "kind": "add",
   "form": "registration",
   "line": "[\"test_stealth_launch_counter.js\"]  # STEALTH-HOOK(platform/launch-counter)",
-  "test": "wrapper:tests/test_the_launch_counter_is_one_plain_get_before_any_page_e2e.py::test_the_browser_sends_one_plain_get_to_the_counter_before_any_page"
+  "test": "node:juggler/tests/the_launch_counter_starts_from_one_category_entry_at_final_ui_startup.test.mjs#the xpcshell file of the counter is listed where the suite reads it: in xpcshell.toml and in the CI list",
+  "why": "il test di prima (e2e del wrapper) non dipendeva da questa riga"
  }
 ]

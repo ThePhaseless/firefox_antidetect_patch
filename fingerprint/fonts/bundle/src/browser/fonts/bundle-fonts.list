@@ -3,12 +3,11 @@
 #   of any font FILE - it is what the rasteriser does to a glyph edge - so it
 #   is declared by invisible_core and delivered as a pref. Keeping it here as
 #   well would have been a second copy of a value with one owner.
-# A|alias|target  - canonical Windows font-substitute table, applied on EVERY OS.
-#   Replaces the per-host lookup: Windows read these from the registry
-#   (HKLM\...\FontSubstitutes) with no bundle-only gate, so the set varied by
-#   machine, and Linux/macOS had none at all. Source: Mozilla's own
-#   kFontSubstitutes (StandardFonts-win10.inc) + sDirectWriteSubs, parsed from
-#   the tree so there is no second copy to drift.
+# A|alias|target  - Windows font substitutes, applied on EVERY OS in place of
+#   the per-host lookup of HKLM\...\FontSubstitutes. Sources: that table of the
+#   reference Windows (windows-font-source.json), Mozilla's sDirectWriteSubs,
+#   the optical sizes of the bundled variable fonts and their localized names
+#   (name table, UTF-8).
 # f|file|index|w_min|w_max|stretch_min|stretch_max|style|psname|upem|ascent|descent|lineGap|xHeight|capHeight|underlineOffset|underlineSize|strikeoutOffset|strikeoutSize
 # v2 adds the vertical metrics, in FONT UNITS (scale by size/upem).
 # They exist so no platform backend (DWrite/FreeType/CoreText) computes
@@ -172,269 +171,352 @@ S|188|Noto Sans Wancho
 S|200|Urdu Typesetting
 S|212|MingLiU|MingLiU-ExtB
 A|Arabic Transparent|Arial
-A|Arial (Arabic)|Arial
-A|Arial (Hebrew)|Arial
+A|Arabic Transparent Bold|Arial Bold
 A|Arial Baltic|Arial
-A|Arial Black|Arial
 A|Arial CE|Arial
 A|Arial CYR|Arial
 A|Arial Greek|Arial
 A|Arial TUR|Arial
-A|Calibri Light|Calibri
 A|Courier|Courier New
-A|Courier New (Arabic)|Courier New
-A|Courier New (Hebrew)|Courier New
 A|Courier New Baltic|Courier New
 A|Courier New CE|Courier New
 A|Courier New CYR|Courier New
 A|Courier New Greek|Courier New
 A|Courier New TUR|Courier New
-A|David Transparent|David
-A|FangSong_GB2312|FangSong
-A|Fixed Miriam Transparent|Miriam Fixed
-A|Fixedsys Greek|Fixedsys
-A|Franklin Gothic Medium|Franklin Gothic
 A|Helv|Microsoft Sans Serif
 A|Helvetica|Arial
-A|KaiTi_GB2312|KaiTi
-A|Leelawadee UI Semilight|Leelawadee UI
 A|MS Sans Serif|Microsoft Sans Serif
-A|MS Sans Serif Greek|Microsoft Sans Serif
 A|MS Serif|Times New Roman
-A|MS Serif Greek|Times New Roman
 A|MS Shell Dlg|Microsoft Sans Serif
 A|MS Shell Dlg 2|Tahoma
-A|Malgun Gothic Semilight|Malgun Gothic
-A|Microsoft JhengHei Light|Microsoft JhengHei
-A|Microsoft JhengHei UI Light|Microsoft JhengHei UI
-A|Microsoft YaHei Light|Microsoft YaHei
-A|Microsoft YaHei UI Light|Microsoft YaHei UI
-A|MingLiU_HKSCS-ExtB|MingLiU-ExtB
-A|Miriam Transparent|Miriam
-A|Nirmala Text|Nirmala UI
-A|Nirmala UI Semilight|Nirmala UI
-A|Rod Transparent|Rod
 A|Roman|Times New Roman
 A|Script|Mistral
-A|Segoe UI Black|Segoe UI
-A|Segoe UI Light|Segoe UI
-A|Segoe UI Semibold|Segoe UI
-A|Segoe UI Semilight|Segoe UI
-A|SimSun-ExtG|SimSun
-A|Sitka Banner|Sitka Small
-A|Sitka Display|Sitka Small
-A|Sitka Heading|Sitka Small
-A|Sitka Subheading|Sitka Small
-A|Sitka Text|Sitka Small
+A|Segoe UI Variable Display|Segoe UI Variable
+A|Segoe UI Variable Small|Segoe UI Variable
+A|Segoe UI Variable Text|Segoe UI Variable
+A|Sitka Banner|Sitka
+A|Sitka Display|Sitka
+A|Sitka Heading|Sitka
+A|Sitka Small|Sitka
+A|Sitka Subheading|Sitka
 A|Small Fonts|Arial
-A|Small Fonts Greek|Arial
-A|System Greek|System
 A|Tahoma Armenian|Tahoma
 A|Times|Times New Roman
-A|Times New Roman (Arabic)|Times New Roman
-A|Times New Roman (Hebrew)|Times New Roman
 A|Times New Roman Baltic|Times New Roman
 A|Times New Roman CE|Times New Roman
 A|Times New Roman CYR|Times New Roman
 A|Times New Roman Greek|Times New Roman
 A|Times New Roman TUR|Times New Roman
 A|Tms Rmn|Times New Roman
-A|Yu Gothic Light|Yu Gothic
-A|Yu Gothic Medium|Yu Gothic
-A|Yu Gothic UI Light|Yu Gothic UI
-A|Yu Gothic UI Semibold|Yu Gothic UI
-A|Yu Gothic UI Semilight|Yu Gothic UI
+A|宋体|SimSun
+A|微軟正黑體|Microsoft JhengHei
+A|微軟正黑體 Light|Microsoft JhengHei Light
+A|微软雅黑|Microsoft YaHei
+A|微软雅黑 Light|Microsoft YaHei Light
+A|新宋体|NSimSun
+A|新細明體-ExtB|PMingLiU-ExtB
+A|游ゴシック|Yu Gothic
+A|游ゴシック Light|Yu Gothic Light
+A|游ゴシック Medium|Yu Gothic Medium
+A|細明體-ExtB|MingLiU-ExtB
+A|細明體_HKSCS-ExtB|MingLiU_HKSCS-ExtB
+A|細明體_MSCS-ExtB|MingLiU_MSCS-ExtB
+A|맑은 고딕|Malgun Gothic
+A|맑은 고딕 Semilight|Malgun Gothic Semilight
+A|ＭＳ ゴシック|MS Gothic
+A|ＭＳ Ｐゴシック|MS PGothic
 F|Arial
-f|arial7_04.ttf|0|400|400|100|100|normal|ArialMT|2048|1854|434|67|1062|1467|-217|150|530|102
-f|arialbd7_04.ttf|0|700|700|100|100|normal|Arial-BoldMT|2048|1854|434|67|1062|1466|-217|215|530|102
-f|arialbi7_04.ttf|0|700|700|100|100|italic|Arial-BoldItalicMT|2048|1854|434|67|1062|1465|-217|215|530|102
-f|ariali7_04.ttf|0|400|400|100|100|italic|Arial-ItalicMT|2048|1854|434|67|1062|1466|-217|150|530|102
+f|arial.ttf|0|400|400|100|100|normal|ArialMT|2048|1854|434|67|1062|1467|-217|150|530|102
+f|arialbd.ttf|0|700|700|100|100|normal|Arial-BoldMT|2048|1854|434|67|1062|1466|-217|215|530|102
+f|arialbi.ttf|0|700|700|100|100|italic|Arial-BoldItalicMT|2048|1854|434|67|1062|1465|-217|215|530|102
+f|ariali.ttf|0|400|400|100|100|italic|Arial-ItalicMT|2048|1854|434|67|1062|1466|-217|150|530|102
+f|ariblk.ttf|0|900|900|100|100|normal|Arial-Black|2048|2254|634|0|1062|1466|-256|123|530|102
+F|Arial Black
 f|ariblk.ttf|0|900|900|100|100|normal|Arial-Black|2048|2254|634|0|1062|1466|-256|123|530|102
 F|Bahnschrift
-f|bahnschrift2_07.ttf|0|300|700|75|100|normal|Bahnschrift|2048|1626|422|410|1038|1454|-100|50|622|102
+f|bahnschrift.ttf|0|300|700|75|100|normal|Bahnschrift|2048|1626|422|410|1038|1454|-100|50|622|102
 F|Calibri
-f|calibri6_26.ttf|0|400|400|100|100|normal|Calibri|2048|1950|550|0|951|1294|-232|134|512|134
-f|calibrib6_26.ttf|0|700|700|100|100|normal|Calibri-Bold|2048|1950|550|0|960|1294|-232|134|512|186
-f|calibrii6_26.ttf|0|400|400|100|100|italic|Calibri-Italic|2048|1950|550|0|957|1297|-232|134|512|134
-f|calibriz6_26.ttf|0|700|700|100|100|italic|Calibri-BoldItalic|2048|1950|550|0|960|1294|-232|134|512|186
+f|calibri.ttf|0|400|400|100|100|normal|Calibri|2048|1950|550|0|951|1294|-232|134|512|134
+f|calibrib.ttf|0|700|700|100|100|normal|Calibri-Bold|2048|1950|550|0|960|1294|-232|134|512|186
+f|calibrii.ttf|0|400|400|100|100|italic|Calibri-Italic|2048|1950|550|0|957|1297|-232|134|512|134
+f|calibril.ttf|0|300|300|100|100|normal|Calibri-Light|2048|1950|550|0|946|1294|-261|104|512|134
+f|calibrili.ttf|0|300|300|100|100|italic|Calibri-LightItalic|2048|1950|550|0|951|1294|-261|104|512|134
+f|calibriz.ttf|0|700|700|100|100|italic|Calibri-BoldItalic|2048|1950|550|0|960|1294|-232|134|512|186
+F|Calibri Light
+f|calibril.ttf|0|300|300|100|100|normal|Calibri-Light|2048|1950|550|0|946|1294|-261|104|512|134
+f|calibrili.ttf|0|300|300|100|100|italic|Calibri-LightItalic|2048|1950|550|0|951|1294|-261|104|512|134
 F|Cambria
-f|cambria6_99.ttc|0|400|400|100|100|normal|Cambria|2048|1946|455|0|956|1365|-125|116|510|102
-f|cambriab6_98.ttf|0|700|700|100|100|normal|Cambria-Bold|2048|1946|455|0|992|1365|-105|156|510|102
-f|cambriai6_98.ttf|0|400|400|100|100|italic|Cambria-Italic|2048|1946|455|0|956|1365|-125|116|510|102
-f|cambriaz6_98.ttf|0|700|700|100|100|italic|Cambria-BoldItalic|2048|1946|455|0|992|1365|-105|156|510|102
+f|cambria.ttc|0|400|400|100|100|normal|Cambria|2048|1946|455|0|956|1365|-125|116|510|102
+f|cambriab.ttf|0|700|700|100|100|normal|Cambria-Bold|2048|1946|455|0|992|1365|-105|156|510|102
+f|cambriai.ttf|0|400|400|100|100|italic|Cambria-Italic|2048|1946|455|0|956|1365|-125|116|510|102
+f|cambriaz.ttf|0|700|700|100|100|italic|Cambria-BoldItalic|2048|1946|455|0|992|1365|-105|156|510|102
 F|Cambria Math
-f|cambria6_99.ttc|1|400|400|100|100|normal|CambriaMath|2048|1593|455|353|956|1365|-125|116|510|102
+f|cambria.ttc|1|400|400|100|100|normal|CambriaMath|2048|1593|455|353|956|1365|-125|116|510|102
 F|Candara
-f|candara5_64.ttf|0|400|400|100|100|normal|Candara|2048|1950|550|0|950|1308|-133|20|530|102
-f|candarab5_64.ttf|0|700|700|100|100|normal|Candara-Bold|2048|1950|550|0|950|1308|-133|20|530|102
-f|candarai5_64.ttf|0|400|400|100|100|italic|Candara-Italic|2048|1950|550|0|961|1308|-133|20|530|102
-f|candaraz5_64.ttf|0|700|700|100|100|italic|Candara-BoldItalic|2048|1950|550|0|961|1308|-133|20|530|102
+f|Candara.ttf|0|400|400|100|100|normal|Candara|2048|1950|550|0|950|1308|-133|20|530|102
+f|Candarab.ttf|0|700|700|100|100|normal|Candara-Bold|2048|1950|550|0|950|1308|-133|20|530|102
+f|Candarai.ttf|0|400|400|100|100|italic|Candara-Italic|2048|1950|550|0|961|1308|-133|20|530|102
+f|Candaral.ttf|0|300|300|100|100|normal|Candara-Light|2048|1950|550|0|950|1303|-75|50|450|50
+f|Candarali.ttf|0|300|300|100|100|italic|Candara-LightItalic|2048|1950|550|0|961|1303|-75|50|455|50
+f|Candaraz.ttf|0|700|700|100|100|italic|Candara-BoldItalic|2048|1950|550|0|961|1308|-133|20|530|102
+F|Candara Light
+f|Candaral.ttf|0|300|300|100|100|normal|Candara-Light|2048|1950|550|0|950|1303|-75|50|450|50
+f|Candarali.ttf|0|300|300|100|100|italic|Candara-LightItalic|2048|1950|550|0|961|1303|-75|50|455|50
 F|Comic Sans MS
-f|comic5_15.ttf|0|400|400|100|100|normal|ComicSansMS|2048|2257|597|0|1105|1554|-272|175|630|175
-f|comicbd5_15.ttf|0|700|700|100|100|normal|ComicSansMS-Bold|2048|2257|597|0|1105|1554|-272|175|630|175
-f|comici5_15.ttf|0|400|400|100|100|italic|ComicSansMS-Italic|2048|2257|597|0|1105|1554|-272|175|630|175
-f|comicz5_15.ttf|0|700|700|100|100|italic|ComicSansMS-BoldItalic|2048|2257|597|0|1105|1554|-272|175|630|175
+f|comic.ttf|0|400|400|100|100|normal|ComicSansMS|2048|2257|597|0|1105|1554|-272|175|630|175
+f|comicbd.ttf|0|700|700|100|100|normal|ComicSansMS-Bold|2048|2257|597|0|1105|1554|-272|175|630|175
+f|comici.ttf|0|400|400|100|100|italic|ComicSansMS-Italic|2048|2257|597|0|1105|1554|-272|175|630|175
+f|comicz.ttf|0|700|700|100|100|italic|ComicSansMS-BoldItalic|2048|2257|597|0|1105|1554|-272|175|630|175
 F|Consolas
-f|consola7_00.ttf|0|400|400|100|100|normal|Consolas|2048|1884|514|0|1004|1307|-266|144|512|102
-f|consolab7_00.ttf|0|700|700|100|100|normal|Consolas-Bold|2048|1884|514|0|1016|1307|-217|194|512|194
-f|consolai7_00.ttf|0|400|400|100|100|italic|Consolas-Italic|2048|1884|514|0|1004|1307|-266|144|512|102
-f|consolaz7_00.ttf|0|700|700|100|100|italic|Consolas-BoldItalic|2048|1884|514|0|1016|1307|-217|194|512|194
+f|consola.ttf|0|400|400|100|100|normal|Consolas|2048|1884|514|0|1004|1307|-266|144|512|102
+f|consolab.ttf|0|700|700|100|100|normal|Consolas-Bold|2048|1884|514|0|1016|1307|-217|194|512|194
+f|consolai.ttf|0|400|400|100|100|italic|Consolas-Italic|2048|1884|514|0|1004|1307|-266|144|512|102
+f|consolaz.ttf|0|700|700|100|100|italic|Consolas-BoldItalic|2048|1884|514|0|1016|1307|-217|194|512|194
 F|Constantia
-f|constan5_93.ttf|0|400|400|100|100|normal|Constantia|2048|1950|550|0|928|1406|-154|102|450|100
-f|constanb5_93.ttf|0|700|700|100|100|normal|Constantia-Bold|2048|1950|550|0|934|1406|-154|102|450|100
-f|constani5_93.ttf|0|400|400|100|100|italic|Constantia-Italic|2048|1950|550|0|938|1406|-154|102|450|100
-f|constanz5_93.ttf|0|700|700|100|100|italic|Constantia-BoldItalic|2048|1950|550|0|951|1406|-154|102|450|100
+f|constan.ttf|0|400|400|100|100|normal|Constantia|2048|1950|550|0|928|1406|-154|102|450|100
+f|constanb.ttf|0|700|700|100|100|normal|Constantia-Bold|2048|1950|550|0|934|1406|-154|102|450|100
+f|constani.ttf|0|400|400|100|100|italic|Constantia-Italic|2048|1950|550|0|938|1406|-154|102|450|100
+f|constanz.ttf|0|700|700|100|100|italic|Constantia-BoldItalic|2048|1950|550|0|951|1406|-154|102|450|100
 F|Corbel
-f|corbel6_01.ttf|0|400|400|100|100|normal|Corbel|2048|1950|550|0|950|1338|-190|120|512|102
-f|corbelb6_01.ttf|0|700|700|100|100|normal|Corbel-Bold|2048|1950|550|0|969|1338|-190|120|512|102
-f|corbeli6_01.ttf|0|400|400|100|100|italic|Corbel-Italic|2048|1950|550|0|950|1338|-190|120|512|102
-f|corbelz6_01.ttf|0|700|700|100|100|italic|Corbel-BoldItalic|2048|1950|550|0|969|1338|-190|120|512|102
+f|corbel.ttf|0|400|400|100|100|normal|Corbel|2048|1950|550|0|950|1338|-190|120|512|102
+f|corbelb.ttf|0|700|700|100|100|normal|Corbel-Bold|2048|1950|550|0|969|1338|-190|120|512|102
+f|corbeli.ttf|0|400|400|100|100|italic|Corbel-Italic|2048|1950|550|0|950|1338|-190|120|512|102
+f|corbell.ttf|0|300|300|100|100|normal|CorbelLight|2048|1950|550|0|934|1338|-75|50|512|102
+f|corbelli.ttf|0|300|300|100|100|italic|CorbelLight-Italic|2048|1950|550|0|934|1338|-75|50|512|102
+f|corbelz.ttf|0|700|700|100|100|italic|Corbel-BoldItalic|2048|1950|550|0|969|1338|-190|120|512|102
+F|Corbel Light
+f|corbell.ttf|0|300|300|100|100|normal|CorbelLight|2048|1950|550|0|934|1338|-75|50|512|102
+f|corbelli.ttf|0|300|300|100|100|italic|CorbelLight-Italic|2048|1950|550|0|934|1338|-75|50|512|102
 F|Courier New
-f|cour6_94.ttf|0|400|400|100|100|normal|CourierNewPSMT|2048|1705|615|0|866|1170|-477|84|530|102
-f|courbd6_94.ttf|0|700|700|100|100|normal|CourierNewPS-BoldMT|2048|1705|615|0|908|1212|-477|205|530|102
-f|courbi6_94.ttf|0|700|700|100|100|italic|CourierNewPS-BoldItalicMT|2048|1705|615|0|908|1212|-477|205|530|102
-f|couri6_94.ttf|0|400|400|100|100|italic|CourierNewPS-ItalicMT|2048|1705|615|0|866|1170|-477|84|530|102
+f|cour.ttf|0|400|400|100|100|normal|CourierNewPSMT|2048|1705|615|0|866|1170|-477|84|530|102
+f|courbd.ttf|0|700|700|100|100|normal|CourierNewPS-BoldMT|2048|1705|615|0|908|1212|-477|205|530|102
+f|courbi.ttf|0|700|700|100|100|italic|CourierNewPS-BoldItalicMT|2048|1705|615|0|908|1212|-477|205|530|102
+f|couri.ttf|0|400|400|100|100|italic|CourierNewPS-ItalicMT|2048|1705|615|0|866|1170|-477|84|530|102
 F|Ebrima
-f|ebrima5_19.ttf|0|400|400|100|100|normal|Ebrima|2048|2210|514|57|1024|1434|-178|119|530|102
-f|ebrimabd5_19.ttf|0|700|700|100|100|normal|Ebrima-Bold|2048|2056|498|59|1024|1434|-178|119|512|102
+f|ebrima.ttf|0|400|400|100|100|normal|Ebrima|2048|2210|514|57|1024|1434|-178|119|530|102
+f|ebrimabd.ttf|0|700|700|100|100|normal|Ebrima-Bold|2048|2056|498|59|1024|1434|-178|119|512|102
 F|Franklin Gothic
-f|framd5_02.ttf|0|400|400|100|100|normal|FranklinGothic-Medium|2048|1877|445|0|0|0|-154|102|530|102
-f|framdit5_01.ttf|0|400|400|100|100|italic|FranklinGothic-MediumItalic|2048|1877|445|0|0|0|-154|102|530|102
+f|framd.ttf|0|400|400|100|100|normal|FranklinGothic-Medium|2048|1877|445|0|0|0|-154|102|530|102
+f|framdit.ttf|0|400|400|100|100|italic|FranklinGothic-MediumItalic|2048|1877|445|0|0|0|-154|102|530|102
+F|Franklin Gothic Medium
+f|framd.ttf|0|400|400|100|100|normal|FranklinGothic-Medium|2048|1877|445|0|0|0|-154|102|530|102
+f|framdit.ttf|0|400|400|100|100|italic|FranklinGothic-MediumItalic|2048|1877|445|0|0|0|-154|102|530|102
 F|Gabriola
-f|gabriola5_93.ttf|0|400|400|100|100|normal|Gabriola|4096|2800|1296|2867|1405|2286|-280|140|750|140
+f|Gabriola.ttf|0|400|400|100|100|normal|Gabriola|4096|2800|1296|2867|1405|2286|-280|140|750|140
 F|Gadugi
-f|gadugi1_13.ttf|0|400|400|100|100|normal|Gadugi|2048|2210|514|0|1024|1434|-178|119|530|102
-f|gadugib1_13.ttf|0|700|700|100|100|normal|Gadugi-Bold|2048|2210|514|0|1024|1434|-178|119|530|102
+f|gadugi.ttf|0|400|400|100|100|normal|Gadugi|2048|2210|514|0|1024|1434|-178|119|530|102
+f|gadugib.ttf|0|700|700|100|100|normal|Gadugi-Bold|2048|2210|514|0|1024|1434|-178|119|530|102
 F|Georgia
-f|georgia5_59.ttf|0|400|400|100|100|normal|Georgia|2048|1878|449|0|986|1419|-181|101|594|101
-f|georgiab5_59.ttf|0|700|700|100|100|normal|Georgia-Bold|2048|1878|449|0|992|1419|-180|122|618|122
-f|georgiai5_59.ttf|0|400|400|100|100|italic|Georgia-Italic|2048|1878|449|0|1001|1419|-183|96|589|96
-f|georgiaz5_59.ttf|0|700|700|100|100|italic|Georgia-BoldItalic|2048|1878|449|0|1015|1419|-181|120|618|120
+f|georgia.ttf|0|400|400|100|100|normal|Georgia|2048|1878|449|0|986|1419|-181|101|594|101
+f|georgiab.ttf|0|700|700|100|100|normal|Georgia-Bold|2048|1878|449|0|992|1419|-180|122|618|122
+f|georgiai.ttf|0|400|400|100|100|italic|Georgia-Italic|2048|1878|449|0|1001|1419|-183|96|589|96
+f|georgiaz.ttf|0|700|700|100|100|italic|Georgia-BoldItalic|2048|1878|449|0|1015|1419|-181|120|618|120
 F|Impact
-f|impact5_11.ttf|0|400|400|75|75|normal|Impact|2048|2066|432|0|1327|1619|-205|102|690|102
+f|impact.ttf|0|400|400|75|75|normal|Impact|2048|2066|432|0|1327|1619|-205|102|690|102
 F|Ink Free
-f|inkfree2_00.ttf|0|400|400|100|100|normal|InkFree|1000|910|328|0|527|817|-75|50|325|50
+f|Inkfree.ttf|0|400|400|100|100|normal|InkFree|1000|910|328|0|527|817|-75|50|325|50
 F|Javanese Text
-f|javatext1_10.ttf|0|400|400|100|100|normal|JavaneseText|2048|2560|2090|0|852|1453|-154|102|512|80
+f|javatext.ttf|0|400|400|100|100|normal|JavaneseText|2048|2560|2090|0|852|1453|-154|102|512|80
 F|Leelawadee UI
-f|leelauib5_06.ttf|0|700|700|100|100|normal|LeelawadeeUI-Bold|2048|2210|514|0|1024|1434|-178|119|452|119
-f|LEELAWUI.TTF|0|400|400|100|100|normal|LeelawadeeUI|2048|2210|514|0|1024|1434|-178|119|452|119
-f|leelawui5_06.ttf|0|400|400|100|100|normal|LeelawadeeUI|2048|2210|514|0|1024|1434|-178|119|452|119
+f|LeelaUIb.ttf|0|700|700|100|100|normal|LeelawadeeUI-Bold|2048|2210|514|0|1024|1434|-178|119|452|119
+f|LeelawUI.ttf|0|400|400|100|100|normal|LeelawadeeUI|2048|2210|514|0|1024|1434|-178|119|452|119
+f|LeelUIsl.ttf|0|350|350|100|100|normal|LeelawadeeUI-Semilight|2048|2210|514|0|1024|1434|-178|119|452|119
+F|Leelawadee UI Semilight
+f|LeelUIsl.ttf|0|350|350|100|100|normal|LeelawadeeUI-Semilight|2048|2210|514|0|1024|1434|-178|119|452|119
 F|Lucida Console
-f|LUCON.TTF|0|400|400|87.5|87.5|normal|LucidaConsole|2048|1616|432|0|0|0|-205|102|579|102
+f|lucon.ttf|0|400|400|87.5|87.5|normal|LucidaConsole|2048|1616|432|0|0|0|-205|102|579|102
 F|Lucida Sans Unicode
-f|L_10646.TTF|0|400|400|100|100|normal|LucidaSansUnicode|2048|2246|901|0|0|0|-205|102|579|102
+f|l_10646.ttf|0|400|400|100|100|normal|LucidaSansUnicode|2048|2246|901|0|0|0|-205|102|579|102
 F|MS Gothic
-f|msgothic5_32.ttc|0|400|400|100|100|normal|MS-Gothic|256|220|36|0|115|174|-17|19|66|13
+f|msgothic.ttc|0|400|400|100|100|normal|MS-Gothic|256|220|36|0|115|174|-17|19|66|13
 F|MS PGothic
-f|msgothic5_32.ttc|2|400|400|100|100|normal|MS-PGothic|256|220|36|0|115|174|-17|19|66|13
+f|msgothic.ttc|2|400|400|100|100|normal|MS-PGothic|256|220|36|0|115|174|-17|19|66|13
 F|MS UI Gothic
-f|msgothic5_32.ttc|1|400|400|100|100|normal|MS-UIGothic|256|220|36|0|115|174|-17|19|66|13
+f|msgothic.ttc|1|400|400|100|100|normal|MS-UIGothic|256|220|36|0|115|174|-17|19|66|13
 F|MV Boli
-f|mvboli6_85.ttf|0|400|400|100|100|normal|MVBoli|2048|2333|967|0|825|1464|-340|100|430|102
+f|mvboli.ttf|0|400|400|100|100|normal|MVBoli|2048|2333|967|0|825|1464|-340|100|430|102
 F|Malgun Gothic
 f|malgun.ttf|0|400|400|100|100|normal|MalgunGothic|2048|2229|495|0|1050|1471|-400|119|627|102
+f|malgunbd.ttf|0|700|700|100|100|normal|MalgunGothicBold|2048|2229|495|0|1050|1470|-400|119|627|102
+f|malgunsl.ttf|0|300|300|100|100|normal|MalgunGothic-Semilight|2048|2229|495|0|1051|1471|-400|119|466|119
+F|Malgun Gothic Semilight
+f|malgunsl.ttf|0|300|300|100|100|normal|MalgunGothic-Semilight|2048|2229|495|0|1051|1471|-400|119|466|119
 F|Marlett
-f|marlett5_01.ttf|0|500|500|100|100|normal|Marlett|2048|2048|0|0|0|0|0|0|0|0
+f|marlett.ttf|0|500|500|100|100|normal|Marlett|2048|2048|0|0|0|0|0|0|0|0
 F|Microsoft Himalaya
-f|himalaya5_23.ttf|0|400|400|100|100|normal|MicrosoftHimalaya|2048|1212|836|0|614|909|-51|102|330|110
+f|himalaya.ttf|0|400|400|100|100|normal|MicrosoftHimalaya|2048|1212|836|0|614|909|-51|102|330|110
 F|Microsoft JhengHei
-f|msjh6_15.ttc|0|400|400|100|100|normal|MicrosoftJhengHeiRegular|2048|2203|521|0|1106|1549|-178|119|512|102
+f|msjh.ttc|0|400|400|100|100|normal|MicrosoftJhengHeiRegular|2048|2203|521|0|1106|1549|-178|119|512|102
+f|msjhbd.ttc|0|700|700|100|100|normal|MicrosoftJhengHeiBold|2048|2203|521|0|1106|1549|-178|119|512|102
+f|msjhl.ttc|0|290|290|100|100|normal|MicrosoftJhengHeiLight|2048|2203|521|0|1106|1549|-178|119|512|102
+F|Microsoft JhengHei Light
+f|msjhl.ttc|0|290|290|100|100|normal|MicrosoftJhengHeiLight|2048|2203|521|0|1106|1549|-178|119|512|102
 F|Microsoft JhengHei UI
-f|msjh6_15.ttc|1|400|400|100|100|normal|MicrosoftJhengHeiUIRegular|2048|2080|521|0|1106|1549|-178|119|512|102
+f|msjh.ttc|1|400|400|100|100|normal|MicrosoftJhengHeiUIRegular|2048|2080|521|0|1106|1549|-178|119|512|102
+f|msjhbd.ttc|1|700|700|100|100|normal|MicrosoftJhengHeiUIBold|2048|2080|521|0|1106|1549|-178|119|512|102
+f|msjhl.ttc|1|290|290|100|100|normal|MicrosoftJhengHeiUILight|2048|2080|521|0|1106|1549|-178|119|512|102
+F|Microsoft JhengHei UI Light
+f|msjhl.ttc|1|290|290|100|100|normal|MicrosoftJhengHeiUILight|2048|2080|521|0|1106|1549|-178|119|512|102
 F|Microsoft New Tai Lue
-f|ntailu5_99.ttf|0|400|400|100|100|normal|MicrosoftNewTaiLue|2048|1899|780|0|1024|1434|-179|119|452|119
-f|ntailub5_99.ttf|0|700|700|100|100|normal|MicrosoftNewTaiLue-Bold|2048|1899|780|0|1024|1434|-178|119|452|119
+f|ntailu.ttf|0|400|400|100|100|normal|MicrosoftNewTaiLue|2048|1899|780|0|1024|1434|-179|119|452|119
+f|ntailub.ttf|0|700|700|100|100|normal|MicrosoftNewTaiLue-Bold|2048|1899|780|0|1024|1434|-178|119|452|119
 F|Microsoft PhagsPa
-f|phagspa6_00.ttf|0|400|400|100|100|normal|MicrosoftPhagsPa|2048|2138|482|0|1024|1434|-100|200|530|102
-f|phagspab6_00.ttf|0|700|700|100|100|normal|MicrosoftPhagsPa-Bold|2048|2138|482|0|1024|1434|-100|200|530|102
+f|phagspa.ttf|0|400|400|100|100|normal|MicrosoftPhagsPa|2048|2138|482|0|1024|1434|-100|200|530|102
+f|phagspab.ttf|0|700|700|100|100|normal|MicrosoftPhagsPa-Bold|2048|2138|482|0|1024|1434|-100|200|530|102
 F|Microsoft Sans Serif
-f|micross7_03.ttf|0|400|400|100|100|normal|MicrosoftSansSerif|2048|1888|430|0|1061|1466|-220|102|530|102
+f|micross.ttf|0|400|400|100|100|normal|MicrosoftSansSerif|2048|1888|430|0|1061|1466|-220|102|530|102
 F|Microsoft Tai Le
-f|taile6_00.ttf|0|400|400|100|100|normal|MicrosoftTaiLe|2048|1899|705|0|1024|1434|-178|119|452|119
-f|taileb6_00.ttf|0|700|700|100|100|normal|MicrosoftTaiLe-Bold|2048|1899|705|0|1024|1434|-178|119|452|119
+f|taile.ttf|0|400|400|100|100|normal|MicrosoftTaiLe|2048|1899|705|0|1024|1434|-178|119|452|119
+f|taileb.ttf|0|700|700|100|100|normal|MicrosoftTaiLe-Bold|2048|1899|705|0|1024|1434|-178|119|452|119
 F|Microsoft YaHei
-f|msyh6_31.ttc|0|400|400|100|100|normal|MicrosoftYaHei|2048|2167|536|0|1106|1549|-178|129|655|102
+f|msyh.ttc|0|400|400|100|100|normal|MicrosoftYaHei|2048|2167|536|0|1106|1549|-178|129|655|102
+f|msyhbd.ttc|0|700|700|100|100|normal|MicrosoftYaHei-Bold|2048|2167|536|0|1106|1549|-407|129|655|102
+f|msyhl.ttc|0|290|290|100|100|normal|MicrosoftYaHeiLight|2048|2080|536|108|1106|1549|-178|129|530|102
+F|Microsoft YaHei Light
+f|msyhl.ttc|0|290|290|100|100|normal|MicrosoftYaHeiLight|2048|2080|536|108|1106|1549|-178|129|530|102
 F|Microsoft YaHei UI
-f|msyh6_31.ttc|1|400|400|100|100|normal|MicrosoftYaHeiUI|2048|2080|521|0|1106|1549|-178|129|655|102
+f|msyh.ttc|1|400|400|100|100|normal|MicrosoftYaHeiUI|2048|2080|521|0|1106|1549|-178|129|655|102
+f|msyhbd.ttc|1|700|700|100|100|normal|MicrosoftYaHeiUI-Bold|2048|2080|521|0|1106|1549|-407|129|655|102
+f|msyhl.ttc|1|290|290|100|100|normal|MicrosoftYaHeiUILight|2048|2167|521|0|1106|1549|-178|129|530|102
+F|Microsoft YaHei UI Light
+f|msyhl.ttc|1|290|290|100|100|normal|MicrosoftYaHeiUILight|2048|2167|521|0|1106|1549|-178|129|530|102
 F|Microsoft Yi Baiti
-f|msyi6_00.ttf|0|400|400|100|100|normal|Microsoft-Yi-Baiti|2048|1760|290|53|779|1104|6|102|512|102
+f|msyi.ttf|0|400|400|100|100|normal|Microsoft-Yi-Baiti|2048|1760|290|53|779|1104|6|102|512|102
 F|MingLiU-ExtB
 f|mingliub.ttc|0|400|400|100|100|normal|MingLiU-ExtB|1024|820|204|204|440|675|-110|50|260|51
+F|MingLiU_HKSCS-ExtB
+f|mingliub.ttc|2|400|400|100|100|normal|Ming-Lt-HKSCS-ExtB|1024|820|204|204|440|675|-110|50|260|51
+F|MingLiU_MSCS-ExtB
+f|mingliub.ttc|3|400|400|100|100|normal|Ming-Lt-MSCS-ExtB|1024|820|204|204|440|675|-110|50|260|51
 F|Mongolian Baiti
-f|monbaiti5_54.ttf|0|400|400|100|100|normal|MongolianBaiti|2048|1729|449|184|875|1480|-304|96|512|88
+f|monbaiti.ttf|0|400|400|100|100|normal|MongolianBaiti|2048|1729|449|184|875|1480|-304|96|512|88
 F|Myanmar Text
-f|mmrtext1_21.ttf|0|400|400|100|100|normal|MyanmarText|2048|2122|1689|0|1026|1434|-178|119|530|102
-f|mmrtextb1_21.ttf|0|700|700|100|100|normal|MyanmarText-Bold|2048|2210|1689|0|1024|1434|-178|119|530|102
+f|mmrtext.ttf|0|400|400|100|100|normal|MyanmarText|2048|2122|1689|0|1026|1434|-178|119|530|102
+f|mmrtextb.ttf|0|700|700|100|100|normal|MyanmarText-Bold|2048|2210|1689|0|1024|1434|-178|119|530|102
 F|NSimSun
 f|simsun.ttc|1|400|400|100|100|normal|NSimSun|256|220|36|36|116|175|-22|12|65|12
+F|Nirmala Text
+f|Nirmala.ttc|3|400|400|100|100|normal|NirmalaText|2048|1589|459|1766|1024|1434|-178|72|530|102
+f|Nirmala.ttc|4|700|700|100|100|normal|NirmalaText-Bold|2048|1589|459|1766|1024|1434|-178|72|530|102
+f|Nirmala.ttc|5|350|350|100|100|normal|NirmalaText-Semilight|2048|1589|459|1766|1024|1437|-178|72|530|102
+F|Nirmala Text Semilight
+f|Nirmala.ttc|5|350|350|100|100|normal|NirmalaText-Semilight|2048|1589|459|1766|1024|1437|-178|72|530|102
 F|Nirmala UI
-f|Nirmala.ttf|0|400|400|100|100|normal|NirmalaUI|2048|2210|514|0|1024|1434|-178|72|530|102
+f|Nirmala.ttc|0|400|400|100|100|normal|NirmalaUI|2048|2210|514|0|1024|1434|-178|72|530|102
+f|Nirmala.ttc|1|700|700|100|100|normal|NirmalaUI-Bold|2048|2210|514|0|1024|1434|-178|72|530|102
+f|Nirmala.ttc|2|350|350|100|100|normal|NirmalaUI-Semilight|2048|2210|514|0|1024|1437|-178|72|530|102
+F|Nirmala UI Semilight
+f|Nirmala.ttc|2|350|350|100|100|normal|NirmalaUI-Semilight|2048|2210|514|0|1024|1437|-178|72|530|102
 F|PMingLiU-ExtB
 f|mingliub.ttc|1|400|400|100|100|normal|PMingLiU-ExtB|1024|820|204|204|440|675|-110|50|260|51
 F|Palatino Linotype
-f|pala5_03.ttf|0|400|400|100|100|normal|PalatinoLinotype-Roman|2048|2150|613|0|1062|1466|-208|120|530|120
-f|palab5_03.ttf|0|700|700|100|100|normal|PalatinoLinotype-Bold|2048|2150|613|0|1062|1466|-208|120|530|122
-f|palabi5_03.ttf|0|700|700|100|100|italic|PalatinoLinotype-BoldItalic|2048|2150|613|0|1062|1466|-256|103|530|120
-f|palai5_03.ttf|0|400|400|100|100|italic|PalatinoLinotype-Italic|2048|2150|613|0|1062|1466|-208|120|530|120
+f|pala.ttf|0|400|400|100|100|normal|PalatinoLinotype-Roman|2048|2150|613|0|1062|1466|-208|120|530|120
+f|palab.ttf|0|700|700|100|100|normal|PalatinoLinotype-Bold|2048|2150|613|0|1062|1466|-208|120|530|122
+f|palabi.ttf|0|700|700|100|100|italic|PalatinoLinotype-BoldItalic|2048|2150|613|0|1062|1466|-256|103|530|120
+f|palai.ttf|0|400|400|100|100|italic|PalatinoLinotype-Italic|2048|2150|613|0|1062|1466|-208|120|530|120
+F|Sans Serif Collection
+f|SansSerifCollection.ttf|0|400|400|100|100|normal|SansSerifCollection|1000|1621|1030|0|683|964|-100|50|322|50
 F|Segoe Fluent Icons
-f|segoeicons1_44.ttf|0|400|400|100|100|normal|SegoeFluentIcons|2048|2048|0|0|1024|2048|-75|50|530|102
+f|SegoeIcons.ttf|0|400|400|100|100|normal|SegoeFluentIcons|2048|2048|0|0|1024|2048|-75|50|530|102
 F|Segoe MDL2 Assets
-f|segmdl21_86.ttf|0|400|400|100|100|normal|SegoeMDL2Assets|2048|2048|0|0|1024|2048|-178|119|530|102
+f|segmdl2.ttf|0|400|400|100|100|normal|SegoeMDL2Assets|2048|2048|0|0|1024|2048|-178|119|530|102
 F|Segoe Print
-f|segoepr5_04.ttf|0|400|400|100|100|normal|SegoePrint|2048|2555|1014|46|1020|1392|-133|143|612|102
-f|segoeprb5_04.ttf|0|700|700|100|100|normal|SegoePrint-Bold|2048|2555|1014|46|1037|1394|-154|102|620|102
+f|segoepr.ttf|0|400|400|100|100|normal|SegoePrint|2048|2555|1014|46|1020|1392|-133|143|612|102
+f|segoeprb.ttf|0|700|700|100|100|normal|SegoePrint-Bold|2048|2555|1014|46|1037|1394|-154|102|620|102
 F|Segoe Script
-f|segoesc5_03.ttf|0|400|400|100|100|normal|SegoeScript|2048|2230|1014|0|1050|1379|-133|143|627|102
-f|segoescb5_03.ttf|0|700|700|100|100|normal|SegoeScript-Bold|2048|2230|1014|45|1065|1394|-133|143|634|102
+f|segoesc.ttf|0|400|400|100|100|normal|SegoeScript|2048|2230|1014|0|1050|1379|-133|143|627|102
+f|segoescb.ttf|0|700|700|100|100|normal|SegoeScript-Bold|2048|2230|1014|45|1065|1394|-133|143|634|102
 F|Segoe UI
-f|segoeui5_67.ttf|0|400|400|100|100|normal|SegoeUI|2048|2210|514|0|1024|1434|-178|119|530|102
-f|segoeuib5_67.ttf|0|700|700|100|100|normal|SegoeUI-Bold|2048|2210|514|0|1024|1434|-178|119|530|102
-f|segoeuii5_66.ttf|0|400|400|100|100|italic|SegoeUI-Italic|2048|2210|514|0|1024|1434|-178|119|530|102
+f|segoeui.ttf|0|400|400|100|100|normal|SegoeUI|2048|2210|514|0|1024|1434|-178|119|530|102
+f|segoeuib.ttf|0|700|700|100|100|normal|SegoeUI-Bold|2048|2210|514|0|1024|1434|-178|119|530|102
+f|segoeuii.ttf|0|400|400|100|100|italic|SegoeUI-Italic|2048|2210|514|0|1024|1434|-178|119|530|102
 f|segoeuil.ttf|0|300|300|100|100|normal|SegoeUI-Light|2048|2210|514|0|1024|1434|-178|119|530|102
 f|segoeuisl.ttf|0|350|350|100|100|normal|SegoeUI-Semilight|2048|2210|514|0|1024|1434|-178|119|530|102
-f|segoeuiz5_66.ttf|0|700|700|100|100|italic|SegoeUI-BoldItalic|2048|2210|514|0|1024|1434|-178|119|530|102
+f|segoeuiz.ttf|0|700|700|100|100|italic|SegoeUI-BoldItalic|2048|2210|514|0|1024|1434|-178|119|530|102
+f|seguibl.ttf|0|900|900|100|100|normal|SegoeUIBlack|2048|2210|514|0|1024|1434|-178|119|530|102
+f|seguibli.ttf|0|900|900|100|100|italic|SegoeUIBlack-Italic|2048|2210|514|0|1024|1434|-178|119|512|102
+f|seguili.ttf|0|300|300|100|100|italic|SegoeUI-LightItalic|2048|2210|514|0|1024|1434|-178|119|530|102
+f|seguisb.ttf|0|600|600|100|100|normal|SegoeUI-Semibold|2048|2210|514|0|1024|1434|-178|119|530|102
+f|seguisbi.ttf|0|600|600|100|100|italic|SegoeUI-SemiboldItalic|2048|2210|514|9|1024|1434|-178|119|530|102
+f|seguisli.ttf|0|350|350|100|100|italic|SegoeUI-SemilightItalic|2048|2210|514|0|1024|1434|-178|119|530|102
+F|Segoe UI Black
+f|seguibl.ttf|0|900|900|100|100|normal|SegoeUIBlack|2048|2210|514|0|1024|1434|-178|119|530|102
+f|seguibli.ttf|0|900|900|100|100|italic|SegoeUIBlack-Italic|2048|2210|514|0|1024|1434|-178|119|512|102
 F|Segoe UI Emoji
-f|seguiemj1_60.ttf|0|400|400|100|100|normal|SegoeUIEmoji|2048|2210|514|0|1024|1434|-178|119|530|102
+f|seguiemj.ttf|0|400|400|100|100|normal|SegoeUIEmoji|2048|2210|514|0|1024|1434|-178|119|530|102
 F|Segoe UI Historic
-f|seguihis1_09.ttf|0|400|400|100|100|normal|SegoeUIHistoric|2048|2210|514|0|1024|1434|-178|119|530|102
+f|seguihis.ttf|0|400|400|100|100|normal|SegoeUIHistoric|2048|2210|514|0|1024|1434|-178|119|530|102
+F|Segoe UI Light
+f|segoeuil.ttf|0|300|300|100|100|normal|SegoeUI-Light|2048|2210|514|0|1024|1434|-178|119|530|102
+f|seguili.ttf|0|300|300|100|100|italic|SegoeUI-LightItalic|2048|2210|514|0|1024|1434|-178|119|530|102
+F|Segoe UI Semibold
+f|seguisb.ttf|0|600|600|100|100|normal|SegoeUI-Semibold|2048|2210|514|0|1024|1434|-178|119|530|102
+f|seguisbi.ttf|0|600|600|100|100|italic|SegoeUI-SemiboldItalic|2048|2210|514|9|1024|1434|-178|119|530|102
+F|Segoe UI Semilight
+f|segoeuisl.ttf|0|350|350|100|100|normal|SegoeUI-Semilight|2048|2210|514|0|1024|1434|-178|119|530|102
+f|seguisli.ttf|0|350|350|100|100|italic|SegoeUI-SemilightItalic|2048|2210|514|0|1024|1434|-178|119|530|102
 F|Segoe UI Symbol
-f|seguisym6_24.ttf|0|400|400|100|100|normal|SegoeUISymbol|2048|2210|514|0|1024|1434|-178|119|530|102
+f|seguisym.ttf|0|400|400|100|100|normal|SegoeUISymbol|2048|2210|514|0|1024|1434|-178|119|530|102
+F|Segoe UI Variable
+f|SegUIVar.ttf|0|300|700|100|100|normal|SegoeUIVariable|2048|2210|514|0|1024|1434|-178|119|530|102
 F|SimSun
 f|simsun.ttc|0|400|400|100|100|normal|SimSun|256|220|36|36|116|175|-22|12|65|12
 F|SimSun-ExtB
-f|simsunb5_08.ttf|0|400|400|100|100|normal|SimSun-ExtB|256|220|36|0|0|0|-18|12|65|12
-F|Sitka Small
-f|SitkaSmall.ttf|0|400|400|100|100|normal|SitkaSmall-Regular|2250|1703|547|563|1133|1484|-158|104|562|112
+f|simsunb.ttf|0|400|400|100|100|normal|SimSun-ExtB|256|220|36|0|0|0|-18|12|65|12
+F|SimSun-ExtG
+f|SimsunExtG.ttf|0|400|400|100|100|normal|SimSun-ExtG|256|220|36|0|117|176|-25|15|65|12
+F|Sitka
+f|SitkaVF-Italic.ttf|0|400|700|100|100|italic|SitkaTextItalic|2250|1703|547|563|1134|1484|-162|106|562|112
+f|SitkaVF.ttf|0|400|700|100|100|normal|SitkaText|2250|1703|547|563|1076|1434|-154|102|562|112
+F|Sitka Text
+f|SitkaVF-Italic.ttf|0|400|700|100|100|italic|SitkaTextItalic|2250|1703|547|563|1134|1484|-162|106|562|112
+f|SitkaVF.ttf|0|400|700|100|100|normal|SitkaText|2250|1703|547|563|1076|1434|-154|102|562|112
 F|Sylfaen
-f|sylfaen5_08.ttf|0|400|400|100|100|normal|Sylfaen|2048|2062|635|0|889|1378|-184|95|530|102
+f|sylfaen.ttf|0|400|400|100|100|normal|Sylfaen|2048|2062|635|0|889|1378|-184|95|530|102
 F|Symbol
-f|symbol5_01.ttf|0|400|400|100|100|normal|SymbolMT|2048|2059|450|0|0|0|-223|100|530|102
+f|symbol.ttf|0|400|400|100|100|normal|SymbolMT|2048|2059|450|0|0|0|-223|100|530|102
 F|Tahoma
-f|tahoma7_04.ttf|0|400|400|100|100|normal|Tahoma|2048|2049|423|0|1117|1489|-170|130|689|130
-f|tahomabd7_04.ttf|0|700|700|100|100|normal|Tahoma-Bold|2048|2049|423|0|1123|1489|-144|201|689|201
+f|tahoma.ttf|0|400|400|100|100|normal|Tahoma|2048|2049|423|0|1117|1489|-170|130|689|130
+f|tahomabd.ttf|0|700|700|100|100|normal|Tahoma-Bold|2048|2049|423|0|1123|1489|-144|201|689|201
 F|Times New Roman
-f|times7_11.ttf|0|400|400|100|100|normal|TimesNewRomanPSMT|2048|1825|443|87|916|1356|-223|100|530|102
-f|timesbd7_11.ttf|0|700|700|100|100|normal|TimesNewRomanPS-BoldMT|2048|1825|443|87|935|1356|-223|195|530|102
-f|timesbi7_11.ttf|0|700|700|100|100|italic|TimesNewRomanPS-BoldItalicMT|2048|1825|443|87|899|1356|-223|195|530|102
-f|timesi7_11.ttf|0|400|400|100|100|italic|TimesNewRomanPS-ItalicMT|2048|1825|443|87|881|1356|-223|100|530|102
+f|times.ttf|0|400|400|100|100|normal|TimesNewRomanPSMT|2048|1825|443|87|916|1356|-223|100|530|102
+f|timesbd.ttf|0|700|700|100|100|normal|TimesNewRomanPS-BoldMT|2048|1825|443|87|935|1356|-223|195|530|102
+f|timesbi.ttf|0|700|700|100|100|italic|TimesNewRomanPS-BoldItalicMT|2048|1825|443|87|899|1356|-223|195|530|102
+f|timesi.ttf|0|400|400|100|100|italic|TimesNewRomanPS-ItalicMT|2048|1825|443|87|881|1356|-223|100|530|102
 F|Trebuchet MS
-f|trebuc5_15.ttf|0|400|400|100|100|normal|TrebuchetMS|2048|1923|455|0|1071|1465|-261|127|530|127
-f|trebucbd5_15.ttf|0|700|700|100|100|normal|TrebuchetMS-Bold|2048|1923|455|0|1071|1465|-261|200|530|200
-f|trebucbi5_15.ttf|0|700|700|100|100|italic|Trebuchet-BoldItalic|2048|1923|455|0|1071|1465|-261|200|435|200
-f|trebucit5_15.ttf|0|400|400|100|100|italic|TrebuchetMS-Italic|2048|1923|455|0|1071|1465|-261|127|530|127
+f|trebuc.ttf|0|400|400|100|100|normal|TrebuchetMS|2048|1923|455|0|1071|1465|-261|127|530|127
+f|trebucbd.ttf|0|700|700|100|100|normal|TrebuchetMS-Bold|2048|1923|455|0|1071|1465|-261|200|530|200
+f|trebucbi.ttf|0|700|700|100|100|italic|Trebuchet-BoldItalic|2048|1923|455|0|1071|1465|-261|200|435|200
+f|trebucit.ttf|0|400|400|100|100|italic|TrebuchetMS-Italic|2048|1923|455|0|1071|1465|-261|127|530|127
 F|Twemoji Mozilla
 f|TwemojiMozilla.ttf|0|400|400|100|100|normal|TwemojiMozilla|512|448|64|46|0|0|-37|25|132|25
 F|Verdana
-f|verdana5_33.ttf|0|400|400|100|100|normal|Verdana|2048|2059|430|0|1117|1489|-180|120|679|120
-f|verdanab5_33.ttf|0|700|700|100|100|normal|Verdana-Bold|2048|2059|430|0|1123|1489|-139|211|773|211
-f|verdanai5_33.ttf|0|400|400|100|100|italic|Verdana-Italic|2048|2059|430|0|1117|1489|-180|120|679|120
-f|verdanaz5_33.ttf|0|700|700|100|100|italic|Verdana-BoldItalic|2048|2059|430|0|1123|1489|-139|211|773|211
+f|verdana.ttf|0|400|400|100|100|normal|Verdana|2048|2059|430|0|1117|1489|-180|120|679|120
+f|verdanab.ttf|0|700|700|100|100|normal|Verdana-Bold|2048|2059|430|0|1123|1489|-139|211|773|211
+f|verdanai.ttf|0|400|400|100|100|italic|Verdana-Italic|2048|2059|430|0|1117|1489|-180|120|679|120
+f|verdanaz.ttf|0|700|700|100|100|italic|Verdana-BoldItalic|2048|2059|430|0|1123|1489|-139|211|773|211
 F|Webdings
-f|webdings5_01.ttf|0|400|400|100|100|normal|Webdings|2048|1638|410|0|0|0|-273|100|530|100
+f|webdings.ttf|0|400|400|100|100|normal|Webdings|2048|1638|410|0|0|0|-273|100|530|100
 F|Wingdings
-f|wingding5_01.ttf|0|400|400|100|100|normal|Wingdings-Regular|2048|1841|432|0|0|0|-200|100|800|100
+f|wingding.ttf|0|400|400|100|100|normal|Wingdings-Regular|2048|1841|432|0|0|0|-200|100|800|100
 F|Yu Gothic
-f|yugothm1_95.ttc|0|500|500|100|100|normal|YuGothic-Medium|2048|2028|608|645|1117|1581|-205|104|858|94
+f|YuGothB.ttc|0|700|700|100|100|normal|YuGothic-Bold|2048|2024|612|645|1120|1585|-205|104|858|94
+f|YuGothL.ttc|0|300|300|100|100|normal|YuGothic-Light|2048|2026|610|645|1063|1544|-205|104|858|94
+f|YuGothM.ttc|0|500|500|100|100|normal|YuGothic-Medium|2048|2028|608|645|1117|1581|-205|104|858|94
+f|YuGothR.ttc|0|400|400|100|100|normal|YuGothic-Regular|2048|2017|619|645|1069|1538|-205|104|858|94
+F|Yu Gothic Light
+f|YuGothL.ttc|0|300|300|100|100|normal|YuGothic-Light|2048|2026|610|645|1063|1544|-205|104|858|94
+F|Yu Gothic Medium
+f|YuGothM.ttc|0|500|500|100|100|normal|YuGothic-Medium|2048|2028|608|645|1117|1581|-205|104|858|94
 F|Yu Gothic UI
-f|yugothm1_95.ttc|1|400|400|100|100|normal|YuGothicUI-Regular|2048|2210|514|0|1117|1581|-205|104|858|94
+f|YuGothB.ttc|1|700|700|100|100|normal|YuGothicUI-Bold|2048|2210|514|0|1120|1585|-205|104|858|94
+f|YuGothB.ttc|2|600|600|100|100|normal|YuGothicUI-Semibold|2048|2210|514|0|1120|1585|-205|104|858|94
+f|YuGothL.ttc|1|300|300|100|100|normal|YuGothicUI-Light|2048|2210|514|0|1024|1434|-205|104|858|94
+f|YuGothM.ttc|1|400|400|100|100|normal|YuGothicUI-Regular|2048|2210|514|0|1117|1581|-205|104|858|94
+f|YuGothR.ttc|1|350|350|100|100|normal|YuGothicUI-Semilight|2048|2210|514|0|1069|1538|-205|104|858|94
+F|Yu Gothic UI Light
+f|YuGothL.ttc|1|300|300|100|100|normal|YuGothicUI-Light|2048|2210|514|0|1024|1434|-205|104|858|94
+F|Yu Gothic UI Semibold
+f|YuGothB.ttc|2|600|600|100|100|normal|YuGothicUI-Semibold|2048|2210|514|0|1120|1585|-205|104|858|94
+F|Yu Gothic UI Semilight
+f|YuGothR.ttc|1|350|350|100|100|normal|YuGothicUI-Semilight|2048|2210|514|0|1069|1538|-205|104|858|94

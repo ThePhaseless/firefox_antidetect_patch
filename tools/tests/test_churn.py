@@ -469,7 +469,7 @@ def test_three_hunks_of_the_series_at_159_equal_the_first_measurement():
     h = by_hunk(data)
     assert h[("fingerprint/fonts/font-list", "gfx/thebes/gfxDWriteFontList.cpp", 5)]["which"] == ["153"]
     assert h[("network/proxy-udp", "netwerk/socket/nsSOCKSIOLayer.cpp", 1)]["which"] == ["154"]
-    assert h[("platform/hidden-desktop", "dom/media/webrtc/moz.build", 1)]["which"] == ["152", "153", "158"]
+    assert h[("network/proxy-udp", "netwerk/test/gtest/moz.build", 1)]["which"] == ["153", "154", "157"]
     rel = churn.Releases(SNAPSHOTS, REAL, ["gfx/thebes/gfxDWriteFontList.cpp"])
     last = len(REAL) - 1
     found = churn.regions(churn.ROOT, lambda p: rel.blob(last, p) if rel.exists(last, p) else None)

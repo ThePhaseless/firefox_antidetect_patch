@@ -4,6 +4,7 @@
 
 #include "StealthPcUdpProxy.h"
 
+#include "StealthPcUdpRoad.h"
 #include "mozilla/net/ProxyConfigLookup.h"
 #include "mozilla/net/StealthDocumentChannel.h"
 #include "mozilla/net/WebrtcProxyConfig.h"
@@ -134,13 +135,21 @@ void PcUdpProxy::WhenKnown(std::function<void()>&& aCallback) {
 
 void StealthPcUdpProxyLookup(RefPtr<PcUdpProxy>& aProxy, const WebrtcProxyConfig& aConfig) {
   if (XRE_IsSocketProcess() || XRE_IsParentProcess()) {
-    aProxy = PcUdpProxy::Lookup(aConfig.loadInfoArgs());
+    // The road Juggler declared for the browser context of the document (StealthPcUdpRoad.h): the kind is known when the PeerConnection is
+    // born. A road that was not declared (a proxy that does not come as a record, a socket process born after the declaration) is asked
+    // as before, and the gather waits for the answer (StealthIceGatherWait.h).
+    aProxy = StealthPcUdpRoadOf(aConfig.loadInfoArgs().originAttributes().mUserContextId);
+    if (!aProxy) {
+      aProxy = PcUdpProxy::Lookup(aConfig.loadInfoArgs());
+    }
   }
 }
 
 // A SOCKS5 proxy: "socks" is SOCKS5 in Firefox's PAC and proxy-service strings, "socks5" is the same said out loud. Whether it carries
 // UDP is another question (the flag CARRIES_COHERENT_UDP); this is only the type.
-bool nsProxyInfo::IsSOCKS5() { return mType == kProxyType_SOCKS || mType == kProxyType_SOCKS5; }
+bool StealthIsSocks5(nsProxyInfo* aProxyInfo) {
+  return aProxyInfo->Type() == kProxyType_SOCKS || aProxyInfo->Type() == kProxyType_SOCKS5;
+}
 
 // The SOCKS5 proxy the datagrams of this socket go by (UDP ASSOCIATE), as the connection that owns it learned it: the SOCKS5 UDP layer
 // is put on the socket when it is opened (nsSOCKSUDPIOLayer.h, StealthSocksUdpLayerOn). Call before InitWithAddress. A proxy that is

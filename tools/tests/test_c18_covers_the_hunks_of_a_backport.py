@@ -2,7 +2,7 @@
 
 churn.py --check (the `churn` job of a pull request) recomputes every hunk of every hooks.patch and compares the bytes, so a backport
 folder's hunk with no row is red there. `check` judged hooks only, and a backport folder has none: the red came from the job, after the
-push (PR 78: the Glean backport of port-06 had no rows). It is now red in `check`, and so in the export gate, before any pull request.
+push (PR 78: the Glean backport of port-06 had no rows). It is now red in `check`, the job `rules` of the pull request.
 
     python -m pytest tools/tests/test_c18_covers_the_hunks_of_a_backport.py
 """

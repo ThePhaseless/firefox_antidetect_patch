@@ -56,6 +56,30 @@ browserTypes.DownloadOptions = {
   downloadsDir: t.Optional(t.String),
 };
 
+// The road of a session out: what its exit accepts and which families it has. Every field is required, none has a default: a command
+// with a missing field or a value outside the enum is refused.
+//   `forms`: whether the proxy carries a tunnel to a name (`name`), to an address of either family (`address`), to port 80 (`port_80`).
+//   `unmeasured` counts as not accepted. A proxy whose forms are all not accepted (the core could not measure the exit) is a valid
+//   road: nothing was measured on it, and the engine sends the NAME to the proxy, as the retail Firefox does. Only a road with no
+//   family (`exit.v4` false and `exit.v6` null) is refused.
+//   `exit`: the families of the exit, and whether its UDP is the one of its TCP (`whole`) or none. `v4` says whether the exit has
+//   IPv4. `v6` is the IPv6 address of the exit, as text, or null when the exit has no IPv6: the core measures it once, and the
+//   engine takes the IPv6 host address of a PeerConnection from it (the roads pref carries it as `v6:<address>`). It is an IPv6
+//   address that is not the unspecified one, the loopback nor an IPv4-mapped one; any other value is refused.
+// For no proxy it is the direct road of the home line: the forms all `accepted`, the families and the UDP of the home.
+browserTypes.Road = {
+  forms: {
+    name: t.Enum(['accepted', 'refused', 'unmeasured']),
+    address: t.Enum(['accepted', 'refused', 'unmeasured']),
+    port_80: t.Enum(['accepted', 'refused', 'unmeasured']),
+  },
+  exit: {
+    v4: t.Boolean,
+    v6: t.Nullable(t.String),
+    udp: t.Enum(['whole', 'none']),
+  },
+};
+
 const pageTypes = {};
 pageTypes.DOMPoint = {
   x: t.Number,
@@ -289,11 +313,14 @@ const Browser = {
         port: t.Number,
         username: t.Optional(t.String),
         password: t.Optional(t.String),
-        // Of a SOCKS5 proxy: whether its UDP was measured coherent with its TCP exit. Absent is 'no'.
-        udp: t.Optional(t.Enum(['coherent', 'no', 'unmeasured'])),
+        road: browserTypes.Road,
       },
     },
-    'setNoBrowserProxy': {},
+    'setNoBrowserProxy': {
+      params: {
+        road: browserTypes.Road,
+      },
+    },
     'setContextProxy': {
       params: {
         browserContextId: t.Optional(t.String),
@@ -303,7 +330,7 @@ const Browser = {
         port: t.Number,
         username: t.Optional(t.String),
         password: t.Optional(t.String),
-        udp: t.Optional(t.Enum(['coherent', 'no', 'unmeasured'])),
+        road: browserTypes.Road,
       },
     },
     'setHTTPCredentials': {
@@ -342,12 +369,6 @@ const Browser = {
         userAgent: t.Nullable(t.String),
       }
     },
-    'setBypassCSP': {
-      params: {
-        browserContextId: t.Optional(t.String),
-        bypassCSP: t.Nullable(t.Boolean),
-      }
-    },
     'setIgnoreHTTPSErrors': {
       params: {
         browserContextId: t.Optional(t.String),
@@ -370,6 +391,19 @@ const Browser = {
       params: {
         browserContextId: t.Optional(t.String),
         timezoneId: t.Nullable(t.String),
+      }
+    },
+    // INTERNAL: sent by invisible_core, never exposed by a client library. The values of the persona that change while the
+    // browser runs (PersonaLive.js). `prefs` is an object of name and value: its names are checked against a closed list
+    // there, because a scheme here cannot describe a map.
+    'applyPersonaLive': {
+      params: {
+        contexts: t.Array({
+          browserContextId: t.Optional(t.String),
+          timezoneId: t.Optional(t.String),
+          locale: t.Optional(t.String),
+        }),
+        prefs: t.Any,
       }
     },
     'setDownloadOptions': {
@@ -433,6 +467,27 @@ const Browser = {
       },
       returns: {
         cookies: t.Array(browserTypes.Cookie),
+      },
+    },
+    'getLocalStorage': {
+      params: {
+        browserContextId: t.Optional(t.String),
+        origins: t.Array(t.String),
+      },
+      returns: {
+        origins: t.Array({
+          origin: t.String,
+          localStorage: t.Array({name: t.String, value: t.String}),
+        }),
+      },
+    },
+    'setLocalStorage': {
+      params: {
+        browserContextId: t.Optional(t.String),
+        origins: t.Array({
+          origin: t.String,
+          localStorage: t.Array({name: t.String, value: t.String}),
+        }),
       },
     },
     'setOnlineOverride': {
@@ -695,6 +750,9 @@ const Page = {
       frameId: t.String,
       navigationId: t.String,
       errorText: t.String,
+      // Only when HTTPS-First ended this navigation to load the same address in http: the id of that navigation. Its
+      // navigationStarted may come before or after this event.
+      httpsFirstFallbackNavigationId: t.Optional(t.String),
     },
     'sameDocumentNavigation': {
       frameId: t.String,
@@ -917,6 +975,15 @@ const Page = {
     'reload': {
       params: { },
     },
+    'getContentSecurityPolicy': {
+      params: {
+        frameId: t.String,
+      },
+      returns: {
+        // The document's policies, as `document.cspJSON` writes them.
+        policy: t.String,
+      },
+    },
     'adoptNode': {
       params: {
         frameId: t.String,
@@ -1040,15 +1107,23 @@ const Page = {
         // however late it is delivered. Offsets only: there is no clock shared with the client.
         stroke: t.Optional(t.String),
         at: t.Optional(t.Number),
-        deltaX: t.Number,
-        deltaY: t.Number,
-        deltaZ: t.Number,
+        // One notch of one axis: -1 or 1 on one, 0 on the other.
+        notchX: t.Number,
+        notchY: t.Number,
         modifiers: t.Number,
+      },
+      returns: {
+        // The CSS pixels the notch is worth in the box under the point; 0 when the page got no wheel.
+        pixels: t.Number,
       }
     },
     'insertText': {
       params: {
         text: t.String,
+        // As dispatchKeyEvent's: the text is born among the keys of its stroke, `latency` ms before its delivery.
+        latency: t.Optional(t.Number),
+        stroke: t.Optional(t.String),
+        at: t.Optional(t.Number),
       }
     },
     'handleDialog': {

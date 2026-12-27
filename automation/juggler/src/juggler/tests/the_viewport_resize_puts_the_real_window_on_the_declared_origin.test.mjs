@@ -74,7 +74,7 @@ test('updateViewportSize keeps resizeBy and moves only after the size is awaited
   const body = updateViewportBody(source);
   const resize = body.search(/this\._window\.resizeBy\(/);
   const awaited = body.search(/await this\._awaitContentSize\(width, height\);/);
-  const moved = body.search(/if \(stealthW > 0\)\s*this\._moveOntoDeclaredOrigin\(\);/);
+  const moved = body.search(/if \(stealthW > 0 && \(resized \|\| this\._window\.windowState !== this\._window\.STATE_MAXIMIZED\)\)\s*this\._moveOntoDeclaredOrigin\(\);/);
   assert.ok(resize !== -1 && awaited !== -1 && moved !== -1);
   assert.ok(resize < awaited && awaited < moved, 'resize, then the wait, then the move');
 });
@@ -91,8 +91,8 @@ test('the move is a position-only call, mapped through the browsing context', ()
 
 test('a copy that moves before the resize is found', () => {
   const bad = source
-    .replace(/      if \(stealthW > 0\)\n        this\._moveOntoDeclaredOrigin\(\);\n/, '')
-    .replace(/(      this\._window\.resizeBy\()/, '      if (stealthW > 0)\n        this._moveOntoDeclaredOrigin();\n$1');
+    .replace(/      if \(stealthW > 0 && [^\n]*\)\n        this\._moveOntoDeclaredOrigin\(\);\n/, '')
+    .replace(/(      const dw = )/, '      if (stealthW > 0)\n        this._moveOntoDeclaredOrigin();\n$1');
   const body = updateViewportBody(bad);
   const resize = body.search(/this\._window\.resizeBy\(/);
   const moved = body.search(/this\._moveOntoDeclaredOrigin\(\)/);

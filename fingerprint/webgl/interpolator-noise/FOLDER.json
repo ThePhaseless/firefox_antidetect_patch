@@ -1,0 +1,7 @@
+{
+ "relation": "product",
+ "on": [
+  "pref:zoom.stealth.webgl.interpolator_noise",
+  "pref:zoom.stealth.fpp.hw_seed"
+ ]
+}

@@ -10,10 +10,14 @@
 
 #include <stdio.h>
 
+#include <unistd.h>
+
 #include "broker/SandboxBroker.h"
+#include "broker/SandboxBrokerPolicyFactory.h"
 #include "broker/StealthLinuxSandboxBranding.h"
 #include "gtest/gtest.h"
 #include "mozilla/Preferences.h"
+#include "mozilla/ScopeExit.h"
 #include "nsCOMPtr.h"
 #include "nsDirectoryServiceDefs.h"
 #include "nsDirectoryServiceUtils.h"
@@ -115,6 +119,36 @@ TEST(StealthBranding, SandboxPolicyAddsNothingForAnUnusableDeclaration)
     StealthBrandingAddReadRule(&policy);
     EXPECT_TRUE(policy.IsEmpty());
   }
+}
+
+// The policy the factory builds for a content process carries the rule. Engine
+// off is the control: it shows that no other rule of the factory's covers the
+// file.
+TEST(StealthBranding, TheContentPolicyOfTheFactoryAllowsTheDeclaredArchive)
+{
+  StealthDeclaredFile declared("stealth-branding-gtest-factory.zip",
+                               kStealthBrandingZip, sizeof(kStealthBrandingZip));
+  // The product's content sandbox level (browser/app/profile/firefox.js,
+  // XP_LINUX). The gtest binary does not load those prefs, so it sits at the
+  // StaticPrefList default of 0, where the factory builds no content policy.
+  Preferences::SetInt("security.sandbox.content.level", 6);
+  auto restore = MakeScopeExit(
+      [] { Preferences::ClearUser("security.sandbox.content.level"); });
+  {
+    SandboxBrokerPolicyFactory factory;
+    UniquePtr<SandboxBroker::Policy> policy =
+        factory.GetContentPolicy(getpid(), /* aFileProcess */ false);
+    ASSERT_TRUE(policy);
+    EXPECT_EQ(0, policy->Lookup(declared.mPath) & SandboxBroker::MAY_READ);
+  }
+
+  Preferences::SetInt(kSeedPref, 7);
+  SandboxBrokerPolicyFactory factory;
+  UniquePtr<SandboxBroker::Policy> policy =
+      factory.GetContentPolicy(getpid(), /* aFileProcess */ false);
+  ASSERT_TRUE(policy);
+  EXPECT_EQ(SandboxBroker::MAY_ACCESS | SandboxBroker::MAY_READ,
+            policy->Lookup(declared.mPath));
 }
 
 }  // namespace mozilla

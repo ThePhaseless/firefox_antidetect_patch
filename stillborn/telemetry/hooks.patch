@@ -1,26 +1,38 @@
+diff --git a/toolkit/components/backgroundtasks/defaults/backgroundtasks.js b/toolkit/components/backgroundtasks/defaults/backgroundtasks.js
+index cd53b7cbc0a3b004962cad3a89844e02108590f7..ebd00f9df85ac0dcbf57a64b8ba88e3be7967c55 100644
+--- a/toolkit/components/backgroundtasks/defaults/backgroundtasks.js
++++ b/toolkit/components/backgroundtasks/defaults/backgroundtasks.js
+@@ -33,6 +33,8 @@ pref("devtools.debugger.prompt-connection", false);
+ // not be using cookies for network requests.
+ pref("network.cookie.noPersistentStorage", true);
+ 
++pref("network.process.enabled", false);  // STEALTH-HOOK(stillborn/telemetry)
++
+ // Background tasks don't need to worry about perceived performance. We disable
+ // fast shutdown to reduce the risk of open file handles preventing cleanup of
+ // the ephemeral profile directory.
 diff --git a/toolkit/components/telemetry/app/TelemetrySend.sys.mjs b/toolkit/components/telemetry/app/TelemetrySend.sys.mjs
-index 2ebae13763c51cad5e8652e9ab4a66907197099f..924b6d2a02e19ab63c05b47436040a6904ba84ac 100644
+index 2ebae13763c51cad5e8652e9ab4a66907197099f..5f3b337638e55de23981f97ec3d726ca73a987f9 100644
 --- a/toolkit/components/telemetry/app/TelemetrySend.sys.mjs
 +++ b/toolkit/components/telemetry/app/TelemetrySend.sys.mjs
-@@ -18,6 +18,9 @@ import { ServiceRequest } from "resource://gre/modules/ServiceRequest.sys.mjs";
+@@ -18,6 +18,8 @@ import { ServiceRequest } from "resource://gre/modules/ServiceRequest.sys.mjs";
  import { TelemetryUtils } from "resource://gre/modules/TelemetryUtils.sys.mjs";
  import { clearTimeout, setTimeout } from "resource://gre/modules/Timer.sys.mjs";
  
-+import * as StealthPingsender from "resource://gre/modules/StealthPingsender.sys.mjs"; // STEALTH-HOOK(stillborn/telemetry)
-+import { StealthRoutedProcess } from "resource://gre/modules/StealthPingsender.sys.mjs"; // STEALTH-HOOK(stillborn/telemetry)
++import { stealthAttachRoute, StealthRoutedProcess } from "resource://gre/modules/StealthPingsender.sys.mjs"; // STEALTH-HOOK(stillborn/telemetry)
 +
  const lazy = {};
  
  ChromeUtils.defineESModuleGetters(lazy, {
-@@ -208,6 +211,7 @@ export function sendStandalonePing(endpoint, payload, extraHeaders = {}) {
+@@ -208,6 +210,7 @@ export function sendStandalonePing(endpoint, payload, extraHeaders = {}) {
      request.timeout = STANDALONE_PING_TIMEOUT;
  
      request.open("POST", endpoint, true);
-+    StealthPingsender.attachRoute(request, endpoint); // STEALTH-HOOK(stillborn/telemetry)
++    stealthAttachRoute(request, endpoint); // STEALTH-HOOK(stillborn/telemetry)
      request.overrideMimeType("text/plain");
      request.setRequestHeader("Content-Type", "application/json; charset=UTF-8");
      request.setRequestHeader("Content-Encoding", "gzip");
-@@ -1717,6 +1721,6 @@ export var TelemetrySendImpl = {
+@@ -1717,6 +1720,6 @@ export var TelemetrySendImpl = {
      process.init(exe);
      process.startHidden = true;
      process.noShell = true;

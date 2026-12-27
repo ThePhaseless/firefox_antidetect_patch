@@ -39,11 +39,19 @@ dependencies; `mach build <dir>/target-objects` would run make inside the direct
 directory that fails (--keep-going goes on inside one make only), so when that run fails each directory is run on its
 own: every error of every directory comes out of ONE run, not one directory per run.
 
+The summary ends with our own C and C++ sources (the files the series adds) that have no object, each with the unified file that
+lists it, if one does: a compile that stopped (a fatal error, clang's error limit) may hide errors in the other sources of that
+file, and a source no unified file of this build lists and with no object of its own (the other platform's, or a directory that
+was not built) was not compiled here. The list is a report; the verdict is the errors'.
+
 The errors are parsed out of the compilers' output (`file:line:col: error:` of clang, `file(line,col):
 error:` of clang-cl), listed by file in the job summary and as annotations, and the step fails
 if there is any, or if a mach run failed with none recognised (the last lines are then shown), but only with --strict
-(the compile-only candidate, stop_after=objects). Without it the step reports and exits 0: a whole candidate goes on to
+(a candidate that stops early, stop_after=objects or link). Without it the step reports and exits 0: a whole candidate goes on to
 the real build, which would find the same errors anyway, and never loses a leg to this step.
+
+A `-Wundefined-inline` warning is an error too (the include of an *Inlines.h is missing); the Build step reads this
+step's log and is red on it as well (phase.py).
 
     scripts/ci/test_objects_first.py holds its known-bad inputs.
 """
@@ -67,15 +75,16 @@ import phase  # noqa: E402
 # What a compile can fail on. Rust is the gkrust crate's, compiled in the build proper; the
 # generated headers of IDL files are the export tier's.
 SOURCE_SUFFIXES = (".c", ".cc", ".cpp", ".cxx", ".m", ".mm", ".h", ".hh", ".hpp", ".hxx", ".s", ".asm")
+UNIT_SUFFIXES = (".c", ".cc", ".cpp", ".cxx", ".m", ".mm")
+OBJECT_SUFFIXES = (".o", ".obj")
+UNIFIED_INCLUDE = re.compile(r'^#include "([^"]+)"', re.M)
 MAX_ROWS = 200
 MAX_ANNOTATIONS = 40
 
-# mach puts the time in front of every line (` 0:33.95 `, then a W or an E for its own).
-_STAMP = r"^\s*\d+:\d+(?:\.\d+)?\s+(?:[WE]\s+)?"
 # clang: file:12:3: error: msg. clang-cl: file(12,3): error: msg. Also `fatal error:`.
 ERROR_LINE = re.compile(
     r"(?:%s)?(?P<file>(?:[A-Za-z]:)?[^\s:()][^:()]*?)"
-    r"(?::(?P<line>\d+)(?::\d+)?|\((?P<line2>\d+)(?:,\d+)?\)): (?:fatal )?error: (?P<msg>.*?)\s*$" % _STAMP)
+    r"(?::(?P<line>\d+)(?::\d+)?|\((?P<line2>\d+)(?:,\d+)?\)): (?:fatal )?error: (?P<msg>.*?)\s*$" % phase.STAMP)
 # A compiler's or make's failure with no file: still a failure, listed apart.
 OTHER_ERROR = re.compile(r"(^|\s)(error(\[\w+\])?:|ERROR\b|\*\*\* \[.*\] Error \d+|undefined reference|ld\.lld: error)")
 
@@ -119,16 +128,43 @@ def touched_dirs(files, has_objects) -> tuple:
     return sorted(dirs), sorted(outside)
 
 
-def clean_path(path: str, root: str) -> str:
-    """The file as the tree names it: no root of the checkout, no `../` of a make run from the objdir."""
-    path = path.replace("\\", "/")
-    root = root.replace("\\", "/").rstrip("/") + "/"
-    if path.startswith(root):
-        path = path[len(root):]
-    path = posixpath.normpath(path)
-    while path.startswith("../"):
-        path = path[3:]
-    return path
+def includes(name: str, path: str) -> bool:
+    """Whether a Unified_* file's #include `name` is the source `path` of the tree. The backend writes the path relative to
+    the objdir (`../../../dom/base/X.cpp`, python/mozbuild/mozbuild/backend/common.py:663-667), or an absolute one."""
+    name = posixpath.normpath(name.replace("\\", "/"))
+    while name.startswith("../"):
+        name = name[3:]
+    return ("/" + path).endswith("/" + name.lstrip("/")) or name.endswith("/" + path)
+
+
+def missing_objects(objdir: Path, ours) -> list:
+    """[(source, unified file or "")] of our sources that have no object. The object of a source is in the objdir of the
+    moz.build that lists it, its own directory or one above: `<stem>.o`/`.obj`, or the object of the Unified_* file there
+    that includes it."""
+    missing = []
+    for path in sorted(p for p in ours if p.lower().endswith(UNIT_SUFFIXES)):
+        stem = posixpath.splitext(posixpath.basename(path))[0]
+        d, made, unit = posixpath.dirname(path), False, ""
+        while d and not made and not unit:
+            where = objdir / d
+            if any((where / (stem + s)).is_file() for s in OBJECT_SUFFIXES):
+                made = True
+            else:
+                for chunk in sorted(where.glob("Unified_*")):
+                    if chunk.suffix.lower() not in UNIT_SUFFIXES:
+                        continue
+                    names = UNIFIED_INCLUDE.findall(chunk.read_text(encoding="utf-8", errors="replace"))
+                    if any(includes(n, path) for n in names):
+                        made = any((where / (chunk.stem + s)).is_file() for s in OBJECT_SUFFIXES)
+                        unit = "" if made else "%s/%s" % (d, chunk.name)
+                        break
+            d = posixpath.dirname(d)
+        if not made:
+            missing.append((path, unit))
+    return missing
+
+
+clean_path = phase.clean_path
 
 
 def parse_errors(lines, root: str = "") -> tuple:
@@ -146,7 +182,7 @@ def parse_errors(lines, root: str = "") -> tuple:
     return found, other
 
 
-def render(leg: str, dirs, errors, failed, outside, other_lines=(), unparsed=()) -> str:
+def render(leg: str, dirs, errors, failed, outside, other_lines=(), unparsed=(), missing=()) -> str:
     """The job summary: what was built, and every error by file."""
     head = "%s **%s** objects: %d directories%s" % (
         "❌" if (errors or failed) else "✅", leg, len(dirs), (", %d errors in %d files" % (len(errors), len({e[0] for e in errors}))) if errors else "")
@@ -164,6 +200,10 @@ def render(leg: str, dirs, errors, failed, outside, other_lines=(), unparsed=())
         out += ["", "no `file:line: error:` line was recognised; the last lines:", "", "```"] + list(unparsed)[-15:] + ["```"]
     if outside:
         out.append("files in no directory of this build (not compiled here): %s" % ", ".join("`%s`" % p for p in outside[:20]))
+    if missing:
+        out += ["", "our sources with no object (%d):" % len(missing), ""]
+        out += ["- `%s`: %s" % (path, "in `%s`, which made no object" % unit if unit else "no object, and no unified file of this build lists it")
+                for path, unit in missing]
     return "\n".join(out)
 
 
@@ -200,8 +240,8 @@ def tag_commit(tag: str) -> str:
     return roots[0]
 
 
-def changed_files(base: str) -> list:
-    return [p for p in git("diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0") if p]
+def changed_files(base: str, *filters) -> list:
+    return [p for p in git("diff", "--name-only", "--no-renames", *filters, "-z", base, "HEAD").split("\0") if p]
 
 
 def run_mach(args, log) -> tuple:
@@ -239,7 +279,7 @@ def main(argv=None, mach=run_mach) -> int:
     ap.add_argument("--upstream", type=Path, default=Path(".series/UPSTREAM.json"))
     ap.add_argument("--base", default="", help="the commit to compare with (default: the Mozilla tag's)")
     ap.add_argument("--objdir", type=Path, default=Path("obj-rel"))
-    ap.add_argument("--strict", action="store_true", help="fail the step on any error (stop_after=objects); else report and exit 0")
+    ap.add_argument("--strict", action="store_true", help="fail the step on any error (a run with stop_after); else report and exit 0")
     a = ap.parse_args(argv)
     leg = os.environ.get("CI_LEG", "")
     phase.LOGS.mkdir(parents=True, exist_ok=True)
@@ -249,8 +289,9 @@ def main(argv=None, mach=run_mach) -> int:
         # The tiers the build runs before it compiles (the docstring says why both), and the first mach run configures:
         # the objdir's root.mk is what says which directories have objects.
         code, lines = mach(["pre-export", "export"], log)
+        compiled = list(lines)
         errors, other = parse_errors(lines, os.getcwd())
-        dirs, outside, failed = [], [], []
+        dirs, outside, failed, missing = [], [], [], []
         if code == 0:
             base = a.base or tag_commit(json.loads(a.upstream.read_text(encoding="utf-8"))["mozilla_tag"])
             files = changed_files(base)
@@ -263,15 +304,19 @@ def main(argv=None, mach=run_mach) -> int:
                 code = 1
             else:
                 code, failed, lines = build_objects(dirs, mach, log)
+                compiled += lines
                 found, more = parse_errors(lines, os.getcwd())
                 errors, other = found, other + more
+                missing = missing_objects(a.objdir, changed_files(base, "--diff-filter=A"))
         else:
             failed = [(".", code)]
     seconds = round(time.monotonic() - began)
+    # A warning to the compiler, a red here: the file that uses the function lacks its *Inlines.h include (phase.py).
+    errors = phase.undefined_inlines(compiled, os.getcwd()) + errors
     bad = bool(errors or failed or code)
-    text = render(leg, dirs, errors, [d for d, _ in failed], outside, unparsed=lines)
+    text = render(leg, dirs, errors, [d for d, _ in failed], outside, unparsed=lines, missing=missing)
     if bad and not a.strict:
-        text += "\n\nthis run goes on to the build (no stop_after=objects): the step does not fail the leg"
+        text += "\n\nthis run goes on to the build (no stop_after): the step does not fail the leg"
     say(text)
     phase.summary(text)
     for note in annotations(errors, "error" if a.strict else "warning"):

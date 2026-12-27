@@ -154,7 +154,7 @@ index 13d4371ae62de892ccb05e13529ec414fecdf0ec..dfb37c14e5030aebf4fd1bd4c70b78cc
  LOCAL_INCLUDES += [
      "/security/sandbox/linux",
 diff --git a/security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp b/security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp
-index 74c0e5486b855849ca9298ae08ab0f32d0d61cb6..3156d51fbd6e9ae53fc8f95f663ecf57d8ab52b3 100644
+index 99269fb32824e8a32929aab960baeeb46bdcbfcf..5411306632a2363c810cb992c38337606beb9324 100644
 --- a/security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp
 +++ b/security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp
 @@ -51,6 +51,8 @@

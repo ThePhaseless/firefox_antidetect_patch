@@ -45,6 +45,7 @@ function pageHandler() {
   const { PageHandler } = load('protocol/PageHandler.js', scope, ['PageHandler']);
   const events = [];
   const h = Object.create(PageHandler.prototype);
+  h._repliesHeld = new Set();
   h._workersNotToldYet = new Map();
   h._workers = new Map();
   h._droppedFrameIds = new Set();
@@ -55,16 +56,16 @@ function pageHandler() {
   // the page: a top, an iframe of another site below it, and an iframe of that one
   h._parentOfFrame = new Map([['subframe-2', 'mainframe-1'], ['subframe-3', 'subframe-2']]);
   h._frameEventsBeforeFrame = new Map(); h._contextFrame = new Map(); h._contextsOfFrame = new Map();
-  h._eventsAfterName = new Map(); h._heldBackFrames = new Map();
+  h._heldBackFrames = new Map();
   h._pageNetwork = null; h._frameLifecycle = { reannounceBelow() {}, framesBelow: () => [] };
   h._frameNavigations = new FrameNavigations(h._onFrameNavigationEvent.bind(h));
   const names = [];
-  h._pageTarget = { frameIdToBrowsingContext: id => ({ id: Number(id.split('-')[1]) }) };
+  h._pageTarget = { nameSaidByTheEmbedder: () => '', frameIdToBrowsingContext: id => ({ id: Number(id.split('-')[1]) }) };
   h._contentChannel = { frameRootOf: browsingContext => browsingContext.id };      // each is a root of its own process
-  // what the handler asks of the processes: the name of an <iframe> (`frameName`) and the barrier a `load` waits behind
+  // what the handler asks of the processes: the barrier a `load` waits behind, and nothing else
   const barriers = [];
   h._contentPage = { send: (method, params) => new Promise((resolve, reject) =>
-    (method === 'barrier' ? barriers : names).push({ frameId: params.childFrameId ?? params.frameId, resolve, reject })) };
+    (method === 'barrier' ? barriers : names).push({ frameId: params.frameId, resolve, reject })) };
   return { h, events, names, barriers };
 }
 
@@ -74,7 +75,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 
 test('the load of the top waits for the first document of an iframe whose relay has not come yet', async () => {
-  const { h, events, names, barriers } = pageHandler();
+  const { h, events, barriers } = pageHandler();
   // the parent sees the request of the iframe's document; then the top's process says `load`, before the iframe's process
   // has relayed the document
   h._frameNavigations.onDocumentRequest('subframe-2', 'nav-2', 'http://b.test/mid');
@@ -85,13 +86,12 @@ test('the load of the top waits for the first document of an iframe whose relay 
   h._frameNavigations.onDocumentInserted('subframe-2', 'http://b.test/mid', '', 'nav-2');
   for (const barrier of barriers)
     barrier.resolve(undefined);
-  names[0].resolve({ name: 'f' });
   await settle();
   assert.deepEqual(told(events), ['Page.navigationStarted', 'commit subframe-2', 'load mainframe-1']);
 });
 
 test('the load of the top waits for a frame two down, and what the top says after its load stays behind it', async () => {
-  const { h, events, names, barriers } = pageHandler();
+  const { h, events, barriers } = pageHandler();
   h._frameNavigations.onDocumentRequest('subframe-3', 'nav-3', 'http://c.test/leaf');
   h._emitFrameKeyed('Page.eventFired', { frameId: 'mainframe-1', name: 'load' }, 'mainframe-1');
   h._emitFrameKeyed('Page.navigationStarted', { frameId: 'mainframe-1', navigationId: 'nav-9' }, 'mainframe-1');
@@ -99,7 +99,6 @@ test('the load of the top waits for a frame two down, and what the top says afte
   h._frameNavigations.onDocumentInserted('subframe-3', 'http://c.test/leaf', '', 'nav-3');
   for (const barrier of barriers)
     barrier.resolve(undefined);
-  names[0].resolve({ name: '' });
   await settle();
   assert.deepEqual(told(events), ['Page.navigationStarted', 'commit subframe-3', 'load mainframe-1', 'Page.navigationStarted']);
 });
@@ -141,11 +140,9 @@ test('an iframe that went, or whose first load was refused, does not keep the lo
 });
 
 test('an iframe that had its first document and is navigated again does not hold the next load of the top beyond its barrier', async () => {
-  const { h, events, names, barriers } = pageHandler();
+  const { h, events, barriers } = pageHandler();
   h._frameNavigations.onDocumentRequest('subframe-2', 'nav-2', 'http://b.test/mid');
   h._frameNavigations.onDocumentInserted('subframe-2', 'http://b.test/mid', '', 'nav-2');
-  names[0].resolve({ name: 'f' });
-  await settle();
   h._frameNavigations.onDocumentRequest('subframe-2', 'nav-5', 'http://b.test/next');
   events.length = 0;
   h._emitFrameKeyed('Page.eventFired', { frameId: 'mainframe-1', name: 'load' }, 'mainframe-1');

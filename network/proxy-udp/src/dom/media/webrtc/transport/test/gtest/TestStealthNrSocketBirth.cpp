@@ -33,6 +33,7 @@
 
 // nICEr is C++: its headers are not wrapped in extern "C".
 // clang-format off
+#include "nr_stealth_nicer_config.h"
 #include <csi_platform.h>
 #include "nr_api.h"
 #include "transport_addr.h"
@@ -43,8 +44,11 @@
 #include "nr_stealth_proxy_udp.h"
 #include "nsSOCKSUDPIOLayer.h"
 #include "mozilla/RefPtr.h"
+#include "mozilla/SpinEventLoopUntil.h"
 #include "mozilla/SyncRunnable.h"
+#include "mozilla/TimeStamp.h"
 #include "nr_socket_prsock.h"
+#include "nr_stealth_socket.h"
 #include "nr_socket_proxy_config.h"
 #include "nsCOMPtr.h"
 #include "nsIEventTarget.h"
@@ -60,10 +64,10 @@
 namespace mozilla {
 namespace {
 
-// The socket of a PeerConnection as NrSocketBase::CreateSocket makes it: Mozilla's own `new NrSocket()`, given the proxy config
-// before create() is called (NrSocket has no constructor that takes it).
+// The socket of a PeerConnection as NrSocketBase::CreateSocket makes it: a `new StealthNrSocket()`, given the proxy config
+// before create() is called (by its constructor).
 RefPtr<NrSocket> NrSocketOf(const std::shared_ptr<NrSocketProxyConfig>& aConfig) {
-  return StealthNrSocketOf(aConfig, new NrSocket());
+  return new StealthNrSocket(aConfig);
 }
 
 // Runs aFn on the socket transport thread and returns when it has run.
@@ -90,6 +94,12 @@ PRFileDesc* PlainSocketOnAnyPort() {
   PR_InitializeNetAddr(PR_IpAddrAny, 0, &any);
   EXPECT_EQ(PR_SUCCESS, PR_Bind(s, &any));
   return s;
+}
+
+uint16_t PortOfAddr(const nr_transport_addr& aAddr) {
+  uint16_t port = 0;
+  EXPECT_EQ(0, nr_transport_addr_get_port(&aAddr, &port));
+  return port;
 }
 
 uint16_t PortOf(PRFileDesc* aSocket) {
@@ -175,9 +185,9 @@ bool DatagramOfANrSocketArrives(const std::shared_ptr<NrSocketProxyConfig>& aCon
 }
 
 // A NrSocket whose file descriptor the test can ask the layer about.
-class NrSocketWithItsFd final : public NrSocket {
+class NrSocketWithItsFd final : public StealthNrSocket {
  public:
-  explicit NrSocketWithItsFd(const std::shared_ptr<NrSocketProxyConfig>& aConfig) { StealthNrSocketAccess::SetProxyConfig(this, aConfig); }
+  explicit NrSocketWithItsFd(const std::shared_ptr<NrSocketProxyConfig>& aConfig) : StealthNrSocket(aConfig) {}
   PRFileDesc* Fd() const { return fd_; }
 };
 
@@ -223,8 +233,14 @@ class UdpCarryingSocks final {
   }
   uint16_t Port() const { return mPort; }
   uint32_t Answered() const { return mAnswered; }
+  // The clients whose handshake ended without an answer from this proxy: an end state that excludes a further answer.
+  uint32_t Unanswered() const { return mUnanswered; }
 
  private:
+  // The main thread of a test spins on Answered() and Unanswered() and re-reads them only after an event of its own: each change
+  // of either, made on a thread of the proxy, wakes it.
+  static void WakeTheMainThread() { NS_DispatchToMainThread(NS_NewRunnableFunction("StealthNrSocketBirth proxy", [] {})); }
+
   void Accept() {
     while (!mStop) {
       PRNetAddr from;
@@ -239,12 +255,15 @@ class UdpCarryingSocks final {
     uint8_t methods[255];
     uint8_t associate[10];
     const uint8_t chosen[2] = {0x05, 0x00};
+    bool answered = false;
     if (RecvAll(aClient, greeting, 2) && RecvAll(aClient, methods, greeting[1]) &&
         PR_Send(aClient, chosen, 2, 0, PR_SecondsToInterval(5)) == 2 && RecvAll(aClient, associate, sizeof(associate))) {
       uint8_t reply[10] = {0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0};
       std::memcpy(reply + 8, &mRelayPort, 2);
       if (PR_Send(aClient, reply, sizeof(reply), 0, PR_SecondsToInterval(5)) == static_cast<int32_t>(sizeof(reply))) {
+        answered = true;
         ++mAnswered;
+        WakeTheMainThread();
         uint8_t b;
         while (!mStop) {
           int32_t n = PR_Recv(aClient, &b, 1, 0, PR_MillisecondsToInterval(20));
@@ -253,6 +272,10 @@ class UdpCarryingSocks final {
           }
         }
       }
+    }
+    if (!answered) {
+      ++mUnanswered;
+      WakeTheMainThread();
     }
     PR_Close(aClient);
   }
@@ -265,19 +288,8 @@ class UdpCarryingSocks final {
   std::vector<std::thread> mClients;  // only the acceptor adds; the destructor joins them after the acceptor is gone
   std::atomic<bool> mStop{false};
   std::atomic<uint32_t> mAnswered{0};
+  std::atomic<uint32_t> mUnanswered{0};
 };
-
-// Setup only (never a verdict): until aDone, at most aMs.
-template <typename F>
-bool WaitFor(F&& aDone, uint32_t aMs) {
-  for (uint32_t waited = 0; !aDone(); waited += 10) {
-    if (waited >= aMs) {
-      return false;
-    }
-    PR_Sleep(PR_MillisecondsToInterval(10));
-  }
-  return true;
-}
 
 }  // namespace
 
@@ -312,8 +324,8 @@ TEST(StealthNrSocketBirth, APortAnotherSocketHoldsIsAlreadyAndTheNextOneIsBorn)
 
   nr_transport_addr busyAddr = UdpAddr("0.0.0.0", busy);
   nr_transport_addr freeAddr = UdpAddr("0.0.0.0", freePort);
-  RefPtr<NrSocket> refused = new NrSocket();
-  RefPtr<NrSocket> born = new NrSocket();
+  RefPtr<NrSocket> refused = new StealthNrSocket();
+  RefPtr<NrSocket> born = new StealthNrSocket();
   int busyResult = -1;
   int freeResult = -1;
   OnSocketThread([&] {
@@ -341,8 +353,8 @@ TEST(StealthNrSocketBirth, AnAccessDeniedBindIsAlreadyAndThePortAfterItIsBorn)
 
   nr_transport_addr denied = UdpAddr("0.0.0.0", deniedPort);
   nr_transport_addr next = UdpAddr("0.0.0.0", nextPort);
-  RefPtr<NrSocket> refused = new NrSocket();
-  RefPtr<NrSocket> born = new NrSocket();
+  RefPtr<NrSocket> refused = new StealthNrSocket();
+  RefPtr<NrSocket> born = new StealthNrSocket();
   int refusedResult = -1;
   int bornResult = -1;
   StealthFailNextBindForTests(PR_NO_ACCESS_RIGHTS_ERROR);
@@ -374,7 +386,7 @@ TEST(StealthNrSocketBirth, OnlyAPortThatIsNotAvailableIsAlreadyAnyOtherBindFailu
                         {PR_NO_ACCESS_RIGHTS_ERROR, R_ALREADY, "a port the system keeps from this user"},
                         {PR_INVALID_ARGUMENT_ERROR, R_INTERNAL, "an error that is not about the port"}};
   for (const Case& c : cases) {
-    RefPtr<NrSocket> nrSocket = new NrSocket();
+    RefPtr<NrSocket> nrSocket = new StealthNrSocket();
     int result = -1;
     StealthFailNextBindForTests(c.error);
     OnSocketThread([&] { result = nrSocket->create(&addr); });
@@ -382,7 +394,7 @@ TEST(StealthNrSocketBirth, OnlyAPortThatIsNotAvailableIsAlreadyAnyOtherBindFailu
     EXPECT_EQ(c.expected, result) << c.why;
   }
   // The injection is spent: with none pending the same port binds.
-  RefPtr<NrSocket> control = new NrSocket();
+  RefPtr<NrSocket> control = new StealthNrSocket();
   int controlResult = -1;
   OnSocketThread([&] { controlResult = control->create(&addr); });
   EXPECT_EQ(0, controlResult) << "a bind failure was left pending for a create that asked for none";
@@ -404,7 +416,7 @@ TEST(StealthNrSocketBirth, APortTheSystemKeepsFromThisUserIsAlreadyToo)
   }
   GTEST_LOG_(INFO) << "#12: asserted on port " << kept;
   nr_transport_addr addr = UdpAddr("0.0.0.0", kept);
-  RefPtr<NrSocket> nrSocket = new NrSocket();
+  RefPtr<NrSocket> nrSocket = new StealthNrSocket();
   int result = -1;
   OnSocketThread([&] { result = nrSocket->create(&addr); });
   EXPECT_EQ(R_ALREADY, result) << "'access denied' for port " << kept
@@ -459,8 +471,8 @@ TEST(StealthNrSocketBirth, ACreateThatFailsAtTheLastStepLeavesNoPortOfOursBehind
   const uint16_t heardPort = ports[1];
   nr_transport_addr senderAddr = UdpAddr(kDeclared, senderPort);
   nr_transport_addr heardAddr = UdpAddr(kDeclared, heardPort);
-  RefPtr<NrSocket> sender = new NrSocket();
-  RefPtr<NrSocket> heard = new NrSocket();
+  RefPtr<NrSocket> sender = new StealthNrSocket();
+  RefPtr<NrSocket> heard = new StealthNrSocket();
   int senderResult = -1;
   int heardResult = -1;
   OnSocketThread([&] {
@@ -474,30 +486,30 @@ TEST(StealthNrSocketBirth, ACreateThatFailsAtTheLastStepLeavesNoPortOfOursBehind
   int sentToHeard = -1;
   OnSocketThread([&] { sentToHeard = sender->sendto("ping", 4, 0, &heardAddr); });
   EXPECT_EQ(0, sentToHeard);
-  bool heardIt = false;
-  for (int attempt = 0; attempt < 50 && !heardIt; ++attempt) {
+  // The datagram was sent by PR_SendTo on the socket thread (NrSocket::sendto), and the dispatch above returned after it: to the loopback
+  // a datagram is queued in the receiving socket by the time sendto returns, so one read finds it; there is nothing to wait for.
+  {
     char buf[16];
     size_t len = 0;
     nr_transport_addr from;
     int r = -1;
     OnSocketThread([&] { r = heard->recvfrom(buf, sizeof(buf), &len, 0, &from); });
-    heardIt = (r == 0 && len == 4);
-    if (!heardIt) {
-      PR_Sleep(PR_MillisecondsToInterval(20));
-    }
+    const bool heardIt = (r == 0 && len == 4);
+    EXPECT_TRUE(heardIt) << "the datagram to a port of ours did not go to the loopback: the test below would prove nothing";
   }
-  EXPECT_TRUE(heardIt) << "the datagram to a port of ours did not go to the loopback: the test below would prove nothing";
 
   // A create whose last step fails.
   const uint16_t refusedPort = ports[2];
   nr_transport_addr refusedAddr = UdpAddr(kDeclared, refusedPort);
-  RefPtr<NrSocket> refused = new NrSocket();
+  RefPtr<NrSocket> refused = new StealthNrSocket();
   int refusedResult = 0;
   StealthFailNextSocketAttachForTests(true);
   OnSocketThread([&] { refusedResult = refused->create(&refusedAddr); });
   StealthFailNextSocketAttachForTests(false);
   EXPECT_EQ(R_INTERNAL, refusedResult) << "the socket transport service refused the socket and create went on (or failed for another reason)";
-  refused = nullptr;  // closes its file descriptor: the port is free again
+  refused = nullptr;  // the socket is closed: the socket transport service lets it go and its file descriptor is closed
+  OnSocketThread([] {});
+  OnSocketThread([] {});  // two round trips to the socket thread (a poll iteration runs between them): the port is free again
 
   // Someone else takes that port. A datagram of ours to the declared address and that port must NOT be taken for a datagram to one of ours.
   PRFileDesc* other = PR_NewUDPSocket();
@@ -535,8 +547,18 @@ TEST(StealthNrSocketBirth, TwoRefusedPortsLeaveTheReadyAssociationsToTheSocketTh
   const uint32_t begunBefore = net::nsSOCKSUDPIOLayerAssociationsBegunForTests();
   const uint32_t madeBefore = net::nsSOCKSUDPIOLayerAssociationsMadeForTests();
   net::nsSOCKSUDPIOLayerWarm("127.0.0.1"_ns, proxy.Port(), ""_ns, ""_ns);
-  ASSERT_TRUE(WaitFor([&] { return net::nsSOCKSUDPIOLayerAssociationsMadeForTests() - madeBefore >= ready; }, 5000))
-      << "the pool did not make its associations (the proxy answered " << proxy.Answered() << ")";
+  // The proxy answers an association on its own thread and wakes this one. The layer counts it as made on the socket thread, after it
+  // reads the answer. So: spin until the proxy has answered the ready ones (or a client ended without an answer, which excludes
+  // them; the layer exposes no counter of ended associations, so this is the end state the proxy has), then two round trips to the
+  // socket thread (a poll iteration runs between them), then the counter of the layer is read.
+  const bool proxyDone = mozilla::SpinEventLoopUntil("StealthNrSocketBirth: the proxy answered the pool's associations"_ns,
+                                                     [&]() { return proxy.Answered() >= ready || proxy.Unanswered() > 0; });
+  OnSocketThread([] {});
+  OnSocketThread([] {});
+  ASSERT_TRUE(net::nsSOCKSUDPIOLayerAssociationsMadeForTests() - madeBefore >= ready)
+      << "the pool did not make its associations (" << (net::nsSOCKSUDPIOLayerAssociationsMadeForTests() - madeBefore) << " made of " << ready
+      << "; the proxy answered " << proxy.Answered() << " and ended " << proxy.Unanswered() << " clients without an answer"
+      << (proxyDone ? "" : "; the event loop ended first") << ")";
   ASSERT_EQ(ready, net::nsSOCKSUDPIOLayerAssociationsBegunForTests() - begunBefore);
 
   nr_transport_addr any = UdpAddr("0.0.0.0", 0);
@@ -566,6 +588,103 @@ TEST(StealthNrSocketBirth, TwoRefusedPortsLeaveTheReadyAssociationsToTheSocketTh
   EXPECT_EQ(ready + 1, begun) << "the pool began " << begun << " handshakes: its " << ready
                               << " and one to replace the one the born socket took; the refused sockets must take none";
   OnSocketThread([&] { born->close(); });
+}
+
+// A closing PeerConnection sends its DTLS close_notify and closes its socket at once: the datagram is read, and one may still be sent back,
+// after the port left the set of the process. A socket that exchanged with a socket of ours keeps taking that port for ours; a socket that
+// never did keeps the address of whoever holds it now (a server on localhost).
+TEST(StealthNrSocketBirth, APeerThatClosedIsStillOneOfOursToTheSocketsThatExchangedWithIt)
+{
+  const char* kDeclared = "198.51.100.77";  // documentation address: the host does not own it, as a declared one
+  nr_transport_addr anyPort = UdpAddr(kDeclared, 0);
+  // gone: closes. reader: has only read it. writer: has only written to it. stranger: never exchanged with it.
+  RefPtr<NrSocket> gone = new StealthNrSocket();
+  RefPtr<NrSocket> reader = new StealthNrSocket();
+  RefPtr<NrSocket> writer = new StealthNrSocket();
+  RefPtr<NrSocket> stranger = new StealthNrSocket();
+  nr_transport_addr goneAddr, readerAddr, writerAddr, strangerAddr;
+  OnSocketThread([&] {
+    ASSERT_EQ(0, gone->create(&anyPort));
+    ASSERT_EQ(0, reader->create(&anyPort));
+    ASSERT_EQ(0, writer->create(&anyPort));
+    ASSERT_EQ(0, stranger->create(&anyPort));
+    ASSERT_EQ(0, gone->getaddr(&goneAddr));
+    ASSERT_EQ(0, reader->getaddr(&readerAddr));
+    ASSERT_EQ(0, writer->getaddr(&writerAddr));
+    ASSERT_EQ(0, stranger->getaddr(&strangerAddr));
+  });
+  const uint16_t gonePort = PortOfAddr(goneAddr);
+
+  // A thing is asked again, one round trip to the socket thread at a time, until it is so: the kernel and the poll loop say when, not this
+  // test (the bound is the one of a hang).
+  const TimeStamp hang = TimeStamp::Now() + TimeDuration::FromSeconds(60);
+
+  // Who sent the next datagram of a socket.
+  auto senderOf = [&](NrSocket* aSocket) {
+    std::string sender = "nothing was read";
+    bool read = false;
+    while (!read && TimeStamp::Now() < hang) {
+      OnSocketThread([&] {
+        char buf[16];
+        size_t len = 0;
+        nr_transport_addr from;
+        char ip[64];
+        uint16_t port = 0;
+        read = !aSocket->recvfrom(buf, sizeof(buf), &len, 0, &from);
+        if (read && !nr_transport_addr_get_addrstring(&from, ip, sizeof(ip)) && !nr_transport_addr_get_port(&from, &port)) {
+          sender = std::string(ip) + " " + std::to_string(port);
+        }
+      });
+    }
+    return sender;
+  };
+  const std::string declared = std::string(kDeclared) + " " + std::to_string(gonePort);
+
+  OnSocketThread([&] {
+    EXPECT_EQ(0, gone->sendto("one", 3, 0, &readerAddr));
+    EXPECT_EQ(0, writer->sendto("one", 3, 0, &goneAddr));
+  });
+  ASSERT_EQ(declared, senderOf(reader)) << "the control: two sockets of ours know each other";
+
+  OnSocketThread([&] {
+    EXPECT_EQ(0, gone->sendto("bye", 3, 0, &readerAddr));
+    gone->close();
+  });
+  EXPECT_EQ(declared, senderOf(reader)) << "read after its sender closed, the datagram lost the address ICE knows it by";
+
+  gone = nullptr;
+
+  // Someone else now holds the port on the loopback. It is free once the poll loop of the socket thread has detached the socket that closed.
+  PRFileDesc* other = PR_NewUDPSocket();
+  PRNetAddr loopback;
+  PR_SetNetAddr(PR_IpAddrLoopback, PR_AF_INET, gonePort, &loopback);
+  PRStatus taken = PR_Bind(other, &loopback);
+  while (taken != PR_SUCCESS && TimeStamp::Now() < hang) {
+    OnSocketThread([] {});
+    taken = PR_Bind(other, &loopback);
+  }
+  ASSERT_EQ(PR_SUCCESS, taken) << "the port of the socket that closed is still held";
+  auto reaches = [&](NrSocket* aSocket, uint32_t aWithinMs) {
+    OnSocketThread([&] { (void)aSocket->sendto("ack", 3, 0, &goneAddr); });
+    char buf[16];
+    PRNetAddr from;
+    return PR_RecvFrom(other, buf, sizeof(buf), 0, &from, PR_MillisecondsToInterval(aWithinMs)) == 3;
+  };
+  EXPECT_TRUE(reaches(reader, 10000)) << "it had read the peer that closed: the answer must stay on the loopback";
+  EXPECT_TRUE(reaches(writer, 10000)) << "it had written to the peer that closed: the next datagram must stay on the loopback";
+  EXPECT_FALSE(reaches(stranger, 300)) << "the control: it never exchanged with that port, which is nobody's of ours now";
+
+  PRNetAddr toStranger;
+  PR_SetNetAddr(PR_IpAddrLoopback, PR_AF_INET, PortOfAddr(strangerAddr), &toStranger);
+  EXPECT_EQ(3, PR_SendTo(other, "srv", 3, 0, &toStranger, PR_INTERVAL_NO_TIMEOUT));
+  EXPECT_EQ("127.0.0.1 " + std::to_string(gonePort), senderOf(stranger)) << "a sender on the loopback never seen as ours keeps its address";
+
+  PR_Close(other);
+  OnSocketThread([&] {
+    reader->close();
+    writer->close();
+    stranger->close();
+  });
 }
 
 }  // namespace mozilla

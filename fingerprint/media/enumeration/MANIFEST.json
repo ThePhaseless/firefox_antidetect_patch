@@ -1,14 +1,15 @@
 {
  "modified": [
   "dom/media/MediaManager.cpp",
-  "dom/media/gtest/moz.build"
+  "dom/media/gtest/moz.build",
+  "dom/media/webrtc/MediaEngineWebRTC.cpp"
  ],
  "added": {
   "dom/media/StealthMediaEnumeration.h": "100644",
   "dom/media/gtest/TestStealthMediaEnumeration.cpp": "100644"
  },
  "sha256": {
-  "dom/media/StealthMediaEnumeration.h": "48e53ae1c177338f92f8840130fe533ccbea8c261470e684fb70ad1f8c88cb7b",
+  "dom/media/StealthMediaEnumeration.h": "fcca44f1f5caa90faf0bec2d77ec561104423b066fb7a03d8962831110c63728",
   "dom/media/gtest/TestStealthMediaEnumeration.cpp": "fad257421bd79b3466b756d7ed30abe2aed60edfd65ee2e53522430650d1e8d8"
  },
  "inventory": [
@@ -19,9 +20,9 @@
    "prefs": [
     "zoom.stealth.media.enumeration_ms"
    ],
-   "added": 8,
-   "removed": 5,
-   "hunks": 7,
+   "added": 4,
+   "removed": 1,
+   "hunks": 3,
    "inline_logic_lines": 0,
    "hookable": "movable",
    "anchor": "MediaManager::EnumerationParams::RealDeviceRequested; HostSpeakersMayBeAsked (new); EnumerationParams::HostSpeakersRequested (new); MediaManager::MaybeRequestPermissionAndEnumerateRawDevices; MediaManager::EnumerateRawDevices; MediaManager::GetPhysicalDevices",
@@ -46,6 +47,21 @@
    "hookable": "already-hook",
    "anchor": "UNIFIED_SOURCES of dom/media/gtest (TestStealthMediaEnumeration.cpp, after the TestStealthMediaDeclaration.cpp line)",
    "notes": "Registers the gtest TestStealthMediaEnumeration.cpp: the resolve callback of the device enumeration runs with the same value whether the declared delay is 0 or above."
+  },
+  {
+   "file": "dom/media/webrtc/MediaEngineWebRTC.cpp",
+   "category": "spoof",
+   "feature": "media-enumeration",
+   "prefs": [
+    "zoom.stealth.media.enumeration_ms"
+   ],
+   "added": 3,
+   "removed": 0,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "MediaEngineWebRTC::MediaEngineWebRTC; MediaEngineWebRTC::EnumerateSpeakerDevices",
+   "notes": "Two early returns: with the declared enumeration the WebRTC backend does not ask the host for devices or speakers (StealthMediaEnumeration.h)."
   }
  ]
 }

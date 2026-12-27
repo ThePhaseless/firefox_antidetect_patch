@@ -1,5 +1,5 @@
 {
  "relation": "defect",
- "upstream": "not-filed",
+ "upstream": "https://bugzilla.mozilla.org/show_bug.cgi?id=2103065",
  "cost": "memory"
 }

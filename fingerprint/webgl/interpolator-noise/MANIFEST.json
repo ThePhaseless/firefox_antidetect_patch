@@ -1,0 +1,126 @@
+{
+ "modified": [
+  "dom/canvas/WebGLShader.cpp",
+  "dom/canvas/WebGLShader.h",
+  "dom/canvas/gtest/moz.build",
+  "dom/canvas/moz.build",
+  "third_party/angle/src/compiler/translator/Compiler.cpp",
+  "third_party/angle/translator_gn/moz.build"
+ ],
+ "added": {
+  "dom/canvas/StealthInterpolatorNoiseSeed.cpp": "100644",
+  "dom/canvas/StealthInterpolatorNoiseSeed.h": "100644",
+  "dom/canvas/gtest/TestStealthInterpolatorNoise.cpp": "100644",
+  "third_party/angle/include/GLSLANG/StealthInterpolatorNoiseScope.h": "100644",
+  "third_party/angle/src/compiler/translator/tree_ops/StealthInterpolatorNoise.cpp": "100644",
+  "third_party/angle/src/compiler/translator/tree_ops/StealthInterpolatorNoise.h": "100644"
+ },
+ "sha256": {
+  "dom/canvas/StealthInterpolatorNoiseSeed.cpp": "a13c197bac8c823dfe58b56f638301a0ef2b3175c5aa98dbafec82144d449f16",
+  "dom/canvas/StealthInterpolatorNoiseSeed.h": "2e58bacbcef2cfd8542cfa0bd3526aa0ca8062830f4637b7b27f900568b6fa18",
+  "dom/canvas/gtest/TestStealthInterpolatorNoise.cpp": "d907cd633432477528aa4cad0ed6c335ff541bc2c76405c7e30c9c5b35efa493",
+  "third_party/angle/include/GLSLANG/StealthInterpolatorNoiseScope.h": "d9d079bc80ca24aa71583ad737b9da921ba38d5cd6a751ee2a0865a5bb2ea56f",
+  "third_party/angle/src/compiler/translator/tree_ops/StealthInterpolatorNoise.cpp": "79e6d05ccd8113575ad6ceddaa4e32fcbc62b9eed83483f75e68aa69930d77da",
+  "third_party/angle/src/compiler/translator/tree_ops/StealthInterpolatorNoise.h": "1e185cb5805901fa9ce7e6f59d51a3682d2dd85bd91cf4b8d34ef70370b8cc98"
+ },
+ "inventory": [
+  {
+   "file": "dom/canvas/WebGLShader.cpp",
+   "category": "spoof",
+   "feature": "webgl-interpolator-noise",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "WebGLShader::CompileShader",
+   "notes": "One include and one statement: a scope object of ours gives the translator the seed while the driver's translation is made.",
+   "verifier": {
+    "changed": [],
+    "why": "Read against the diff."
+   }
+  },
+  {
+   "file": "dom/canvas/WebGLShader.h",
+   "category": "spoof",
+   "feature": "webgl-interpolator-noise",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "WebGLShader (members)",
+   "notes": "One member, the page's source, after mObjectCodeForPage.",
+   "verifier": {
+    "changed": [],
+    "why": "Read against the diff."
+   }
+  },
+  {
+   "file": "dom/canvas/gtest/moz.build",
+   "category": "spoof",
+   "feature": "webgl-interpolator-noise",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "gtest/moz.build",
+   "notes": "Registers our gtest and the ANGLE include directory it needs.",
+   "verifier": {
+    "changed": [],
+    "why": "Read against the diff."
+   }
+  },
+  {
+   "file": "dom/canvas/moz.build",
+   "category": "build",
+   "feature": "webgl-interpolator-noise",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "one line in the UNIFIED_SOURCES list of dom/canvas",
+   "notes": "Adds StealthInterpolatorNoiseSeed.cpp, the file of ours that reads the pref and the seed, to the build of dom/canvas."
+  },
+  {
+   "file": "third_party/angle/src/compiler/translator/Compiler.cpp",
+   "category": "spoof",
+   "feature": "webgl-interpolator-noise",
+   "prefs": [],
+   "added": 2,
+   "removed": 0,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "TCompiler::checkAndSimplifyAST",
+   "notes": "One include and one call statement: the AST step of ours, on the source of its own file.",
+   "verifier": {
+    "changed": [],
+    "why": "Read against the diff."
+   }
+  },
+  {
+   "file": "third_party/angle/translator_gn/moz.build",
+   "category": "spoof",
+   "feature": "webgl-interpolator-noise",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "translator_gn UNIFIED_SOURCES",
+   "notes": "Registers our translator step as its own translation unit.",
+   "verifier": {
+    "changed": [],
+    "why": "Read against the diff."
+   }
+  }
+ ]
+}

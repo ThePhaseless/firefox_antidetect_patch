@@ -1,3 +1,6 @@
 {
- "relation": "product"
+ "relation": "defect",
+ "upstream": "https://bugzilla.mozilla.org/show_bug.cgi?id=2104674",
+ "cost": "memory",
+ "on": "always"
 }

@@ -2,12 +2,12 @@
 """kind=red-on-old of release.yml: a never-merged `latitude/*-red-on-old` branch is built and ONLY the gtests a regression row names are run, to prove them red
 on the old code. Nothing of this kind can publish. The plan's refusals and release-plan.json are scripts/test_release_plan.py's; this file holds:
 
-  1. the graph: which jobs run for red-on-old (the plan, the node, the builds, the gtests, the watch, the stop, the report and the verdict) and which never do
+  1. the graph: which jobs run for red-on-old (the plan, the py-deps jobs, the builds, the gtests, the report and the verdict) and which never do
      (the checks, the guard, junit-py, the gate, the reuse gate, the hook tests judge, the publish), with release.yml's own `if:` and `needs:` evaluated
      (gh_expr.py), for every result of the build and of the gtests; the other kinds keep their graph;
   2. gtest_run.py --red-is-data: a red test is the result, a run that proved nothing is red;
-  3. the verdict (red_on_old_verdict.py): green when the run ended and each leg produced its gtest reports WHATEVER they say, red on a build that failed, a lost
-     node, a leg without reports; never green on a missing report;
+  3. the verdict (red_on_old_verdict.py): green when the run ended and each leg produced its gtest reports WHATEVER they say, red on a build that failed (a runner
+     lost mid-build is one), a leg without reports; never green on a missing report;
   4. the wiring: the flag, the plan's artifact, the verdict's inputs.
 
     python3 scripts/ci/test_red_on_old.py
@@ -28,24 +28,25 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
 import gh_expr as e  # noqa: E402
+import test_every_upload_is_tried_a_second_time as upload_rule  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 #: The `if:` of each job that has one for this kind, as release.yml writes them (a folded `>-` reads as one line). Other tests that pin a job's condition import these.
 CHECKS_IF = "needs.plan.outputs.kind != 'red-on-old'"
 STILL_HEAD_IF = "inputs.kind != 'red-on-old'"
-NODE_IF = ("!cancelled() && needs.plan.result == 'success' && (needs.checks.result == 'success' && needs.still-head.result == 'success' "
-           "|| needs.plan.outputs.kind == 'red-on-old' && needs.checks.result == 'skipped' && needs.still-head.result == 'skipped') "
-           "&& needs.plan.outputs.attempt == github.run_attempt && needs.plan.outputs.reuse_run_id == ''")
-BUILD_IF = ("!cancelled() && needs.plan.result == 'success' && needs.node.result == 'success' && needs.py-deps-build-core.result == 'success' "
+PY_DEPS_IF = ("!cancelled() && needs.plan.result == 'success' && (needs.still-head.result == 'success' "
+              "|| needs.plan.outputs.kind == 'red-on-old' && needs.still-head.result == 'skipped') "
+              "&& needs.plan.outputs.reuse_run_id == ''")
+BUILD_IF = ("!cancelled() && needs.plan.result == 'success' && needs.py-deps-build-core.result == 'success' "
             "&& needs.py-deps-build-mach.result == 'success' && needs.py-deps-build-lavapipe.result == 'success'")
 GTEST_CROSS_IF = "!cancelled() && needs.plan.result == 'success' && needs.build.result == 'success'"
 GTEST_LINUX_IF = "!cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' && needs.linux-deps-gtest.result == 'success'"
-GATE_IF = "needs.plan.outputs.stop_after != 'objects' && needs.plan.outputs.kind != 'red-on-old'"
+GATE_IF = "needs.plan.outputs.stop_after == '' && needs.plan.outputs.kind != 'red-on-old'"
 
-#: What runs for red-on-old, when the legs outlast the first watch (so that watch-2 runs too), and what never does.
-RUNS = ["plan", "node", "py-deps-build-core", "py-deps-build-mach", "py-deps-build-lavapipe", "build", "linux-deps-gtest", "gtest-cross", "gtest-linux",
-        "watch-1", "watch-2", "stop-node", "cache-trim", "report", "red-on-old-verdict"]
+#: What runs for red-on-old, and what never does.
+RUNS = ["plan", "py-deps-build-core", "py-deps-build-mach", "py-deps-build-lavapipe", "build", "linux-deps-gtest", "gtest-cross", "gtest-linux",
+        "cache-trim", "report", "red-on-old-verdict"]
 NEVER = ["checks", "still-head", "junit-py", "gate", "gate-reuse", "hook-tests-judge", "hook-tests-judge-reuse", "wrapper-refs", "supersede", "publish"]
 #: The workflows a job of the forbidden kind calls.
 NEVER_CALLS = ("checks.yml", "gate.yml", "hook-tests-judge.yml", "publish.yml")
@@ -57,12 +58,10 @@ def load(name):
     return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
 
 
-def graph(jobs, kind, forced=None, watch_1="continue", cancelled=False):
+def graph(jobs, kind, forced=None, cancelled=False):
     """What each job of release.yml ends as for a run of `kind` whose plan is green and whose other jobs go green if their `if:` lets them, unless `forced`."""
-    outputs = {"plan": {"kind": kind, "attempt": "1", "reuse_run_id": "", "gtests": "true", "gtest_filter": "StealthA.*", "stop_after": "", "node_label": "latitude-7-1"},
-               "watch-1": {"verdict": watch_1}, "watch-2": {"verdict": "done"}}
-    context = {"github": {"run_attempt": "1", "run_id": "7", "event": {"inputs": {"kind": kind}}}, "inputs": {"kind": kind},
-               "runner": {"environment": "self-hosted"}}
+    outputs = {"plan": {"kind": kind, "reuse_run_id": "", "gtests": "true", "gtest_filter": "StealthA.*", "stop_after": ""}}
+    context = {"github": {"run_attempt": "1", "run_id": "7", "event": {"inputs": {"kind": kind}}}, "inputs": {"kind": kind}}
     got = e.jobs_after(jobs, dict({"plan": "success"}, **(forced or {})), context, outputs, cancelled)
     return collections.defaultdict(lambda: "absent", got)   # a job the workflow lacks is "absent", a FAIL of the case that reads it and no crash
 
@@ -73,7 +72,7 @@ def graph_cases() -> list:
     ran = lambda got: [j for j in jobs if got[j] == "success"]   # noqa: E731
 
     green = graph(jobs, "red-on-old")
-    out.append(("graph: red-on-old runs exactly the plan, the node, the py-deps jobs the build needs, the build, the gtest jobs and their packages, the watch, the stop, "
+    out.append(("graph: red-on-old runs exactly the plan, the py-deps jobs the build needs, the build, the gtest jobs and their packages, "
                 "the cache trim, the report and the verdict (%s)" % ", ".join(RUNS),
                 ran(green) == [j for j in jobs if j in RUNS] and sorted(ran(green)) == sorted(RUNS)))
     out.append(("graph: red-on-old runs no checks (so none of checks.yml's rules), no guard, no junit-py, no gate, no reuse gate, no hook tests judge and no publish",
@@ -82,9 +81,8 @@ def graph_cases() -> list:
                 and "rules" in load("checks.yml")["jobs"] and jobs["checks"]["uses"] == "./.github/workflows/checks.yml"))
     out.append(("graph: the jobs that call checks.yml, gate.yml, hook-tests-judge.yml and publish.yml are all in the list of what never runs",
                 sorted(j for j, body in jobs.items() if str(body.get("uses", "")).rsplit("/", 1)[-1] in NEVER_CALLS) == sorted(j for j in NEVER if "uses" in jobs[j])))
-    only = graph(jobs, "red-on-old", watch_1="done")
-    out.append(("graph: a first watch that is done leaves no second one: 15 jobs of the workflow run (16 with watch-2), 2 builds, the py-deps and packages jobs holding one each",
-                [j for j in RUNS if only[j] == "success"] == [j for j in RUNS if j != "watch-2"] and len(RUNS) == 15))
+    out.append(("graph: 11 jobs of the workflow run for red-on-old: the legs are one build job each, with no job beside them to watch or stop a machine",
+                len(RUNS) == 11 and not [j for j in jobs if j.startswith(("watch", "stop"))] and "node" not in jobs))
 
     # nothing of this kind can publish: whatever the results of the build, the gtests, the gate and the judge, and a cancel
     never_published, seen = True, 0
@@ -102,22 +100,25 @@ def graph_cases() -> list:
         got = graph(jobs, "red-on-old", {"build": build})
         out.append(("graph: a build that ended %s: the gtests, the gate and the publish do not run; the verdict does (it says red)" % build,
                     got["gtest-cross"] == "skipped" and got["gtest-linux"] == "skipped" and got["gate"] == "skipped" and got["publish"] == "skipped"
-                    and got["red-on-old-verdict"] == "success" and got["stop-node"] == "success"))
-    lost = graph(jobs, "red-on-old", {"node": "failure"})
-    out.append(("graph: a node that failed: no build, and the stop and the verdict still run", lost["build"] == "skipped" and lost["stop-node"] == "success" and lost["red-on-old-verdict"] == "success"))
+                    and got["red-on-old-verdict"] == "success"))
+    lost = graph(jobs, "red-on-old", {"py-deps-build-mach": "failure"})
+    out.append(("graph: a py-deps job that failed: no build, and the verdict still runs", lost["build"] == "skipped" and lost["red-on-old-verdict"] == "success"))
 
     # the other kinds keep their graph, and the verdict is none of theirs
     for kind in ("candidate", "release"):
         got = graph(jobs, kind)
-        out.append(("graph: kind=%s: the checks, the guard, the node, the builds, the gtests and the gate run, and the verdict does not" % kind,
-                    all(got[j] == "success" for j in ("checks", "still-head", "node", "build", "gtest-cross", "gtest-linux", "gate", "junit-py", "hook-tests-judge"))
+        out.append(("graph: kind=%s: the checks, the guard, the builds, the gtests and the gate run, and the verdict does not" % kind,
+                    all(got[j] == "success" for j in ("checks", "still-head", "build", "gtest-cross", "gtest-linux", "gate", "junit-py", "hook-tests-judge"))
                     and got["red-on-old-verdict"] == "skipped" and got["publish"] == ("success" if kind == "release" else "skipped")))
-    for failing in ("checks", "still-head"):
-        got = graph(jobs, "candidate", {failing: "failure"})
-        out.append(("graph: kind=candidate: a %s that failed turns no node on, builds nothing and gates nothing (what success() asked of every ancestor)" % failing,
-                    all(got[j] == "skipped" for j in ("node", "build", "gtest-cross", "gtest-linux", "gate", "publish"))))
-    gone = graph(jobs, "candidate", {"checks": "skipped"})
-    out.append(("graph: kind=candidate: a skipped `checks` is no green: no node (only red-on-old accepts it)", gone["node"] == "skipped" and gone["build"] == "skipped"))
+    # The build runs BESIDE the checks: only the guard holds it back, and what publishes or judges the run (the publish, the two hook tests judges) waits for the checks green.
+    got = graph(jobs, "candidate", {"still-head": "failure"})
+    out.append(("graph: kind=candidate: a still-head that failed builds nothing and gates nothing (what success() asked of every ancestor)",
+                all(got[j] == "skipped" for j in ("py-deps-build-core", "build", "gtest-cross", "gtest-linux", "gate", "publish"))))
+    for bad in ("failure", "cancelled", "skipped"):
+        got = graph(jobs, "release", {"checks": bad})
+        out.append(("graph: kind=release: a `checks` that ended %s stops the gate, the publish and the hook tests judge and none of the build and the gtests (the build runs beside the checks)" % bad,
+                    all(got[j] == "success" for j in ("still-head", "py-deps-build-core", "py-deps-build-mach", "py-deps-build-lavapipe", "build", "gtest-cross", "gtest-linux"))
+                    and all(got[j] == "skipped" for j in ("gate", "hook-tests-judge", "publish"))))
     return out
 
 
@@ -137,15 +138,16 @@ def wiring_cases() -> list:
     out.append(("wiring: the plan keeps release-plan.json as the artifact release-plan, for every kind (a red-on-old run included), after the step that decides the reuse, failing if the file is not there",
                 upload.get("uses", "").startswith("actions/upload-artifact@") and upload.get("with", {}).get("name") == "release-plan"
                 and upload.get("with", {}).get("path") == "release-plan.json" and upload.get("with", {}).get("if-no-files-found") == "error"
-                and "if" not in upload and "continue-on-error" not in upload
+                and "if" not in upload and not upload_rule.pair_problems_of(jobs["plan"]["steps"], upload)   # its `continue-on-error` is the first attempt's: the second attempt, right after, has none and fails the job
                 and upload.get("name") in names and names.index(upload["name"]) == names.index("A green run built this tree already (a push to main only)") + 1))
     out.append(("wiring: each job's condition is the one the graph tests hold it to",
-                jobs["checks"].get("if") == CHECKS_IF and jobs["still-head"].get("if") == STILL_HEAD_IF and jobs["node"].get("if") == NODE_IF and jobs["build"].get("if") == BUILD_IF
-                and all(jobs["py-deps-build-" + n].get("if") == NODE_IF for n in ("core", "mach", "lavapipe"))
+                jobs["checks"].get("if") == CHECKS_IF and jobs["still-head"].get("if") == STILL_HEAD_IF and jobs["build"].get("if") == BUILD_IF
+                and all(jobs["py-deps-build-" + n].get("if") == PY_DEPS_IF for n in ("core", "mach", "lavapipe"))
                 and jobs["gtest-cross"].get("if") == GTEST_CROSS_IF and jobs["gtest-linux"].get("if") == GTEST_LINUX_IF and jobs["gate"].get("if") == GATE_IF
                 and jobs["junit-py"].get("if") == "always() && inputs.kind != 'red-on-old'" and "needs.plan.outputs.kind != 'red-on-old'" in jobs["hook-tests-judge"].get("if", "")))
-    out.append(("wiring: the needs are unchanged (the other tests pin them): the node waits for the plan, the checks and the guard, the gtests for the build",
-                jobs["node"]["needs"] == ["plan", "checks", "still-head"] and jobs["gtest-cross"]["needs"] == ["plan", "build"]
+    out.append(("wiring: the needs (the other tests pin them): the guard waits for the plan, the py-deps jobs for the plan and the guard (not the checks), the gtests for the build",
+                jobs["still-head"]["needs"] == ["plan"]
+                and all(jobs["py-deps-build-" + n]["needs"] == ["plan", "still-head"] for n in ("core", "mach", "lavapipe")) and jobs["gtest-cross"]["needs"] == ["plan", "build"]
                 and jobs["gtest-linux"]["needs"] == ["plan", "build", "linux-deps-gtest"]))
     for job, leg, flagged in (("gtest-cross", "win-x86_64", "python .series/platform/ci/src/scripts/ci/gtest_run.py --root gtest-run --reports gtest-reports $RED_FLAG"),
                               ("gtest-linux", "linux-x86_64", "gtest_run.py --root gtest-run --reports gtest-reports --cores gtest-cores $RED_FLAG")):
@@ -157,31 +159,31 @@ def wiring_cases() -> list:
                     flagged in step["run"] and "continue-on-error" not in step and "|| true" not in step["run"]
                     and e.evaluate(expression, {"needs": {"plan": {"outputs": {"kind": "red-on-old"}}}}) == "--red-is-data"
                     and all(e.evaluate(expression, {"needs": {"plan": {"outputs": {"kind": k}}}}) == "" for k in ("candidate", "release"))
-                    and keep["with"]["name"] == "gtest-reports-" + leg and keep["if"] == "always() && needs.plan.outputs.gtests == 'true'"))
+                    and keep["with"]["name"] == "gtest-reports-" + leg and keep["if"] == "always() && needs.plan.outputs.gtests == 'true'"
+                    and not upload_rule.pair_problems_of(jobs[job]["steps"], keep)))
     verdict = jobs.get("red-on-old-verdict", {})
     step = next((s for s in verdict.get("steps", []) if s.get("name") == "The verdict"), {})
     download = next((s for s in verdict.get("steps", []) if str(s.get("uses", "")).startswith("actions/download-artifact@")), {})
     script = step.get("run", "")
-    out.append(("wiring: the verdict job is after the build, both gtests, the node, both watches and the stop; it runs always for kind red-on-old and for no other; it reads the artifacts "
-                "gtest-reports-* and hands the script the results of the jobs it judges, the watches' verdicts and nothing else; its step binds",
-                {"plan", "node", "build", "gtest-cross", "gtest-linux", "watch-1", "watch-2", "stop-node"} <= set(verdict.get("needs", []))
+    out.append(("wiring: the verdict job is after the build and both gtests; it runs always for kind red-on-old and for no other; it reads the artifacts "
+                "gtest-reports-* and hands the script the results of the jobs it judges and nothing else; its step binds",
+                {"plan", "build", "gtest-cross", "gtest-linux"} == set(verdict.get("needs", []))
                 and verdict.get("if") == "always() && needs.plan.result == 'success' && needs.plan.outputs.kind == 'red-on-old'"
                 and download.get("with") == {"pattern": "gtest-reports-*", "path": "gtest-reports"}
                 and "red_on_old_verdict.py --reports gtest-reports" in script and (HERE / "red_on_old_verdict.py").is_file() and "continue-on-error" not in step
                 and "|| true" not in script and step.get("shell") == "bash"
-                and step.get("env") == {"BUILD": "${{ needs.build.result }}", "GTEST_WIN": "${{ needs.gtest-cross.result }}", "GTEST_LINUX": "${{ needs.gtest-linux.result }}",
-                                    "NODE": "${{ needs.node.result }}", "WATCH_1": "${{ needs.watch-1.outputs.verdict }}", "WATCH_2": "${{ needs.watch-2.outputs.verdict }}"}
-                and '--build "$BUILD"' in script and '--gtest-win "$GTEST_WIN"' in script and '--gtest-linux "$GTEST_LINUX"' in script and '--node "$NODE"' in script
-                and '--watch "$WATCH_1" "$WATCH_2"' in script))
-    uploads = [s for s in verdict.get("steps", []) if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+                and step.get("env") == {"BUILD": "${{ needs.build.result }}", "GTEST_WIN": "${{ needs.gtest-cross.result }}", "GTEST_LINUX": "${{ needs.gtest-linux.result }}"}
+                and '--build "$BUILD"' in script and '--gtest-win "$GTEST_WIN"' in script and '--gtest-linux "$GTEST_LINUX"' in script
+                and "--node" not in script and "--watch" not in script))
+    uploads = [s for s in verdict.get("steps", []) if str(s.get("uses", "")).startswith("actions/upload-artifact@") and not upload_rule.is_second_attempt(s)]
     wanted = ["junitpart-gtest-red-on-old-win-x86_64", "junitpart-gtest-red-on-old-linux-x86_64"]
     out.append(("wiring: the verdict job's steps upload one junit artifact per leg, named junitpart-gtest-red-on-old-<leg> (the registry prover reads names that start with junit- or junitpart-; a part, as the judge reads junit-* by kind and a junit-gtest... would be a problem), "
                 "after the verdict step and whatever it said (always)",
                 [u.get("with", {}).get("name") for u in uploads] == wanted and all(n.startswith("junitpart-") for n in wanted)
-                and all(u.get("if") == "always()" and u["with"].get("path") == "junit/" + u["with"]["name"] for u in uploads)
+                and all(u.get("if") == "always()" and u["with"].get("path") == "junit/" + u["with"]["name"] and not upload_rule.pair_problems_of(verdict["steps"], u) for u in uploads)
                 and [s.get("name") for s in verdict.get("steps", [])].index("The verdict") < [s.get("name") for s in verdict.get("steps", [])].index(uploads[0]["name"])
                 and "--junit-out junit --judge .series-main/tools/hook_tests_judge.py " in script
-                and any(s.get("with", {}).get("ref") == "main" and s["with"].get("path") == ".series-main" and s["with"].get("sparse-checkout") == "tools"
+                and any(s.get("with", {}).get("ref") == "${{ needs.plan.outputs.series_main }}" and s["with"].get("path") == ".series-main" and s["with"].get("sparse-checkout") == "tools"
                         for s in verdict.get("steps", []) if str(s.get("uses", "")).startswith("actions/checkout@"))))
     return out
 
@@ -207,15 +209,15 @@ def verdict_cases() -> list:
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         red = reports_dir(base / "red", failures=3)
-        green, line = v.judge(red, "success", ok, "success", ["done", ""])
+        green, line = v.judge(red, "success", ok)
         out.append(("verdict: green with red gtests: both legs have reports that say 3 failures each (a red gtest is the point)",
                     green and line.startswith("red-on-old verdict: green") and "win-x86_64: 1 suites, 2 tests, 3 failed" in line and "linux-x86_64: 1 suites, 2 tests, 3 failed" in line))
         clean = reports_dir(base / "clean", failures=0)
-        out.append(("verdict: green with green gtests too: it does not read the tests", v.judge(clean, "success", ok, "success", ["done", ""])[0]))
+        out.append(("verdict: green with green gtests too: it does not read the tests", v.judge(clean, "success", ok)[0]))
         one = reports_dir(base / "one", linux=(), failures=3)
-        green, line = v.judge(one, "success", ok, "success", ["done", ""])
+        green, line = v.judge(one, "success", ok)
         out.append(("verdict: red when the Linux leg produced no report (its artifact is missing), though the Windows one has them: %s" % line, not green and "linux-x86_64: no gtest report" in line))
-        green, line = v.judge(base / "nothing", "success", ok, "success", ["done", ""])
+        green, line = v.judge(base / "nothing", "success", ok)
         out.append(("verdict: red when no leg produced a report: never green on a missing junit", not green and line.count("no gtest report") == 2))
         empty = base / "empty"
         for leg in ("win-x86_64", "linux-x86_64"):
@@ -223,24 +225,20 @@ def verdict_cases() -> list:
             (empty / ("gtest-reports-" + leg) / "StealthA.backtrace.txt").write_text("frame", encoding="utf-8")
             (empty / ("gtest-reports-" + leg) / "broken.json").write_text("{", encoding="utf-8")
             (empty / ("gtest-reports-" + leg) / "other.json").write_text("[1]", encoding="utf-8")
-        out.append(("verdict: red when a leg's artifact holds only a backtrace, a JSON that is no gtest report and a file that is no JSON", not v.judge(empty, "success", ok, "success", ["done", ""])[0]))
-        for what, args in (("a build that failed", ("failure", ok, "success", ["done", ""])), ("a build that was cancelled", ("cancelled", ok, "success", ["done", ""])),
-                           ("a build that never started", ("skipped", ok, "success", ["done", ""])),
-                           ("a node job that failed", ("success", ok, "failure", ["done", ""])),
-                           ("a lost node (the first watch says lost)", ("success", ok, "success", ["lost", ""])),
-                           ("a lost node (the second watch says failed)", ("success", ok, "success", ["continue", "failed"])),
-                           ("a gtest job that ended failure (nothing was proved, whatever the reports)", ("success", {"win-x86_64": "failure", "linux-x86_64": "success"}, "success", ["done", ""])),
-                           ("a gtest job that was cancelled", ("success", {"win-x86_64": "success", "linux-x86_64": "cancelled"}, "success", ["done", ""])),
-                           ("a gtest job that never ran", ("success", {"win-x86_64": "skipped", "linux-x86_64": "skipped"}, "success", ["done", ""])),
-                           ("no result at all", ("", {}, "", []))):
+        out.append(("verdict: red when a leg's artifact holds only a backtrace, a JSON that is no gtest report and a file that is no JSON", not v.judge(empty, "success", ok)[0]))
+        for what, args in (("a build that failed", ("failure", ok)), ("a build that was cancelled", ("cancelled", ok)),
+                           ("a build that never started", ("skipped", ok)),
+                           ("a gtest job that ended failure (nothing was proved, whatever the reports)", ("success", {"win-x86_64": "failure", "linux-x86_64": "success"})),
+                           ("a gtest job that was cancelled", ("success", {"win-x86_64": "success", "linux-x86_64": "cancelled"})),
+                           ("a gtest job that never ran", ("success", {"win-x86_64": "skipped", "linux-x86_64": "skipped"})),
+                           ("no result at all", ("", {}))):
             got = v.judge(red, *args)
             out.append(("verdict: red for %s, even with reports on both legs" % what, not got[0] and got[1].startswith("red-on-old verdict: red")))
-        out.append(("verdict: a watch that says done or continue, or none, is no loss", v.judge(red, "success", ok, "success", ["continue", "done"])[0] and v.judge(red, "success", ok, "success", [])[0]))
 
-        def cli(root, build="success", node="success", watch=("done", ""), win="success", linux="success"):
+        def cli(root, build="success", win="success", linux="success"):
             said = io.StringIO()
             with contextlib.redirect_stdout(said):
-                code = v.main(["--reports", str(root), "--build", build, "--gtest-win", win, "--gtest-linux", linux, "--node", node, "--watch", *watch])
+                code = v.main(["--reports", str(root), "--build", build, "--gtest-win", win, "--gtest-linux", linux])
             return code, said.getvalue()
 
         code, said = cli(red)
@@ -248,7 +246,7 @@ def verdict_cases() -> list:
                     code == 0 and said.count("\n") == 1 and said.startswith("red-on-old verdict: green (")))
         code, said = cli(one)
         out.append(("verdict: the command line exits 1 for red, with the one line naming the missing report", code == 1 and said.count("\n") == 1 and "no gtest report" in said))
-        out.append(("verdict: the command line exits 1 for a build that failed, with an empty second watch passed as an argument", cli(red, build="failure")[0] == 1))
+        out.append(("verdict: the command line exits 1 for a build that failed", cli(red, build="failure")[0] == 1))
     return out
 
 
@@ -330,16 +328,16 @@ def junit_cases_with(v, judge, judge_file) -> list:
         # the verdict is red (the Linux leg has no report) and the Windows junit is still written, by the command line
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
-            code = v.main(["--reports", str(base), "--build", "success", "--gtest-win", "success", "--gtest-linux", "success", "--node", "success", "--junit-out",
-                           str(base / "cli"), "--judge", str(judge_file), "--watch", "done", ""])
+            code = v.main(["--reports", str(base), "--build", "success", "--gtest-win", "success", "--gtest-linux", "success", "--junit-out",
+                           str(base / "cli"), "--judge", str(judge_file)])
         out.append(("junit: one file per leg that has reports, in a folder named like its artifact (junitpart-gtest-red-on-old-<leg>), written whatever the verdict (red here: one leg has none)",
                     names == ["junitpart-gtest-red-on-old-win-x86_64"] and all(n.startswith("junitpart-") for n in names) and code == 1
                     and (base / "cli" / "junitpart-gtest-red-on-old-win-x86_64" / "gtest.xml").is_file()
                     and not (base / "cli" / "junitpart-gtest-red-on-old-linux-x86_64").exists()))
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
-            no_judge = v.main(["--reports", str(base), "--build", "success", "--gtest-win", "success", "--gtest-linux", "success", "--node", "success",
-                               "--junit-out", str(base / "cli2"), "--watch", "done", ""])
+            no_judge = v.main(["--reports", str(base), "--build", "success", "--gtest-win", "success", "--gtest-linux", "success",
+                               "--junit-out", str(base / "cli2")])
         out.append(("junit: with --junit-out and no judge the command line says so and exits 1, though the verdict is green (a junit nobody can read is no proof)",
                     no_judge == 1 and "ERROR: the junit" in said.getvalue() and not (base / "cli2").exists()))
         text = (base / "out" / "junitpart-gtest-red-on-old-win-x86_64" / "gtest.xml").read_text(encoding="utf-8")
@@ -355,7 +353,7 @@ class FakeChild:
     def __init__(self, args, cwd=None, env=None, preexec_fn=None):
         self.env, self.pid = env, 4242
 
-    def wait(self):
+    def wait(self, timeout=None):
         status, failures, writes = self.plan["status"], self.plan.get("failures", 0), self.plan.get("report", True)
         if writes:
             Path(self.env["GTEST_OUTPUT"][5:]).write_text(json.dumps({"tests": 2, "failures": failures, "disabled": 0, "errors": 0, "testsuites": []}), encoding="utf-8")

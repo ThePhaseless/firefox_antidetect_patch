@@ -46,7 +46,7 @@ export function StealthNoneOffered(aUpdates) {
  *
  * @returns {boolean} true: the download is refused
  */
-export function refusesDownload() {
+export function stealthRefusesDownload() {
   return true;
 }
 

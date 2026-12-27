@@ -33,7 +33,8 @@ class Screen;
 // The screens a platform helper has just built from the host, answered by the
 // declared screen: the one Screen of the declaration when the engine is on and
 // the screen, the work area and the scale are declared; otherwise aMozilla
-// unchanged. Called where the helper hands its list to ScreenManager::Refresh.
+// unchanged. Called by ScreenManager::Refresh on the list a platform helper
+// hands it, before the list is stored and sent to the content processes.
 nsTArray<RefPtr<Screen>> StealthDeclaredScreens(
     nsTArray<RefPtr<Screen>>&& aMozilla);
 
@@ -42,7 +43,7 @@ nsTArray<RefPtr<Screen>> StealthDeclaredScreens(
 // the host's monitors change. Called right after they are read: asks the
 // platform helper for its list again, which StealthDeclaredScreens answers.
 // Nothing happens in a process that is not the parent, with the engine off, or
-// on a widget toolkit whose helper is not wrapped.
+// on a widget toolkit whose helper we do not ask.
 void StealthRefreshScreensFromDeclaration();
 
 }  // namespace mozilla::widget

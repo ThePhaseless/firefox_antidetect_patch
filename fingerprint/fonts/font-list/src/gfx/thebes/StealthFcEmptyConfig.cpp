@@ -7,7 +7,11 @@
 
 #include <fontconfig/fontconfig.h>
 
+#include "StealthBundleFontList.h"
 #include "mozilla/Assertions.h"
+#include "nsDebug.h"
+#include "nsString.h"
+#include "nsTArray.h"
 
 static FcConfig* CreateEmptyConfig() {
   // FcConfigCreate parses nothing: no fonts.conf, no FONTCONFIG_FILE, no
@@ -37,14 +41,34 @@ FcConfig* StealthFcEmptyConfig() {
   return sConfig;
 }
 
-char16_t StealthPasswordCharacterCore(bool aBundleOnly,
-                                      char16_t aOtherCharacter) {
-  return aBundleOnly ? kStealthWindowsPasswordCharacter : aOtherCharacter;
+// The regular face of the declared interface font, from the manifest, added to
+// aConfig. False if the manifest has no such face or fontconfig refuses it.
+static bool AddInterfaceFont(FcConfig* aConfig) {
+  nsTArray<mozilla::fontlist::Face::InitData> faces;
+  StealthBundleFontList::Get()->GetFaces("Segoe UI"_ns, faces);
+  for (const auto& face : faces) {
+    if (face.mWeight.Min() != mozilla::FontWeight::NORMAL ||
+        !face.mStyle.Min().IsNormal()) {
+      continue;
+    }
+    nsAutoCString path;
+    return StealthBundleFontList::GetFacePath(face.mDescriptor, path) &&
+           FcConfigAppFontAddFile(
+               aConfig, reinterpret_cast<const FcChar8*>(path.get()));
+  }
+  return false;
 }
 
-bool StealthAnswersPasswordCharacter() { return true; }
+static int ApplicationFonts(FcConfig* aConfig) {
+  FcFontSet* fonts = FcConfigGetFonts(aConfig, FcSetApplication);
+  return fonts ? fonts->nfont : 0;
+}
 
-char16_t StealthPasswordCharacter(char16_t aHeldCharacter) {
-  return StealthPasswordCharacterCore(StealthAnswersPasswordCharacter(),
-                                      aHeldCharacter);
+FcConfig* StealthFcEmptyConfigForGtk() {
+  FcConfig* config = StealthFcEmptyConfig();
+  if (!ApplicationFonts(config) &&
+      (!AddInterfaceFont(config) || !ApplicationFonts(config))) {
+    printf_stderr("fontconfig: Segoe UI of the bundle not added for GTK\n");
+  }
+  return config;
 }

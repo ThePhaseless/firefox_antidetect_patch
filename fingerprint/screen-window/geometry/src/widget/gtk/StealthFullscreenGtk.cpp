@@ -6,7 +6,9 @@
 
 #include "GtkCompositorWidget.h"
 #include "StealthDeclarationGate.h"
+#include "StealthFrameGtk.h"
 #include "StealthFullscreen.h"
+#include "StealthGtkWindow.h"
 #include "nsIWidgetListener.h"
 
 using namespace mozilla;
@@ -18,41 +20,47 @@ using namespace mozilla;
 // widget stays in its old size mode. A page then read display-mode:
 // fullscreen false, window.fullScreen false and an innerHeight that was the
 // work area, where retail Windows (whose widget decides fullscreen itself)
-// gives the screen. The decision is taken here, where it was refused, the
-// way Windows and HeadlessWidget take it: the real X window is resized to the
+// gives the screen. The decision is taken here, in front of Mozilla's own
+// refusal, and only where that refusal would be its answer (an X display with
+// no window manager), the way Windows and HeadlessWidget take it: the real X window is resized to the
 // declared screen, the widget knows its new size at once (so AppWindow's
 // fullscreen change, which compares the window with the screen, finishes
 // without waiting), then the size mode changes and the listener hears it.
 // Leaving restores the rectangle and the mode the window had. With the
-// engine off, or a kiosk monitor, it answers false and Mozilla's code runs.
-bool nsWindow::StealthMakeFullScreenWithoutWM(bool aFullScreen) {
-  if (!gfx::StealthEngineActive() || !mShell || mKioskMonitor.isSome()) {
+// engine off, a window manager, or a kiosk monitor, it answers false and
+// Mozilla's code runs.
+bool StealthGtkWindow::StealthMakeFullScreenWithoutWM(nsWindow* aSelf,
+                                                      bool aFullScreen) {
+  if (!gfx::StealthEngineActive() || !aSelf->mShell ||
+      aSelf->mKioskMonitor.isSome() ||
+      !widget::StealthDisplayHasNoWindowManager()) {
     return false;
   }
 
   DesktopRect target;
   if (aFullScreen) {
-    if (mSizeMode == nsSizeMode_Fullscreen) {
+    if (aSelf->mSizeMode == nsSizeMode_Fullscreen) {
       return true;
     }
     const Maybe<DesktopRect> declared =
-        widget::StealthDeclaredFullscreenRect(*this);
+        widget::StealthDeclaredFullscreenRect(*aSelf);
     if (!declared) {
       return false;
     }
-    if (mSizeMode != nsSizeMode_Minimized) {
-      mLastSizeModeBeforeFullscreen = mSizeMode;
+    if (aSelf->mSizeMode != nsSizeMode_Minimized) {
+      aSelf->mLastSizeModeBeforeFullscreen = aSelf->mSizeMode;
     }
-    if (!mSavedBounds) {
-      mSavedBounds = Some(FullscreenSavedState());
+    if (!aSelf->mSavedBounds) {
+      aSelf->mSavedBounds = Some(nsWindow::FullscreenSavedState());
     }
-    mSavedBounds->windowRect = GetScreenBounds() / GetDesktopToDeviceScale();
+    aSelf->mSavedBounds->windowRect =
+        aSelf->GetScreenBounds() / aSelf->GetDesktopToDeviceScale();
     target = *declared;
   } else {
-    if (mSizeMode != nsSizeMode_Fullscreen || !mSavedBounds) {
+    if (aSelf->mSizeMode != nsSizeMode_Fullscreen || !aSelf->mSavedBounds) {
       return true;
     }
-    target = mSavedBounds->windowRect;
+    target = aSelf->mSavedBounds->windowRect;
   }
 
   // No window manager stands between the request and the X server, so the
@@ -61,22 +69,22 @@ bool nsWindow::StealthMakeFullScreenWithoutWM(bool aFullScreen) {
   // ConfigureNotify that arrives later finds nothing to change. The size mode
   // is the new one before the listener is told the new size: a fullscreen
   // window has no frame, so its client area is the screen.
-  mSizeMode = aFullScreen ? nsSizeMode_Fullscreen
-                          : mLastSizeModeBeforeFullscreen;
-  Resize(target, true);
-  mClientArea.SizeTo(mLastSizeRequest);
-  mClientArea.MoveTo(mLastMoveRequest);
-  NotifyWindowMoved(mClientArea.TopLeft());
-  DispatchResized();
+  aSelf->mSizeMode = aFullScreen ? nsSizeMode_Fullscreen
+                              : aSelf->mLastSizeModeBeforeFullscreen;
+  aSelf->Resize(target, true);
+  aSelf->mClientArea.SizeTo(aSelf->mLastSizeRequest);
+  aSelf->mClientArea.MoveTo(aSelf->mLastMoveRequest);
+  aSelf->NotifyWindowMoved(aSelf->mClientArea.TopLeft());
+  aSelf->DispatchResized();
 
   if (aFullScreen) {
-    mSavedBounds->screenRect = target;
+    aSelf->mSavedBounds->screenRect = target;
   }
-  if (mWidgetListener) {
-    mWidgetListener->SizeModeChanged(mSizeMode);
+  if (aSelf->mWidgetListener) {
+    aSelf->mWidgetListener->SizeModeChanged(aSelf->mSizeMode);
   }
-  if (mCompositorWidgetDelegate) {
-    mCompositorWidgetDelegate->NotifyFullscreenChanged(aFullScreen);
+  if (aSelf->mCompositorWidgetDelegate) {
+    aSelf->mCompositorWidgetDelegate->NotifyFullscreenChanged(aFullScreen);
   }
   return true;
 }

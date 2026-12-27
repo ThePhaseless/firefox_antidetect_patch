@@ -5,7 +5,9 @@ A branch that edits the script that judges it would judge itself. The rule, for 
 
   1. a `run:` that invokes the script (after the variables of the job's env and of the step itself are expanded) goes through the path of main's checkout
      (`.series-main/...`); for a script with a list of judging subcommands, only those calls are held (a fetcher or a resolver may stay on the judged checkout);
-  2. the job has a checkout of this repository at `ref: main` into `.series-main` (a sparse one holds the folder of the script), before the first call;
+  2. the job has a checkout of this repository, into `.series-main`, at the commit of main this run pinned once (`ref: ${{ inputs.series_main }}`, or
+     `ref: ${{ needs.<job>.outputs.series_main }}`; never `ref: main`, a name that moves between two jobs of a run), a sparse one holding the folder of the script, before the first call.
+     The one exception is a workflow of ONE job (release-closed.yml, started by a release event): it reads main once, so there is no second read to disagree with, and `ref: main` stands;
   3. a main without the script is a red, never a fallback: before the first call a step tests for the script (`! -f`) and ends with `exit 1`.
 
     python3 scripts/ci/test_judges_read_from_main.py
@@ -31,6 +33,8 @@ REGISTRY = {
     "hooks_list.py": (MAIN_CHECKOUT + "/tools/", frozenset({"wrapper-refs"})),
 }
 
+#: The ref of a checkout of main: the commit the run pinned once (an input of the workflow, or an output of the job that pinned it), never the name `main`.
+PINNED_SERIES_MAIN = re.compile(r"\$\{\{\s*(?:inputs\.series_main|needs\.[\w-]+\.outputs\.series_main)\s*\}\}")
 _VAR = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?")
 _ASSIGN = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)=(\S+)", re.M)
 
@@ -74,6 +78,13 @@ def _strings(mapping) -> dict:
     return {k: v for k, v in (mapping or {}).items() if isinstance(v, str)}
 
 
+def _one_read(doc: dict) -> bool:
+    """A workflow that may check main out by its name: it has exactly one job and is not called by another workflow (no `workflow_call`), so nothing else in its run reads another main."""
+    on = doc.get(True) or doc.get("on") or {}
+    called = "workflow_call" in on if isinstance(on, dict) else on == "workflow_call" or (isinstance(on, list) and "workflow_call" in on)
+    return len(doc.get("jobs") or {}) == 1 and not called
+
+
 def violations(doc: dict, label: str) -> list:
     """Why the workflow `doc` (parsed YAML) breaks the rule; empty when it holds."""
     why = []
@@ -97,10 +108,12 @@ def violations(doc: dict, label: str) -> list:
                 if str(s.get("uses", "")).startswith("actions/checkout") and (s.get("with") or {}).get("path") == MAIN_CHECKOUT]
             good = [
                 i for i, s in checkouts
-                if str(s["with"].get("ref")) == "main" and "github.repository" in str(s["with"].get("repository", ""))
+                if (PINNED_SERIES_MAIN.fullmatch(str(s["with"].get("ref"))) or (str(s["with"].get("ref")) == "main" and _one_read(doc)))
+                and "github.repository" in str(s["with"].get("repository", ""))
                 and (not s["with"].get("sparse-checkout") or folder in str(s["with"]["sparse-checkout"]))]
             if not good or min(good) >= at:
-                why.append("%s: job %s calls %s with no checkout of this repository at `ref: main` into %s (sparse: %s) before the call" % (label, job_id, script, MAIN_CHECKOUT, folder))
+                why.append("%s: job %s calls %s with no checkout of this repository at the pinned main (`ref: ${{ inputs.series_main }}` or `${{ needs.<job>.outputs.series_main }}`) into %s (sparse: %s) before the call"
+                           % (label, job_id, script, MAIN_CHECKOUT, folder))
             guarded = False
             for i, s in enumerate(steps[:at + 1]):
                 text = expand(_code(str(s.get("run", ""))), {**job_env, **_strings(s.get("env"))})
@@ -135,7 +148,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: "${{ github.repository }}", ref: "${{ github.sha }}", path: engine-series }
       - uses: actions/checkout@v4
-        with: { repository: "${{ github.repository }}", ref: main, path: .series-main, sparse-checkout: platform/ci/src/scripts/ci }
+        with: { repository: "${{ github.repository }}", ref: "${{ needs.mains.outputs.series_main }}", path: .series-main, sparse-checkout: platform/ci/src/scripts/ci }
       - name: guard
         run: |
           if [ ! -f "$AB" ]; then echo "no judge on main"; exit 1; fi
@@ -147,8 +160,13 @@ jobs:
 
 BRANCH_COPY = GOOD.replace("AB: .series-main/platform/ci/src/scripts/ci/ab_package.py", "AB: engine-series/platform/ci/src/scripts/ci/ab_package.py")
 INLINE_BRANCH_COPY = GOOD.replace('python "$AB" list a.tgz --out a.json', "python engine-series/platform/ci/src/scripts/ci/ab_package.py list a.tgz --out a.json")
-NO_MAIN_CHECKOUT = GOOD.replace("ref: main, path: .series-main", "ref: main, path: elsewhere")
-CHECKOUT_OF_THE_BRANCH = GOOD.replace("ref: main, path: .series-main", 'ref: "${{ github.sha }}", path: .series-main')
+NO_MAIN_CHECKOUT = GOOD.replace('path: .series-main', "path: elsewhere")
+CHECKOUT_OF_THE_BRANCH = GOOD.replace('ref: "${{ needs.mains.outputs.series_main }}", path: .series-main', 'ref: "${{ github.sha }}", path: .series-main')
+ONE_JOB_AT_THE_NAME_MAIN = GOOD.replace('ref: "${{ needs.mains.outputs.series_main }}", path: .series-main', "ref: main, path: .series-main")
+ONE_CALLED_JOB_AT_THE_NAME_MAIN = "on:\n  workflow_call:\n" + ONE_JOB_AT_THE_NAME_MAIN
+TWO_JOBS_AT_THE_NAME_MAIN = ONE_JOB_AT_THE_NAME_MAIN + "  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo another job\n"
+CHECKOUT_AT_THE_INPUT_MAIN = GOOD.replace('ref: "${{ needs.mains.outputs.series_main }}", path: .series-main', 'ref: "${{ inputs.series_main }}", path: .series-main')
+CHECKOUT_AT_ANOTHER_PIN = GOOD.replace('ref: "${{ needs.mains.outputs.series_main }}", path: .series-main', 'ref: "${{ needs.mains.outputs.core_main }}", path: .series-main')
 NO_GUARD = GOOD.replace('if [ ! -f "$AB" ]; then echo "no judge on main"; exit 1; fi', "echo hello")
 GUARD_WITHOUT_EXIT = GOOD.replace('if [ ! -f "$AB" ]; then echo "no judge on main"; exit 1; fi', 'if [ ! -f "$AB" ]; then echo "no judge on main"; fi')
 FALLBACK = GOOD.replace('python "$AB" list a.tgz --out a.json', 'if [ -f "$AB" ]; then python "$AB" list a.tgz; else python engine-series/platform/ci/src/scripts/ci/ab_package.py list a.tgz; fi')
@@ -161,7 +179,7 @@ jobs:
       PREFS_PY: .series-main/platform/ci/src/scripts/ci/xpcshell_run.py
     steps:
       - uses: actions/checkout@v4
-        with: { repository: "${{ github.repository }}", ref: main, path: .series-main, sparse-checkout: platform/ci/src/scripts/ci }
+        with: { repository: "${{ github.repository }}", ref: "${{ needs.mains.outputs.series_main }}", path: .series-main, sparse-checkout: platform/ci/src/scripts/ci }
       - run: |
           [ ! -f "$PREFS_PY" ] && exit 1
       - run: python engine-ci/platform/ci/src/scripts/ci/xpcshell_run.py fetch --series s --lock l --into x
@@ -222,6 +240,11 @@ def cases() -> list:
     add("synthetic: ab_package.py called from engine-series/ (written in the run) is red", _catches(INLINE_BRANCH_COPY))
     add("synthetic: no checkout at ref main into .series-main is red", _catches(NO_MAIN_CHECKOUT))
     add("synthetic: a .series-main checkout of the judged commit instead of main is red", _catches(CHECKOUT_OF_THE_BRANCH))
+    add("synthetic: a .series-main checkout at `ref: main`, the name that moves between two jobs of a run, is red", _catches(TWO_JOBS_AT_THE_NAME_MAIN))
+    add("synthetic: a workflow of one job that no other workflow calls (it reads main once) may check main out by its name", not _catches(ONE_JOB_AT_THE_NAME_MAIN))
+    add("synthetic: a workflow of one job that is a `workflow_call` (it runs inside a bigger run, like hook-tests-judge.yml) checking .series-main out at `ref: main` is red", _catches(ONE_CALLED_JOB_AT_THE_NAME_MAIN))
+    add("synthetic: a .series-main checkout at the series' pin given to the workflow as an input (`inputs.series_main`) is green", not _catches(CHECKOUT_AT_THE_INPUT_MAIN))
+    add("synthetic: a .series-main checkout at another repository's pin (core_main) is red", _catches(CHECKOUT_AT_ANOTHER_PIN))
     add("synthetic: a sparse checkout of main that does not hold the folder of the script is red", _catches(SPARSE_WRONG_FOLDER))
     add("synthetic: no step that tests for the judge on main is red", _catches(NO_GUARD))
     add("synthetic: a test for the judge that does not end in `exit 1` is red", _catches(GUARD_WITHOUT_EXIT))

@@ -1,16 +1,15 @@
 diff --git a/dom/media/webrtc/moz.build b/dom/media/webrtc/moz.build
-index 21b2626541d051ab49983b39bea61e45f2d03091..ec890526baf4f82e02521583931d89ab670d8be5 100644
+index 21b2626541d051ab49983b39bea61e45f2d03091..5be45314e18209a59fb8f38a71d1beefd9996cb7 100644
 --- a/dom/media/webrtc/moz.build
 +++ b/dom/media/webrtc/moz.build
-@@ -125,6 +125,8 @@ EXPORTS.mozilla.media.webrtc += [
-     "H264FmtpParser.h",
+@@ -43,6 +43,7 @@ SOURCES += [
+ LOCAL_INCLUDES += [
+     "/dom/media/systemservices",
  ]
- 
 +TEST_DIRS += ["tests/gtest"]  # STEALTH-HOOK(platform/hidden-desktop)
-+
- include("/ipc/chromium/chromium-config.mozbuild")
  
- # Suppress some GCC/clang warnings being treated as errors:
+ if CONFIG["MOZ_WEBRTC"]:
+     EXPORTS += [
 diff --git a/third_party/libwebrtc/modules/desktop_capture/cropping_window_capturer_win.cc b/third_party/libwebrtc/modules/desktop_capture/cropping_window_capturer_win.cc
 index 7ea6c8526b351e0e9dff092515a8583bb6d59767..23982948b6e1fa221916dc6f6afcf9678f1fb9ce 100644
 --- a/third_party/libwebrtc/modules/desktop_capture/cropping_window_capturer_win.cc

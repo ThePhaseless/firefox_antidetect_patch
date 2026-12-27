@@ -1,3 +1,7 @@
 {
- "relation": "product"
+ "relation": "product",
+ "on": [
+  "always",
+  "juggler:Browser.enable"
+ ]
 }

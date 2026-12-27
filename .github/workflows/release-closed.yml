@@ -20,6 +20,11 @@ run-name: release closed, the declared prefs of main against ${{ github.event.re
 on:
   release:
     types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -30,8 +35,35 @@ on:
 permissions: { contents: read }
 
 jobs:
+  # THE MAINS THIS RUN READS, pinned once, by the first job (scripts/ci/main_pins.py): every job below, and every workflow it calls, reads these commits and never the name `main`
+  # when it starts (main moves during a run: run 49747734753 read two registries of the core).
+  mains:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { contents: read }
+    outputs:
+      series_main: ${{ steps.pins.outputs.series_main }}
+      core_main: ${{ steps.pins.outputs.core_main }}
+      wrapper_main: ${{ steps.pins.outputs.wrapper_main }}
+    steps:
+      - name: The script, from the series (this repository, this commit)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          path: .series
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            platform/ci/src/scripts/ci/main_pins.py
+            platform/ci/src/scripts/ci/git_network.py
+          sparse-checkout-cone-mode: false
+      - name: The mains this run reads, pinned once
+        id: pins
+        shell: bash
+        run: python3 .series/platform/ci/src/scripts/ci/main_pins.py --series "$GITHUB_REPOSITORY" | tee -a "$GITHUB_OUTPUT"
+
   rows:
     name: prefs-rows
+    needs: mains
     # Only the engine's releases: a firefox-N tag.
     if: startsWith(github.event.release.tag_name || inputs.tag, 'firefox-')
     runs-on: windows-latest
@@ -46,7 +78,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           repository: ${{ github.repository }}
-          ref: main
+          ref: ${{ needs.mains.outputs.series_main }}
           path: .series-main
           fetch-depth: 1
           sparse-checkout: |

@@ -48,7 +48,7 @@ bool StealthSkipsSignatureLookupOf(const nsAString& aPath);
 // binaries, since the process started. It only counts: the gtest that goes
 // through Mozilla's ModuleRecord reads it to know that the hook line of
 // ModuleRecord::GetVersionAndVendorInfo reached our function and decided.
-uint32_t StealthOwnBinarySkips();
+uint32_t StealthOwnBinarySkipsForTests();
 void StealthNoteOwnBinarySkip();
 
 // GetVersionAndVendorInfo: the signature lookup of Mozilla, which stays as Mozilla wrote it

@@ -20,16 +20,26 @@
 
 #include "StealthIceResolverContext.h"
 #include "StealthTestProxyKit.h"
+#include "WebrtcTCPSocket.h"
+#include "WebrtcTCPSocketCallback.h"
 #include "mozilla/BasePrincipal.h"
 #include "mozilla/OriginAttributes.h"
 #include "mozilla/Preferences.h"
+#include "mozilla/SpinEventLoopUntil.h"
+#include "mozilla/TimeStamp.h"
 #include "mozilla/net/WebrtcProxyConfig.h"
 #include "nr_socket_proxy_config.h"
 #include "nsCOMPtr.h"
 #include "nsContentUtils.h"
+#include "nsIChannel.h"
+#include "nsILoadInfo.h"
 #include "nsIPrincipal.h"
+#include "nsIProtocolProxyFilter.h"
+#include "nsIProtocolProxyService.h"
 #include "nsIURI.h"
+#include "nsNetCID.h"
 #include "nsNetUtil.h"
+#include "nsServiceManagerUtils.h"
 #include "nsString.h"
 #include "nsThreadUtils.h"
 
@@ -57,6 +67,65 @@ class Scope {
  private:
   stealthtest::SessionProxyScope mProxy;
 };
+
+// The user context of each proxy lookup of the host of the TCP socket; every lookup is answered "no proxy".
+class ContextsOfTheTcpLookup final : public nsIProtocolProxyChannelFilter {
+ public:
+  NS_DECL_ISUPPORTS
+  NS_IMETHOD ApplyFilter(nsIChannel* aChannel, nsIProxyInfo* aProxyInfo,
+                         nsIProxyProtocolFilterResult* aCallback) override {
+    nsCOMPtr<nsIURI> uri;
+    nsAutoCString host;
+    if (NS_SUCCEEDED(aChannel->GetURI(getter_AddRefs(uri))) && uri && NS_SUCCEEDED(uri->GetHost(host)) &&
+        host.EqualsLiteral("tcp-lookup.example.test")) {
+      nsCOMPtr<nsILoadInfo> loadInfo = aChannel->LoadInfo();
+      mContexts.AppendElement(loadInfo->GetOriginAttributes().mUserContextId);
+    }
+    return aCallback->OnProxyFilterResult(aProxyInfo);
+  }
+  nsTArray<uint32_t> mContexts;
+
+ private:
+  ~ContextsOfTheTcpLookup() = default;
+};
+NS_IMPL_ISUPPORTS(ContextsOfTheTcpLookup, nsIProtocolProxyChannelFilter)
+
+class ClosedTcpSocket final : public net::WebrtcTCPSocketCallback {
+ public:
+  NS_INLINE_DECL_REFCOUNTING(ClosedTcpSocket, override)
+  void OnClose(nsresult aReason) override { mClosed = true; }
+  void OnConnected(const nsACString& aProxyType) override {}
+  void OnRead(nsTArray<uint8_t>&& aReadData) override {}
+  bool mClosed = false;
+
+ private:
+  ~ClosedTcpSocket() override = default;
+};
+
+// The user contexts the proxy filters see when the TCP socket of a PeerConnection of the context aContext looks its proxy up. The
+// config forces the proxy and the filter gives none, so the socket closes itself and nothing is sent.
+nsTArray<uint32_t> ContextsSeenByTheTcpLookup(uint32_t aContext) {
+  std::unique_ptr<NrSocketProxyConfig> config =
+      StealthProxyConfigOfPrincipal(PagePrincipalOfContext(aContext).get(), 0, true);
+  nsCOMPtr<nsIProtocolProxyService> ps = do_GetService(NS_PROTOCOLPROXYSERVICE_CONTRACTID);
+  RefPtr<ContextsOfTheTcpLookup> filter = new ContextsOfTheTcpLookup();
+  if (!config || !ps || NS_FAILED(ps->RegisterChannelFilter(filter, 0))) {
+    ADD_FAILURE() << "no config or no proxy service";
+    return {};
+  }
+  RefPtr<ClosedTcpSocket> callbacks = new ClosedTcpSocket();
+  RefPtr<net::WebrtcTCPSocket> socket = new net::WebrtcTCPSocket(callbacks);
+  const int port = 443;
+  const int localPort = 0;
+  EXPECT_EQ(NS_OK, socket->Open("tcp-lookup.example.test"_ns, port, "0.0.0.0"_ns, localPort, false,
+                                Some(config->GetConfig())));
+  const TimeStamp deadline = TimeStamp::Now() + TimeDuration::FromSeconds(10);
+  (void)NS_DelayedDispatchToCurrentThread(NS_NewRunnableFunction("StealthTcpLookupDeadline", [] {}), 10000);
+  SpinEventLoopUntil("StealthTcpLookup"_ns, [&] { return callbacks->mClosed || TimeStamp::Now() > deadline; });
+  EXPECT_TRUE(callbacks->mClosed) << "a forced proxy that is not there left the socket open";
+  (void)ps->UnregisterChannelFilter(filter);
+  return std::move(filter->mContexts);
+}
 
 }  // namespace
 
@@ -129,6 +198,25 @@ TEST(StealthPcProxyConfig, UpstreamsOptOutStaysWhereItAppliesAndOnlyThere)
   } else {
     Preferences::ClearUser("media.peerconnection.disable_http_proxy");
   }
+}
+
+// WebrtcTCPSocket::DoProxyConfigLookup asks the proxy about the channel of the load info of the PeerConnection, not about
+// the channel of the system principal that upstream makes. Red without the hook: the filters see the context 0.
+TEST(StealthTcpProxyRoad, TheProxyLookupOfTheSocketIsTheOneOfItsContext)
+{
+  Scope scope;
+  const nsTArray<uint32_t> seen = ContextsSeenByTheTcpLookup(7);
+  ASSERT_EQ(1u, seen.Length()) << "the socket looked its proxy up another number of times";
+  EXPECT_EQ(7u, seen[0]);
+}
+
+// The control: the same socket in the default context is seen in the default context.
+TEST(StealthTcpProxyRoad, TheControlASocketOfTheDefaultContextIsLookedUpThere)
+{
+  Scope scope;
+  const nsTArray<uint32_t> seen = ContextsSeenByTheTcpLookup(0);
+  ASSERT_EQ(1u, seen.Length());
+  EXPECT_EQ(0u, seen[0]);
 }
 
 }  // namespace mozilla

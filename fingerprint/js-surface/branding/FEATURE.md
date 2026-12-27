@@ -2,10 +2,12 @@
 
 Category: build, other, spoof
 Prefs: zoom.stealth.branding.archive (read in netwerk/protocol/res/StealthBranding.cpp; no pref in a Mozilla file)
-Test: StealthBranding.* gtests (netwerk/protocol/res/gtest/TestStealthBranding.cpp: both roads give the same jar, engine off is the control;
-security/sandbox/linux/gtest/TestStealthBrandingPolicy.cpp: the Linux content policy); the Windows content sandbox rule by the wrapper e2e
-tests/test_branding_is_declared_windows_sandbox_e2e.py; the declaration side by the release gate platform/ci/src/scripts/stock_parity.py
-(serves_declared_branding) and the core's tests/test_branding.py, test_branding_source.py, test_brand_prefs_are_the_cores.py
+Test: gtests `StealthBranding.*` (`netwerk/protocol/res/gtest/TestStealthBranding.cpp`: both roads give the same jar, engine off is the
+control; `security/sandbox/linux/gtest/TestStealthBrandingPolicy.cpp`: the Linux content policy); xpcshell
+`chrome/test/unit/test_stealth_branding_chrome_registry.js` (the parent's chrome registry serves the declared jar); the wrapper e2e
+`tests/test_the_branding_a_page_loads_is_the_declared_archive_e2e.py` (what a page loads, content process and Windows sandbox included);
+the declaration side by `serves_declared_branding` of `platform/ci/src/scripts/stock_parity.py` and the core's `invisible_core/tests/test_branding.py`,
+`invisible_core/tests/test_branding_source.py`, `invisible_core/tests/test_brand_prefs_are_the_cores.py`
 
 ## What it does
 
@@ -42,20 +44,27 @@ comparing the two ways gets the same files by construction.
 
 ## Hooks in Mozilla files
 
-- `chrome/nsChromeRegistry.cpp`: an include in a block of ours, and a wrap of the expression `NS_NewURI(aResult, path, nullptr, baseURI)`
-  in the last statement of `ConvertChromeURL` (`StealthBrandingChromeURL`).
+Each hook with the test that goes red without it.
+
+- `chrome/nsChromeRegistry.cpp`: an include, and a wrap of the expression `NS_NewURI(aResult, path, nullptr, baseURI)` in the last statement
+  of `ConvertChromeURL` (`StealthBrandingChromeURL`). xpcshell `test_chrome_registry_serves_the_declared_branding_jar`; the include also the
+  gtest `TheChromeRegistryWrapKeepsOrRebuildsTheResolvedUri`.
 - `chrome/nsChromeRegistryChrome.cpp`: an include, and an anchor in `ManifestContent` after `entry->flags = flags;`
-  (`StealthBrandingRegisterPackage(packageName, entry->baseURI)`: it needs the base URI the two statements above produce).
-- `chrome/nsChromeRegistryContent.cpp`: an include, and an anchor in `RegisterPackage` after the three NS_NewURI blocks
-  (`StealthBrandingRegisterPackage(aPackage.package, content)`: it needs the local `content`; the null check is in our function).
+  (`StealthBrandingRegisterPackage(packageName, entry->baseURI)`: it needs the base URI the statements above produce). Same xpcshell.
+- `chrome/nsChromeRegistryContent.cpp`: an include, and an anchor in `RegisterPackage` after the NS_NewURI blocks
+  (`StealthBrandingRegisterPackage(aPackage.package, content)`: it needs the local `content`). The wrapper e2e.
 - `netwerk/protocol/res/SubstitutingProtocolHandler.cpp` and `.h`: the function wrap, the signature of Mozilla's `ResolveURI` renamed
-  `ResolveURI_Mozilla` and its declaration after `NS_DECL_NON_VIRTUAL_NSISUBSTITUTINGPROTOCOLHANDLER`.
-- `netwerk/protocol/res/moz.build`: our header, our source and the gtest directory, after the closing brackets.
-- `security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp`: an include and an anchor after the `read_path_whitelist` rules in
-  `InitContentPolicy` (`StealthBrandingAddReadRule(policy)`: it adds to the local `policy`, in that place, so the order of the rules
-  does not change). `security/sandbox/linux/gtest/moz.build`: our gtest, after the closing bracket.
-- `security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp`: an include and an anchor between the chrome and extensions directory rules in
+  `ResolveURI_Mozilla` and its declaration. gtest `TheResourceWayAndTheChromeWayGiveTheSameJar`.
+- `netwerk/protocol/res/moz.build`: our header, source and gtest directory, after the closing brackets. The build and
+  `TheDeclaredArchiveReplacesTheBrandingDirectoryAsJar`.
+- `security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp`: an include, and an anchor after the `read_path_whitelist` rules in
+  `InitContentPolicy` (`StealthBrandingAddReadRule(policy)`: it adds to the local `policy`, in that place). gtest
+  `TheContentPolicyOfTheFactoryAllowsTheDeclaredArchive`. The pref `security.sandbox.content.read_path_whitelist` is not used instead: a
+  value written there would replace the one a distribution or the user set, it splits on commas, and a path that does not exist is a prefix.
+- `security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp`: an include, and an anchor between the chrome and extensions directory rules of
   `SetSecurityLevelForContentProcess` (`StealthBrandingAddReadRule(config)`: it adds to the local `config` inside the `else` branch).
+  The wrapper e2e.
+- `security/sandbox/linux/gtest/moz.build` and `chrome/test/moz.build`: our test files.
 
 Two Mozilla lines are rewritten (the expression wrap and the signature); no other Mozilla line is removed or changed.
 
@@ -64,3 +73,11 @@ Two Mozilla lines are rewritten (the expression wrap and the signature); no othe
 - `netwerk/protocol/res/StealthBranding.{h,cpp}` (the declaration, the redirect, the two wrappers, `ResolveURI`)
 - `security/sandbox/linux/broker/StealthLinuxSandboxBranding.h`, `security/sandbox/win/src/sandboxbroker/StealthSandboxBranding.h`
 - `netwerk/protocol/res/gtest/{TestStealthBranding.cpp,moz.build}`, `security/sandbox/linux/gtest/TestStealthBrandingPolicy.cpp`
+- `chrome/test/unit/test_stealth_branding_chrome_registry.js`, `chrome/test/unit/xpcshell-stealth.toml`
+
+## Shape
+
+chosen: hooks=17 files=10 removed=2 conflicts=0; match the branding directory by its suffix in the chrome registry: hooks=13 files=8 removed=2 conflicts=0; why the redirect would stop without a conflict at the port if Mozilla moved the directory.
+
+The other shape would call a registration of ours from ManifestContent (chrome/nsChromeRegistryChrome.cpp) and RegisterPackage (chrome/nsChromeRegistryContent.cpp) for a package whose directory ends in /chrome/browser/content/branding/.
+That path comes from the line `% content branding` of browser/branding/*/content/jar.mn and the packaging layout, which no hunk of ours would hold.

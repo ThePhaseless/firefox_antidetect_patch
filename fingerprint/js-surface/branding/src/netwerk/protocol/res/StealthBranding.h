@@ -64,7 +64,7 @@ void StealthBrandingRegisterPackage(const nsACString& aPackage, nsIURI* aBase);
  * (ends with '/'), for the tests: false when none has been recorded in this
  * process.
  */
-bool StealthBrandingRecordedDirectory(nsACString& aDirectory);
+bool StealthBrandingRecordedDirectoryForTests(nsACString& aDirectory);
 
 /**
  * Rewrites a resolved URI spec that points into the branding package's content

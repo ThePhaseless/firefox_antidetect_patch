@@ -184,6 +184,7 @@ def test_the_hook_locals_command_is_red_on_a_hit_and_reads_the_tag(monkeypatch, 
     monkeypatch.setattr(hc, "locals_violations", lambda root, base=None: [hit] if base == "reader" else [])
     seen_unq = []
     monkeypatch.setattr(hc, "namespace_violations", lambda root, unqualified=False: seen_unq.append(unqualified) or [])
+    monkeypatch.setattr(hc, "tag_in_source", lambda source, tag: True)
     assert engine.hook_locals(Path("src"), "TAG") == 1
     out = capsys.readouterr().out
     assert seen_unq == [True]                        # C17 with the unqualified names looked up in our sources

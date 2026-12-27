@@ -150,7 +150,8 @@ test('the command waits on the aggregate, bounded as before, and asks no root to
   assert.doesNotMatch(text, /awaitInputHandled'/);
   assert.match(text, /this\._landingVerdict\(eventId, type, landingToken\)/);
   const bounded = strip(methodText('async _awaitBounded'));
-  assert.match(bounded, /setTimeout\(\(\) => resolve\('expired'\), 5000\)/);
+  assert.match(bounded, /turns = ms \/ 1000;/);
+  assert.match(bounded, /resolve\('expired'\)/);
   assert.match(bounded, /dialogOpened/);
   // the root side pushes the verdict with the ack, and the armed landings it keeps are bounded
   const agent = fs.readFileSync(path.join(JUGGLER, 'content/PageAgent.js'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');

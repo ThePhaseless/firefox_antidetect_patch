@@ -591,6 +591,93 @@ def test_restored_check_5_only_names_of_ours_never_a_name_the_tag_has():
     assert not pb.OURS_NAME.match("nsPresContext") and not pb.OURS_NAME.match("mStealthFlag")
 
 
+def _restored_names(extra_head):
+    tag_f = "class F {\n  int mA;\n};\n"
+    base_f = "class F {\n  int mA;\n  int jugglerEventId;\n  int nsIStealthThing;\n};\n"
+    return sorted({f.what.split("`")[1] for f in pb.check_restored(restored_project(tag_f, extra_head, base_f))})
+
+
+def test_restored_check_5_an_idl_of_ours_defines_an_interface_or_an_attribute():
+    use = {"uri/Own.cpp": "int G(nsIStealthThing* t) { return t->jugglerEventId; }\n"}
+    assert _restored_names(use) == ["jugglerEventId", "nsIStealthThing"]
+    idl = "[scriptable, uuid(0)]\ninterface nsIStealthThing : nsISupports {\n  readonly attribute unsigned long jugglerEventId;\n};\n"
+    assert _restored_names({**use, "uri/Own.idl": idl}) == []
+    # a forward declaration defines nothing
+    assert _restored_names({**use, "uri/Own.idl": "interface nsIStealthThing;\n"}) == ["jugglerEventId", "nsIStealthThing"]
+
+
+def test_restored_check_5_a_key_of_our_message_given_a_number_defines_the_name_for_scripts():
+    read = {"juggler/Page.js": "if (event.jugglerEventId) wait(event.jugglerEventId);\n"}
+    assert _restored_names({**read, "juggler/Frame.js": "emit({ type: event.type, jugglerEventId: 0 });\n"}) == []
+
+
+def test_restored_check_5_a_script_that_only_reads_the_field_of_a_dom_event_stays_red():
+    for js in ("if (event.jugglerEventId) wait(event.jugglerEventId);\n",
+               "const { jugglerEventId } = event;\n",
+               "const { type, jugglerEventId: id } = event;\n",
+               "const { a = 1, jugglerEventId: id } = event;\n",
+               "const { p: { x }, jugglerEventId: id } = event;\n",
+               "h(({ jugglerEventId: id }) => id);\n",
+               "function f({ jugglerEventId: id }) { return id; }\n",
+               "({ jugglerEventId: id } = event);\n",
+               "emit({ jugglerEventId: event.jugglerEventId });\n",
+               "const [jugglerEventId] = event.fields;\n",
+               "const x = a ? jugglerEventId : 0;\n"):
+        assert _restored_names({"juggler/Page.js": js}) == ["jugglerEventId"], js
+    # a test that fakes the field does not make the product have it
+    assert _restored_names({"juggler/Page.js": "wait(event.jugglerEventId);\n",
+                            "juggler/tests/page.test.mjs": "h({ type: 'x', jugglerEventId: 4 });\n"}) == ["jugglerEventId"]
+
+
+def test_restored_check_5_a_script_key_never_defines_a_name_for_cpp():
+    assert _restored_names({"dom/Own.cpp": "int G(F* f) { return f->jugglerEventId; }\n",
+                            "juggler/Frame.js": "emit({ jugglerEventId: 0 });\n"}) == ["jugglerEventId"]
+
+
+def test_restored_check_5_a_name_only_inside_a_js_regular_expression_is_not_a_use():
+    base_f = "class F {\n  int mA;\n  int StealthConnectTiming;\n};\n"
+    f_h = "class F {\n  int mA;\n};\n"
+    path = "dom/tests/the_name_is_gone.test.mjs"
+
+    def found(js):
+        return pb.check_restored(restored_project(f_h, {path: js}, base_f))
+    regex = "assert.doesNotMatch(target, /OriginDns|StealthConnectTiming/);\n"
+    assert found(regex) == []
+    # the same name as code stays a use: a call in an expression, and in the middle of a division
+    for code in ("assert.ok(StealthConnectTiming(x) > 0);\n", "const r = total / StealthConnectTiming(x) / 2;\n"):
+        red = found(regex + code)
+        assert len(red) == 1 and "StealthConnectTiming" in red[0].what, code
+        red = found(code)
+        assert len(red) == 1 and "StealthConnectTiming" in red[0].what, code
+
+
+def test_blank_for_js_blanks_regular_expression_literals_and_keeps_divisions():
+    def gap(text):
+        return " " * len(text)
+
+    def blanked(text):
+        out = pb.blank_for("x.mjs", text)
+        assert len(out) == len(text) and [i for i, c in enumerate(out) if c == "\n"] == [i for i, c in enumerate(text) if c == "\n"]
+        return out
+    # a regex after an operator, a keyword or at the start of a line is blanked, flags and slashes with it
+    for text in ("f(/Name/g);", "f(a, /Name/);", "x = /Name/i;", "return /Name/;", "typeof /Name/;", "/Name/.test(x);", "a;\n/Name/.test(x);"):
+        assert "Name" not in blanked(text) and "/" not in blanked(text), text
+    assert blanked("a + /Name/.source;") == "a + " + gap("/Name/") + ".source;"
+    assert blanked("x = /Name/gi.test(y);") == "x = " + gap("/Name/gi") + ".test(y);"
+    # a slash after a value divides: identifier, number, `)` and `]`, so the names around it stay code
+    for text in ("a / Name / 2;", "5 / Name / 2;", "(a) / Name / 2;", "a[1] / Name / 2;", "a++ / Name / 2;", "a-- / Name / 2;"):
+        assert blanked(text) == text, text
+    # a regex with a slash in a class or an escaped slash ends where the regex ends
+    assert blanked("x = /[/]Name/; code") == "x = " + gap("/[/]Name/") + "; code"
+    assert blanked(r"x = /a\/Name/; code") == "x = " + gap(r"/a\/Name/") + "; code"
+    # a quote inside a regex opens no string that would eat the code after it
+    assert blanked('x = /"/; Name("a"); y = /"/;') == 'x = ' + gap('/"/') + '; Name(' + gap('"a"') + '); y = ' + gap('/"/') + ';'
+    # comments and strings are blanked as before
+    assert blanked("a // Name\nb") == "a " + gap("// Name") + "\nb"
+    assert blanked("a /* N\nM */ b") == "a " + gap("/* N") + "\n" + gap("M */") + " b"
+    assert blanked("'Name' + `Name` + \"Name\"") == gap("'Name'") + " + " + gap("`Name`") + " + " + gap('"Name"')
+
+
 # ============================================================================================ 6. our files
 def own_project(head, tag=None):
     return pb.Project(pb.MemTree(tag or {"dom/Other.cpp": "int o;\n"}), pb.MemTree(dict(head, **{"dom/Other.cpp": "int o;\n"})))
@@ -611,6 +698,15 @@ def test_our_cpp_named_by_a_build_file_in_a_parent_directory_or_a_common_build()
     assert pb.check_our_files(own_project(head)) == []
     head = {"dom/sub/StealthA.cpp": "int a;\n", "dom/sub/moz.build": 'include("common.build")\n', "dom/sub/common.build": 'SOURCES += ["StealthA.cpp"]\n'}
     assert pb.check_our_files(own_project(head)) == []
+
+
+def test_our_cpp_named_from_the_root_by_the_build_file_of_a_sibling_directory():
+    head = {"lib/src/StealthA.cpp": "int a;\n", "lib/gn/moz.build": 'SOURCES += ["/lib/src/StealthA.cpp"]\n'}
+    assert pb.check_our_files(own_project(head)) == []
+    # A sibling that names a file of the same name somewhere else does not name this one.
+    for other in ('SOURCES += ["/lib/other/StealthA.cpp"]\n', 'SOURCES += ["StealthA.cpp"]\n', 'SOURCES += ["/x/lib/src/StealthA.cpp"]\n'):
+        head["lib/gn/moz.build"] = other
+        assert [f.where for f in pb.check_our_files(own_project(head))] == ["lib/src/StealthA.cpp"], other
 
 
 def test_our_modules_need_a_build_file_but_tests_do_not():
@@ -644,6 +740,31 @@ def test_our_files_may_not_share_a_basename():
     found = pb.check_our_files(own_project(head))
     assert len(found) == 1 and "G19" in found[0].what
     assert pb.check_our_files(own_project({"dom/a/StealthW.h": "1;\n", "dom/b/StealthV.h": "2;\n"})) == []
+
+
+def _two_ffmpeg_headers(listed_b: str, now_b: str):
+    import hashlib
+    body_a = "a\n"
+    rows = ["%s  media/ffvpx/a/x.h  FFmpeg:a/x.h" % hashlib.sha256(body_a.encode()).hexdigest()]
+    if listed_b:
+        rows.append("%s  media/ffvpx/b/x.h  FFmpeg:b/x.h" % hashlib.sha256(listed_b.encode()).hexdigest())
+    head = {"media/ffvpx/a/x.h": body_a, "media/ffvpx/b/x.h": now_b,
+            pb.FFMPEG_UNCHANGED_LIST: "# columns\n" + "\n".join(rows) + "\n"}
+    head = {k: v.encode() for k, v in head.items()}
+    return [f for f in pb.check_our_files(own_project(head)) if "G19" in f.what]
+
+
+def test_two_unchanged_ffmpeg_files_of_the_list_may_share_a_basename():
+    assert _two_ffmpeg_headers("b\n", "b\n") == []
+
+
+def test_a_listed_ffmpeg_file_changed_by_one_byte_is_back_under_the_basename_rule():
+    found = _two_ffmpeg_headers("b\n", "c\n")
+    assert len(found) == 1 and found[0].where == "media/ffvpx/a/x.h"
+
+
+def test_a_file_the_ffmpeg_list_does_not_name_may_not_share_a_basename():
+    assert len(_two_ffmpeg_headers("", "b\n")) == 1
 
 
 def _g68(head, tag=None):

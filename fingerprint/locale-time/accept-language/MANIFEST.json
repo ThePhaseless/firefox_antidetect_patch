@@ -1,17 +1,19 @@
 {
  "modified": [
-  "netwerk/protocol/http/nsHttpHandler.cpp"
+  "netwerk/protocol/http/HttpBaseChannel.cpp"
  ],
  "added": {
-  "netwerk/protocol/http/StealthAcceptLanguage.h": "100644"
+  "netwerk/protocol/http/StealthLoadLanguage.h": "100644",
+  "netwerk/test/gtest/TestStealthAcceptLanguageOfALoadWithNoContext.cpp": "100644"
  },
  "sha256": {
-  "netwerk/protocol/http/StealthAcceptLanguage.h": "05b89d83e8ff274fab1974bcbf745a66f3240f404df9dc77df5ab1f1d0e7fe15"
+  "netwerk/protocol/http/StealthLoadLanguage.h": "ded98477e13859162ff021d128cb3632899c5b97576a77d454781001650a9ded",
+  "netwerk/test/gtest/TestStealthAcceptLanguageOfALoadWithNoContext.cpp": "fc1fe72b03289528b72f0d1ad3626d11a773d35da719ae5ac0ffa0ad18e2c0ee"
  },
  "inventory": [
   {
-   "file": "netwerk/protocol/http/nsHttpHandler.cpp",
-   "category": "spoof",
+   "file": "netwerk/protocol/http/HttpBaseChannel.cpp",
+   "category": "other",
    "feature": "accept-language-override-list",
    "prefs": [],
    "added": 3,
@@ -19,12 +21,8 @@
    "hunks": 2,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
-   "anchor": "nsHttpHandler::AddStandardRequestHeaders",
-   "notes": "Changes the Accept-Language value a page can observe on requests from a BrowsingContext with languageOverride set. A single tag prepares to itself; a list now gets q-values as intl.accept_languages does. If the prepared value is empty the header is not set (no fallback). Needs a forward declaration of the static PrepareAcceptLanguages (defined around line 2098 of this file, declared around line 748); that is two extra Mozilla lines. The 5 logic lines are at the already-hook limit.",
-   "verifier": {
-    "changed": [],
-    "why": "Restored from the diff against the tag (the record had the data of another feature)."
-   }
+   "anchor": "HttpBaseChannel::Init",
+   "notes": "Changes the Accept-Language a server reads on a request with no BrowsingContext (service worker, shared worker, service worker script, the request a closing page leaves) of a context with a language of its own in stealthfox.language.containers: the header carries it, prepared as the pages' requests are. With no entry, or a request of the system, of an expanded principal or with none, Mozilla's value stays."
   }
  ]
 }

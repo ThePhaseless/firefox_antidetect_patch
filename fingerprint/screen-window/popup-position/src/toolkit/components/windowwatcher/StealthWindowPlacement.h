@@ -48,8 +48,8 @@ struct StealthPopupFeatures {
  * It also DECLARES the popup's position (StealthDeclaredPopupPosition: the
  * markup's 4, the stagger, the clamp into the declared work area, from the
  * declared frame and the declared positions of the other browser windows) and
- * stores it on the new window's top CanonicalBrowsingContext
- * (StealthPopup). The real window's position is never read.
+ * keeps it under the id of the new window's top browsing context
+ * (gfx::StealthKeepPopup). The real window's position is never read.
  */
 void StealthPlacePopup(bool aIsCallerChrome, nsIBaseWindow* aTreeOwnerAsWin,
                        const StealthPopupFeatures& aFeatures,

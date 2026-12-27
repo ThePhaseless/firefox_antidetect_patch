@@ -3,7 +3,8 @@ is what main's series and this one give; on any other run the job decides that, 
 
 The job is read as YAML, by its keys, and fails when
   (a) it is not a plain job of the checks (an `if`, a `continue-on-error`, a call of another workflow);
-  (b) the old series is not main's, fetched before the decision and named `origin/main` in both commands (never the branch's own files);
+  (b) the old series is not main's as this run pinned it (SERIES_MAIN, the output series_main of the job core-ref: one commit for every job of the run, never the name main), fetched before the decision as
+      `+$SERIES_MAIN:refs/remotes/origin/main` and named `"$SERIES_MAIN"` in both commands (never the branch's own files);
   (c) the decision is not made first, by `range-diff --decide`, with its two lines going to $GITHUB_OUTPUT (and so to the log) through `tee`;
   (d) the fetch and the check are not ONE step that runs only when the decision says port, from a repository of its own under RUNNER_TEMP, with --check;
   (e) a step that does work runs on a run that is not a port, or the run that is not a port says nothing;
@@ -26,7 +27,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "platform" / "ci" / "src" / ".github" / "workflows" / "checks.yml"
 COPY = ROOT / ".github" / "workflows" / "checks.yml"
-DECIDE = "tools/engine.py range-diff --decide --old-series origin/main"
+DECIDE = 'tools/engine.py range-diff --decide --old-series "$SERIES_MAIN"'
 CHECK = "tools/engine.py range-diff --source"
 
 
@@ -56,7 +57,9 @@ def problems(doc):
     decide = _find(job, "range-diff --decide")
     check = _find(job, CHECK)
     if len(fetch_main) != 1 or "git fetch" not in str(steps[fetch_main[0]].get("run", "")):
-        out.append("range-diff: main's series is not fetched by one step (`git fetch ... +refs/heads/main:refs/remotes/origin/main`)")
+        out.append("range-diff: main's series is not fetched by one step (`git fetch ... \"+$SERIES_MAIN:refs/remotes/origin/main\"`)")
+    elif '"+$SERIES_MAIN:refs/remotes/origin/main"' not in str(steps[fetch_main[0]].get("run", "")):
+        out.append("range-diff: main's series is fetched by its name, not as the commit this run pinned (`\"+$SERIES_MAIN:refs/remotes/origin/main\"`)")
     # (c) the decision
     if len(decide) != 1:
         out.append("range-diff: the decision is not made by exactly one step that runs `range-diff --decide`")
@@ -71,8 +74,11 @@ def problems(doc):
         out.append("range-diff: the decision step has no id, so nothing can read its output")
     if "$GITHUB_OUTPUT" not in str(d.get("run", "")) or "tee" not in str(d.get("run", "")):
         out.append("range-diff: the decision does not go to $GITHUB_OUTPUT through tee: its steps cannot read it, or the log does not show it")
-    if "--old-series origin/main" not in str(d.get("run", "")) or "--old-series origin/main" not in str(c.get("run", "")):
-        out.append("range-diff: a command does not name `--old-series origin/main`: the old series is main's, from git, never the branch's files")
+    if '--old-series "$SERIES_MAIN"' not in str(d.get("run", "")) or '--old-series "$SERIES_MAIN"' not in str(c.get("run", "")):
+        out.append('range-diff: a command does not name `--old-series "$SERIES_MAIN"`: the old series is main\'s, from git, as this run pinned it, never the branch\'s files or the name main')
+    for step in (steps[fetch_main[0]], d, c):
+        if (step.get("env") or {}).get("SERIES_MAIN") != "${{ needs.core-ref.outputs.series_main }}":
+            out.append("range-diff: step %r does not read SERIES_MAIN from `needs.core-ref.outputs.series_main`: the commit of main is pinned once per run" % step.get("name"))
     # (d) the check: one step, only on a port, --fetch and --check, a repository of its own
     run = str(c.get("run", ""))
     for flag in ("--fetch", "--check"):
@@ -201,13 +207,13 @@ def test_a_run_that_is_not_a_port_and_says_nothing_is_red():
 def test_the_old_series_from_the_branch_is_red():
     def branch(j, d):
         for s in j["steps"]:
-            s["run"] = str(s.get("run", "")).replace("--old-series origin/main", "--old-series HEAD")
+            s["run"] = str(s.get("run", "")).replace('--old-series "$SERIES_MAIN"', "--old-series HEAD")
     assert any("the old series is main's, from git" in p for p in _change(branch))
 
 
 def test_a_decision_that_is_not_in_the_log_or_not_readable_is_red():
     def silent(j, d):
-        next(s for s in j["steps"] if "range-diff --decide" in str(s.get("run", "")))["run"] = "python tools/engine.py range-diff --decide --old-series origin/main"
+        next(s for s in j["steps"] if "range-diff --decide" in str(s.get("run", "")))["run"] = 'python tools/engine.py range-diff --decide --old-series "$SERIES_MAIN"'
     assert any("through tee" in p for p in _change(silent))
 
     def anonymous(j, d):
@@ -245,3 +251,20 @@ def test_a_workflow_without_the_job_is_red():
     doc = _doc()
     del doc["jobs"]["range-diff"]
     assert problems(doc) == ["checks.yml has no job range-diff"]
+
+
+def test_the_old_series_read_by_the_name_main_and_a_fetch_of_the_branch_are_red():
+    def named(j, d):
+        for s in j["steps"]:
+            s["run"] = str(s.get("run", "")).replace('--old-series "$SERIES_MAIN"', "--old-series origin/main")
+    assert any("the old series is main's, from git, as this run pinned it" in p for p in _change(named))
+
+    def branch_fetch(j, d):
+        for s in j["steps"]:
+            s["run"] = str(s.get("run", "")).replace('"+$SERIES_MAIN:refs/remotes/origin/main"', "+refs/heads/main:refs/remotes/origin/main")
+    assert any("fetched by its name" in p for p in _change(branch_fetch))
+
+    def unpinned(j, d):
+        for s in j["steps"]:
+            (s.get("env") or {}).pop("SERIES_MAIN", None)
+    assert any("does not read SERIES_MAIN from `needs.core-ref.outputs.series_main`" in p for p in _change(unpinned))

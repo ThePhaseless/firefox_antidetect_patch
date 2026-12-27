@@ -1,0 +1,26 @@
+{
+ "modified": [
+  "netwerk/protocol/http/TlsHandshaker.cpp"
+ ],
+ "added": {},
+ "sha256": {},
+ "inventory": [
+  {
+   "file": "netwerk/protocol/http/TlsHandshaker.cpp",
+   "category": "backport",
+   "feature": "tls-handshake-done-priority",
+   "prefs": [],
+   "added": 14,
+   "removed": 2,
+   "hunks": 2,
+   "inline_logic_lines": 0,
+   "hookable": "hard",
+   "anchor": "TlsHandshaker::HandshakeDone, the dispatch of the completion",
+   "notes": "Mozilla bug 2096698 (mozilla-central e5b9ba5e761a, 2026-11-26), carried as its diff before the tag has it: the completion of the TLS handshake is dispatched with the priority of the connection, so it is not starved by the forced reads. Not ours: no budget; BACKPORT.json of its folder binds it to the commit.",
+   "verifier": {
+    "changed": [],
+    "why": "The diff of the commit as it is, 2026-12-13."
+   }
+  }
+ ]
+}

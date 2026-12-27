@@ -24,7 +24,6 @@
 #include "mozilla/Assertions.h"
 #include "mozilla/Atomics.h"
 #include "mozilla/Preferences.h"
-#include "mozilla/RecursiveMutex.h"
 #include "nsTArray.h"
 #include "nsThreadUtils.h"
 
@@ -35,19 +34,10 @@
 // The member is a StealthDesignFont (StealthDesignFontAccess.h): it releases
 // the font when the shaper dies.
 hb_font_t* StealthDesignFontAccess::GetFont(const gfxHarfBuzzShaper& aShaper) {
-  // Under mMutex, like EVERY other mutable state of this class.
-  //
-  // The header says it plainly two members further down: the shaper "is shared
-  // across threads via the global gfxFontCache", and that is why the mutex
-  // exists. mDesignFont was the only mutable member that did not respect that
-  // contract - a bare check-then-assign. Two threads could see it null
-  // together, both build a font and both take a reference to the face: one
-  // wins the assignment, the other is left with a pointer that nobody will
-  // destroy and that it is already using. The destructor frees only one.
-  //
-  // It is recursive on purpose, so taking it here is safe even when the caller
-  // already holds it.
-  mozilla::RecursiveMutexAutoLock lock(aShaper.mMutex);
+  // NOT under mMutex: this runs under gfxFont::mLock too (glyph metrics), and
+  // Mozilla takes gfxFont::mLock while it holds mMutex (ShapeText ->
+  // GetGlyphHAdvance -> GetGlyphWidth), so mMutex here would close a cycle.
+  // Two threads may both build a font; Publish keeps one.
 
   // A second hb_font on the same face, used for nothing but design-space
   // metrics, and deliberately NOT the shaping font: that one carries our own
@@ -122,8 +112,7 @@ hb_font_t* StealthDesignFontAccess::GetFont(const gfxHarfBuzzShaper& aShaper) {
     hb_font_set_variations(
         font, reinterpret_cast<hb_variation_t*>(vars.Elements()), vars.Length());
   }
-  aShaper.mDesignFont.Adopt(font);
-  return font;
+  return aShaper.mDesignFont.Publish(font);
 }
 
 // STEALTH: glyph metrics in DESIGN space, in FONT UNITS, read from the font's

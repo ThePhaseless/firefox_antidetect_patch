@@ -10,8 +10,8 @@
   "toolkit/mozapps/update/StealthUpdate.sys.mjs": "100644"
  },
  "sha256": {
-  "juggler/tests/updater_refuses_what_follows_the_check.test.mjs": "5d65082127c3cbc549939ebbbd3c3374e4b9437a30a33a5f616896f3d1261b5a",
-  "toolkit/mozapps/update/StealthUpdate.sys.mjs": "4c81ae0bb8b2f44d9016b1a60d643c5a09edd6544e86e1e82234373c64e2f7b1"
+  "juggler/tests/updater_refuses_what_follows_the_check.test.mjs": "e452e941982538bf5e3e82581ca412119453d30436a2f0357ca28031d748947d",
+  "toolkit/mozapps/update/StealthUpdate.sys.mjs": "96589ebd684db972b81708858f54853187369ba4feb4a30a0ce4b89828d2e80c"
  },
  "inventory": [
   {
@@ -60,7 +60,7 @@
    "category": "stillborn",
    "feature": "updater-refuses",
    "prefs": [],
-   "added": 5,
+   "added": 4,
    "removed": 1,
    "hunks": 3,
    "inline_logic_lines": 0,

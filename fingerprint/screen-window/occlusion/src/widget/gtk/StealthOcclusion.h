@@ -5,6 +5,8 @@
 #ifndef widget_gtk_StealthOcclusion_h
 #define widget_gtk_StealthOcclusion_h
 
+#include <gdk/gdk.h>
+
 #include "mozilla/StaticPrefs_zoom.h"
 
 // Occlusion tracking on GTK/Linux (feature occlusion-tracking, B149).
@@ -15,14 +17,17 @@
 // occlusion tracking off. Measured on Xvfb: a second session's window made the
 // first one's page `hidden` 4 times in 4 without it.
 //
-// nsWindow::OnVisibilityNotifyEvent wraps the condition of Mozilla's ternary
-// (`aState == GDK_VISIBILITY_FULLY_OBSCURED`) in this function. The
-// notification itself is still sent (NotifyOcclusionState(UNKNOWN) when this
-// answers false), as before; a guard that returned early would skip it. The
-// pref is read only when the window is fully obscured.
-inline bool StealthOcclusionTracked(bool aObscured) {
-  return aObscured &&
-         mozilla::StaticPrefs::zoom_stealth_widget_occlusion_tracking_enabled();
+// nsWindow::OnVisibilityNotifyEvent passes the state GTK reports through this
+// function before Mozilla reads it: fully obscured reads as unobscured. The
+// notification itself is still sent (NotifyOcclusionState(UNKNOWN)), as for any
+// window that is not covered. The pref is read only when the window is fully
+// obscured.
+inline GdkVisibilityState StealthOcclusionState(GdkVisibilityState aState) {
+  if (aState == GDK_VISIBILITY_FULLY_OBSCURED &&
+      !mozilla::StaticPrefs::zoom_stealth_widget_occlusion_tracking_enabled()) {
+    return GDK_VISIBILITY_UNOBSCURED;
+  }
+  return aState;
 }
 
 #endif  // widget_gtk_StealthOcclusion_h

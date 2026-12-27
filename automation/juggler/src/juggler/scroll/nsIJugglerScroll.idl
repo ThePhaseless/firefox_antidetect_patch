@@ -1,0 +1,26 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include "nsISupports.idl"
+
+webidl Element;
+
+/**
+ * Content process, main thread. Chrome only.
+ */
+[scriptable, uuid(3e9b2c57-0d14-4a86-9f62-b8a5c4d1e703)]
+interface nsIJugglerScroll : nsISupports
+{
+  /**
+   * Scrolls, instantly, every box that hides part of aElement or of a rect of it: the scroll containers that are its containing
+   * blocks (overflow auto, scroll and hidden alike), the viewport of its document and the frames above, in this process or another.
+   * What is already in full view does not move; what moves is centred. This is WhereToScroll::Center with
+   * WhenToScroll::IfNotFullyVisible of PresShell::ScrollFrameIntoView.
+   *
+   * With aHasRect, what has to be in view is the rect aX, aY, aWidth, aHeight, in CSS px of the client coordinates of the element's
+   * document (those of getBoundingClientRect): a point is a rect of size 0. Without it, the whole element and its scroll margin.
+   */
+  void scrollIntoViewIfNeeded(in Element aElement, in boolean aHasRect, in double aX, in double aY, in double aWidth,
+                              in double aHeight);
+};

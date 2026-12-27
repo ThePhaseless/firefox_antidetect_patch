@@ -7,7 +7,9 @@
 // travels from the TRR request to the proxy lookup, and the proxy filter of the
 // session sees it on the stand-in channel.
 
+#include "CommonSocketControl.h"
 #include "StealthTRRRequest.h"
+#include "TLSTransportLayer.h"
 #include "TRRLoadInfo.h"
 #include "gtest/gtest.h"
 #include "mozilla/BasePrincipal.h"
@@ -16,6 +18,7 @@
 #include "mozilla/Preferences.h"
 #include "mozilla/RefPtr.h"
 #include "mozilla/SpinEventLoopUntil.h"
+#include "mozilla/SyncRunnable.h"
 #include "mozilla/net/ProxyConfigLookup.h"
 #include "mozilla/net/StealthTRRContext.h"
 #include "nsCOMPtr.h"
@@ -28,13 +31,16 @@
 #include "nsIProtocolProxyService.h"
 #include "nsIParentalControlsService.h"
 #include "nsIPrincipal.h"
+#include "nsIProtocolProxyCallback.h"
 #include "nsIProxyInfo.h"
 #include "nsISocketTransport.h"
 #include "nsISocketTransportService.h"
+#include "nsITLSSocketControl.h"
 #include "nsNetUtil.h"
 #include "nsServiceManagerUtils.h"
 #include "nsString.h"
 #include "nsTArray.h"
+#include "nsThreadUtils.h"
 
 namespace mozilla::net {
 
@@ -623,7 +629,7 @@ TEST(TestStealthTRRContext, ParentalControlsServiceReportsEverythingOff)
 
 namespace {
 
-// The value of network.trr.stealth.contexts for the length of a test, put back as it was.
+// The value of network.trr.stealth.roads for the length of a test, put back as it was.
 class ContextsPrefScope {
  public:
   explicit ContextsPrefScope(const nsACString& aValue) {
@@ -639,7 +645,7 @@ class ContextsPrefScope {
   }
 
  private:
-  static constexpr const char* kPref = "network.trr.stealth.contexts";
+  static constexpr const char* kPref = "network.trr.stealth.roads";
   nsAutoCString mOld;
   bool mHad = false;
 };
@@ -731,7 +737,7 @@ TEST(TestStealthTRRContext, AFailedLookupOfADoHHttpChannelClosesItsCacheEntryAnd
 
 TEST(TestStealthTRRContext, AFailedLookupOfAnOrdinaryChannelKeepsUpstreamUnlessItsContextHasAProxy)
 {
-  ContextsPrefScope list("7"_ns);
+  ContextsPrefScope list("7=socks5,name,address,v4,v6:2001:db8::1"_ns);
   FakeHttpChannel plain;  // the default context, not in the list
   EXPECT_EQ(StealthChannelProxyLookup(&plain, NS_ERROR_FAILURE), NS_ERROR_FAILURE);
   EXPECT_EQ(plain.mAborted, 0);
@@ -773,7 +779,7 @@ TEST(TestStealthTRRContext, ADirectAnswerEndsADoHHttpChannelAndNotAPageChannel)
 
 TEST(TestStealthTRRContext, AFailedAnswerEndsAPageChannelOfAContextWithAProxy)
 {
-  ContextsPrefScope list("7"_ns);
+  ContextsPrefScope list("7=socks5,name,address,v4,v6:2001:db8::1"_ns);
   FakeHttpChannel page;
   ASSERT_EQ(StealthApplyTRRContext(page.mLoadInfo, ContextOf(7)), NS_OK);
   EXPECT_TRUE(StealthChannelOnProxyAnswer(&page, NS_ERROR_FAILURE, nullptr));
@@ -877,6 +883,69 @@ TEST(TestStealthTRRContext, TheContextOfAChannelIsTheContextOfItsLoadInfo)
   Maybe<OriginAttributes> context = StealthTRRContextOf(channel);
   ASSERT_TRUE(context.isSome());
   EXPECT_EQ(context->mUserContextId, 7u);
+}
+
+// TLSTransportLayer::Init, the TLS of a connection inside a tunnel: the security layer it makes holds the context of the
+// transport under it, which is what keys its session resumption and its certificate overrides.
+TEST(TestStealthTRRContext, TheTlsLayerOfATunnelIsBornInTheContextOfItsTransport)
+{
+  net_EnsurePSMInit();
+  nsCOMPtr<nsISocketTransportService> service =
+      do_GetService("@mozilla.org/network/socket-transport-service;1");
+  nsCOMPtr<nsIEventTarget> socketThread = do_QueryInterface(service);
+  ASSERT_TRUE(socketThread);
+  bool born = false;
+  uint32_t context = 0;
+  SyncRunnable::DispatchToThread(
+      socketThread, NS_NewRunnableFunction("TlsLayerOfATunnel", [&]() {
+        nsCOMPtr<nsISocketTransport> transport;
+        if (NS_FAILED(service->CreateTransport(
+                nsTArray<nsCString>(), "a.test"_ns, 443, nullptr, nullptr,
+                getter_AddRefs(transport)))) {
+          return;
+        }
+        OriginAttributes attrs;
+        attrs.mUserContextId = 7;
+        (void)transport->SetOriginAttributes(attrs);
+        RefPtr<TLSTransportLayer> layer =
+            new TLSTransportLayer(transport, nullptr, nullptr, nullptr);
+        if (!layer->Init("a.test", 443)) {
+          return;
+        }
+        nsCOMPtr<nsITLSSocketControl> control;
+        layer->GetTlsSocketControl(getter_AddRefs(control));
+        if (!control) {
+          return;
+        }
+        born = true;
+        context = static_cast<CommonSocketControl*>(control.get())
+                      ->GetOriginAttributes()
+                      .mUserContextId;
+      }));
+  ASSERT_TRUE(born) << "the premise: the layer made its TLS socket";
+  EXPECT_EQ(context, 7u);
+}
+
+// nsHttpChannel::OnProxyAvailable itself, on a channel of Mozilla: the lookup of a proxy that failed for a context with
+// a proxy ends the channel, instead of the DIRECT connection upstream goes on with.
+TEST(TestStealthTRRContext, TheHttpChannelOfAContextWithAProxyEndsOnAFailedProxyAnswer)
+{
+  ContextsPrefScope list("0=socks5,name,address,v4"_ns);
+  nsCOMPtr<nsIURI> uri;
+  ASSERT_EQ(NS_NewURI(getter_AddRefs(uri), "https://origin.test/"_ns), NS_OK);
+  nsCOMPtr<nsIChannel> channel;
+  ASSERT_EQ(NS_NewChannel(getter_AddRefs(channel), uri,
+                          nsContentUtils::GetSystemPrincipal(),
+                          nsILoadInfo::SEC_ALLOW_CROSS_ORIGIN_SEC_CONTEXT_IS_NULL,
+                          nsIContentPolicy::TYPE_OTHER),
+            NS_OK);
+  nsCOMPtr<nsIProtocolProxyCallback> answered = do_QueryInterface(channel);
+  ASSERT_TRUE(answered);
+  answered->OnProxyAvailable(nullptr, channel, nullptr, NS_ERROR_FAILURE);
+  nsresult status = NS_OK;
+  channel->GetStatus(&status);
+  EXPECT_EQ(status, NS_ERROR_PROXY_CONNECTION_REFUSED);
+  NS_ProcessPendingEvents(nullptr);
 }
 
 }  // namespace mozilla::net

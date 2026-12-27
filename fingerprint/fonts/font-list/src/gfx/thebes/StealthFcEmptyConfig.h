@@ -30,43 +30,24 @@ typedef struct _FcConfig FcConfig;
 // Never null: when fontconfig cannot create or install it, the process stops
 // (MOZ_RELEASE_ASSERT) rather than fall back to the host's configuration.
 //
-// Called at the top of nsLookAndFeel's constructor, before its FcInit(), and at
-// the start of gfxFcPlatformFontList's constructor, whichever runs first.
+// Called at the start of gfxFcPlatformFontList's constructor, and by
+// StealthFcEmptyConfigForGtk below, whichever runs first.
 FcConfig* StealthFcEmptyConfig();
 
-// The password character (Linux).
+// The same configuration for a process that runs GTK: it holds one application
+// font, the regular face of the declared interface font (Segoe UI, a bundle
+// file in <GRE>/fonts). GTK needs one: with no font at all, Pango 1.48 (RHEL 9)
+// crashes in pango_shape_with_flags when nsLookAndFeel creates its widgets.
+// One file and not the directory, whose scan costs startup time. The font is
+// added only when the configuration holds no application font, so once. If the
+// file cannot be added, a line goes to the log and the configuration stays
+// empty: never the host's fonts.
 //
-// A page reads the width of a password field, and the width is the width of its
-// mask character. Windows masks with U+25CF, a constant of its code. GTK does
-// not have one: nsLookAndFeel asks a GtkEntry for "invisible-char", which GTK
-// sets to the first of U+25CF, U+2022, U+2731 and '*' that the entry's Pango
-// font covers. On the empty configuration above Pango has no font, so GTK
-// answers '*' and the field is 249 px wide where Windows' is 387 (40 characters,
-// Arial 16px). The answer therefore does not come from GTK: it is Windows'
-// constant, given before Mozilla's function reads the entry.
+// The page's font list does not read it: StealthPopulateSharedList fills the
+// list from the manifest and returns before fontconfig is read.
 //
-// widget/windows/nsLookAndFeel.cpp:870-873, GetPasswordCharacterImpl:
-// `return UNICODE_BLACK_CIRCLE_CHAR;` with UNICODE_BLACK_CIRCLE_CHAR 0x25cf.
-inline constexpr char16_t kStealthWindowsPasswordCharacter = 0x25CF;
-
-// What a password field is masked with, from plain values: in bundle-only mode
-// (the font list is the bundle's and the configuration above is the empty one)
-// Windows' constant whatever aOtherCharacter is; otherwise aOtherCharacter, the
-// answer of stock Firefox.
-char16_t StealthPasswordCharacterCore(bool aBundleOnly,
-                                      char16_t aOtherCharacter);
-
-// True when the process answers Windows' constant: always, in this build.
-// gfxPlatformFontList::mStealthBundleOnly is a constant true that nothing
-// mutates, and the empty configuration is installed unconditionally; the font
-// list itself is not asked, because asking initializes it and the look and feel
-// is asked before it.
-bool StealthAnswersPasswordCharacter();
-
-// The answer of GetPasswordCharacterImpl, both the GTK one and the headless
-// one: StealthPasswordCharacterCore for this build. aHeldCharacter is what
-// Mozilla's look and feel holds (GTK's "invisible-char", which is 0 until the
-// theme is first read, or the headless bullet); it is never answered.
-char16_t StealthPasswordCharacter(char16_t aHeldCharacter);
+// Called at the top of nsLookAndFeel's constructor, before its FcInit(). A
+// content process has no nsLookAndFeel (it gets RemoteLookAndFeel).
+FcConfig* StealthFcEmptyConfigForGtk();
 
 #endif  // GFX_STEALTHFCEMPTYCONFIG_H

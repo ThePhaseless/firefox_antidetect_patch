@@ -4,7 +4,7 @@ The checks are ONE reusable workflow, checks.yml (written in the source reposito
 run no check of their own:
 
     series.yml    pull_request and push to main
-    release.yml   every candidate (a push to main, the weekly run, a dispatch from a latitude/* branch) and every release; the build node needs it
+    release.yml   every candidate (a push to main, the weekly run, a dispatch from a latitude/* branch) and every release; the jobs that resolve the packages of the build need it, and the build needs them
 
 so a check is never first run on main: births.py ran first on the release pull request of firefox-69 and was red there.
 
@@ -12,7 +12,7 @@ This file reads the three workflows and fails when
   (a) series.yml or release.yml runs a check itself (any command of checks.yml, or a test script, pytest or `node --test`, in any step);
   (b) series.yml does not call checks.yml on a pull request and on a push to main, or release.yml does not call it for every candidate with no `if`
       but the one that leaves out a run of kind red-on-old (RED_ON_OLD_ONLY),
-      or the node does not wait for it, or a job of checks.yml can be skipped;
+      or a job that the build needs first (the py-deps jobs) does not wait for it, or the build does not wait for them, or a job of checks.yml can be skipped;
   (c) checks.yml lacks a job, or a command, of the checks series.yml and release.yml's plan and checks jobs ran before it existed.
 
     python -m pytest tools/tests
@@ -34,7 +34,16 @@ RED_ON_OLD_ONLY = "needs.plan.outputs.kind != 'red-on-old'"
 # The one workflow a job of checks.yml may call: the resolver of its Python packages (ci-03).
 PY_DEPS = "./.github/workflows/py-deps.yml"
 
+# The known defects of the series (decision ci-14): the job `open-defects` of checks.yml, and, the one exception of ci-07, the same step in the plan of
+# release.yml, which reads them before any build (tools/tests/test_open_defects.py compares the two steps whole).
+OPEN_DEFECTS = "tools/open_defects.py --file"
+ALSO_IN_A_CALLER = {("release.yml", "plan", OPEN_DEFECTS)}
+
 CHECK_COMMANDS = {
+    # port-09: the port to the next release, run dry
+    "port-dry": ["tools/engine.py port-dry"],
+    # ci-14: a release is refused while a known defect is open
+    "open-defects": [OPEN_DEFECTS],
     # series.yml's `rules`
     "rules": ["pytest -q tools/tests", "tools/engine.py check"],
     # series.yml's `rebuilds`: the tree the series makes is the declared one (the CI form of `engine.py verify`: materialize stops on another tree),
@@ -58,10 +67,18 @@ CHECK_COMMANDS = {
              "scripts/ci/test_stealth_download_watchdog.py", "scripts/ci/test_objects_first.py", "scripts/ci/test_stealth_build_tools.py",
              "scripts/check_release_naming.py", "scripts/check_upstream_source.py --online", "build/stealth_check_sources.py",
              "build/stealth_check_build_files.py", "node --test", "juggler/tests/*.test.mjs", "scripts/ci/gate_legs.py --required",
+             "scripts/ci/juggler_union.py --series", "scripts/ci/test_juggler_union.py",
              "scripts/validate_release.py --selftest", "scripts/test_make_seal.py", "scripts/test_check_upstream_source.py",
              "scripts/test_toolchain_parity.py", "scripts/test_upstream_toolchain.py", "scripts/test_memory_watch.py", "scripts/test_cpu_watch.py",
              "scripts/test_workflow_cache_rules.py"],
+    # the floors of the plan's own tests are held to main's (floors_judge.py): main's own test_ci.py titles are written beside `tree`, and the judge runs after both
+    "main-titles": ['engine.py materialize --into "$RUNNER_TEMP/tree-main"', '--titles "$RUNNER_TEMP/main-titles-out/main-titles.json"'],
+    "floors": ["floors_judge.py check"],
 }
+# The jobs of release.yml that come first before the build, and that the build waits for: the packages of the build, resolved on GitHub's runners. They start beside the checks.
+BEFORE_THE_BUILD = ("py-deps-build-core", "py-deps-build-mach", "py-deps-build-lavapipe")
+# What publishes or judges a run waits for the checks GREEN, whatever the build did: the build runs beside them.
+WAITS_FOR_THE_CHECKS = ("gate", "hook-tests-judge", "hook-tests-judge-reuse", "publish")
 # What series.yml and release.yml may run themselves: `materialize --into .` is the plan's (it needs the tree to plan), the guard is the release's.
 NOT_CHECKS = {"engine.py materialize --into ."}
 # A check by its shape: a test script, pytest, `node --test`. In the two callers it is a check first run in the wrong place.
@@ -82,6 +99,30 @@ def _runs(job):
     return "\n".join(str(s.get("run", "")) for s in job.get("steps") or [])
 
 
+# The command of the WHOLE suite of the series' tools is read by what it runs, not by how it is spelled. Only the arguments listed here may stand
+# beside the folder, because any other may pick, drop or skip tests; a comment is not a command.
+WHOLE_SUITE = "pytest -q tools/tests"
+ALLOWED = re.compile(r"-q|-rs|-n (\d+|auto)|-p no:cacheprovider|tools/tests")
+
+
+def _has(command, text):
+    if command != WHOLE_SUITE:
+        return command in text
+    for line in text.replace("\\\n", " ").splitlines():
+        words = line.split("#")[0].split()
+        if "pytest" in words:
+            args = words[words.index("pytest") + 1:]
+            joined = []
+            for word in args:
+                if joined and joined[-1] in ("-n", "-p"):
+                    joined[-1] += " " + word
+                else:
+                    joined.append(word)
+            if "tools/tests" in joined and all(ALLOWED.fullmatch(word) for word in joined):
+                return True
+    return False
+
+
 def problems(series, release, checks):
     """What is wrong with the three workflows (parsed documents), as a list of sentences; [] when every check runs in both rounds."""
     out = []
@@ -91,15 +132,16 @@ def problems(series, release, checks):
     for name, doc in (("series.yml", series), ("release.yml", release)):
         for job_name, job in doc["jobs"].items():
             text = _runs(job)
-            for command in sorted(c for c in check_commands if c in text):
+            own = sorted(c for c in check_commands if _has(c, text) and (name, job_name, c) not in ALSO_IN_A_CALLER)
+            for command in own:
                 out.append("%s: job %s runs %r itself: a check goes in checks.yml, called by both rounds" % (name, job_name, command))
             for hit in SHAPE.findall(text):
-                if not any(c in text for c in check_commands):
+                if not own:
                     out.append("%s: job %s runs %r, a check by its shape: it goes in checks.yml" % (name, job_name, hit.strip().lstrip("/")))
     if set(series["jobs"]) != {"checks", "gate"}:
         out.append("series.yml has the jobs %s; it is the call of checks.yml and the gate, nothing else" % sorted(series["jobs"]))
 
-    # (b) series.yml calls it on the pull request and on a push to main; release.yml for every candidate; the node waits; nothing inside is skipped
+    # (b) series.yml calls it on the pull request and on a push to main; release.yml for every candidate; the build starts beside it and what publishes or judges waits for it; nothing inside is skipped
     events = _events(series)
     if "pull_request" not in events:
         out.append("series.yml does not run on pull_request")
@@ -119,10 +161,14 @@ def problems(series, release, checks):
         out.append("release.yml: the job `checks` is not a call of %s" % CALL)
     if "if" in call and call["if"] != RED_ON_OLD_ONLY:
         out.append("release.yml: the call of checks.yml has an `if` (%r): a candidate it skips is first checked on main" % call["if"])
-    if "checks" not in (release["jobs"].get("node") or {}).get("needs", []):
-        out.append("release.yml: the node does not wait for `checks`: a server would be rented before the checks are green")
-    if "node" not in (release["jobs"].get("build") or {}).get("needs", []):
-        out.append("release.yml: the build does not wait for the node")
+    for first in BEFORE_THE_BUILD:
+        if "checks" in (release["jobs"].get(first) or {}).get("needs", []):
+            out.append("release.yml: %s waits for `checks`: the build starts beside the checks, not after them" % first)
+    for last in WAITS_FOR_THE_CHECKS:
+        if "checks" not in (release["jobs"].get(last) or {}).get("needs", []):
+            out.append("release.yml: %s does not wait for `checks`: it would publish or judge a run whose checks are not green" % last)
+    if not set(BEFORE_THE_BUILD) <= set((release["jobs"].get("build") or {}).get("needs", [])):
+        out.append("release.yml: the build does not wait for %s" % ", ".join(BEFORE_THE_BUILD))
     if set(_events(checks)) != {"workflow_call"}:
         out.append("checks.yml runs on %s; it is called, never started" % sorted(_events(checks)))
     for job_name, job in checks["jobs"].items():
@@ -138,7 +184,7 @@ def problems(series, release, checks):
     for job_name, commands in CHECK_COMMANDS.items():
         text = _runs(checks["jobs"].get(job_name) or {})
         for command in commands:
-            if command not in text:
+            if not _has(command, text):
                 out.append("checks.yml, job %s: the command %r is missing" % (job_name, command))
     return out
 
@@ -151,6 +197,17 @@ def _real():
 def test_every_check_runs_in_the_round_before_the_merge_and_in_the_candidate():
     series, release, checks = _real()
     assert problems(series, release, checks) == []
+
+
+def test_the_whole_suite_is_recognised_with_options_and_nothing_less_is():
+    for run in ("python -m pytest -q tools/tests", "python -m pytest -q -n 4 tools/tests", "pytest -rs tools/tests -n 4"):
+        assert _has(WHOLE_SUITE, run), run
+    for run in ("", "python -m pytest -q tools/tests/test_churn.py", "python -m pytest -q -k churn tools/tests",
+                "python -m pytest -q --deselect=tools/tests/test_churn.py tools/tests", "python -m pytest -q --ignore tools/x tools/tests",
+                "python -m pytest -qk x tools/tests", "python -m pytest -q --sw tools/tests", "python -m pytest --setup-only tools/tests",
+                "python -m pytest -c other.ini tools/tests", "python -m pytest tools/tests/test_churn.py  # tools/tests",
+                "# python -m pytest -q tools/tests"):
+        assert not _has(WHOLE_SUITE, run), run
 
 
 def test_the_candidate_s_plan_and_checks_jobs_hold_no_test_script():
@@ -180,8 +237,15 @@ def test_a_call_that_skips_a_candidate_is_red():
     release["jobs"]["checks"]["if"] = "github.event_name == 'pull_request'"
     assert any("a candidate it skips is first checked on main" in p for p in problems(series, release, checks))
     series, release, checks = _real()
-    release["jobs"]["node"]["needs"] = ["plan"]
-    assert any("the node does not wait for `checks`" in p for p in problems(series, release, checks))
+    release["jobs"]["py-deps-build-core"]["needs"] = ["plan", "checks", "still-head"]
+    assert any("py-deps-build-core waits for `checks`" in p for p in problems(series, release, checks))
+    for last in WAITS_FOR_THE_CHECKS:
+        series, release, checks = _real()
+        release["jobs"][last]["needs"] = [n for n in release["jobs"][last]["needs"] if n != "checks"]
+        assert any("%s does not wait for `checks`" % last in p for p in problems(series, release, checks)), last
+    series, release, checks = _real()
+    release["jobs"]["build"]["needs"] = ["plan", "py-deps-build-core"]
+    assert any("the build does not wait for" in p for p in problems(series, release, checks))
     series, release, checks = _real()
     checks["jobs"]["rebuilds"]["if"] = "github.event_name == 'pull_request'"
     assert any("the job rebuilds can be skipped" in p for p in problems(series, release, checks))
@@ -229,6 +293,17 @@ def test_a_regressions_prove_leg_dropped_or_emptied_is_red():
         assert any("checks.yml, job %s: the command '\"$checker\" prove --registry" % leg in p for p in problems(series, release, checks)), leg
 
 
+def test_the_known_defects_are_read_by_the_checks_and_in_a_caller_only_by_the_plan_of_release_yml():
+    series, release, checks = _real()
+    del checks["jobs"]["open-defects"]
+    assert any("checks.yml, job open-defects: the command %r is missing" % OPEN_DEFECTS in p for p in problems(series, release, checks))
+    step = {"run": "python3 tools/open_defects.py --file tools/open-defects.json --kind candidate"}
+    for caller, job in (("series.yml", "gate"), ("release.yml", "checks"), ("release.yml", "gate")):
+        series, release, checks = _real()
+        (series if caller == "series.yml" else release)["jobs"][job].setdefault("steps", []).append(step)
+        assert any("%s: job %s runs %r itself" % (caller, job, OPEN_DEFECTS) in p for p in problems(series, release, checks)), (caller, job)
+
+
 def test_the_workflows_as_they_were_before_checks_yml_are_red():
     """series.yml with its own jobs and release.yml with its plan and checks jobs: the shapes this decision replaced."""
     series, release, checks = _real()
@@ -244,7 +319,7 @@ def test_the_workflows_as_they_were_before_checks_yml_are_red():
     old_release = {"on": release["on"] if "on" in release else release[True],
                    "jobs": {"plan": {"steps": [{"run": "python3 scripts/test_release_plan.py"}]},
                             "checks": {"steps": [{"run": "python3 scripts/check_release_naming.py"}, {"run": "node --test juggler/tests/*.test.mjs"}]},
-                            "node": {"needs": ["plan", "checks"]}, "build": {"needs": ["plan", "node"]}}}
+                            "py-deps-build-core": {"needs": ["plan", "checks"]}, "build": {"needs": ["plan", "py-deps-build-core"]}}}
     found = problems(series, old_release, checks)
     assert any("release.yml: job checks runs 'scripts/check_release_naming.py' itself" in p for p in found)
     assert any("release.yml: the job `checks` is not a call" in p for p in found)

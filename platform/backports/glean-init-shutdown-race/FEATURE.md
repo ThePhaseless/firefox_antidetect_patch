@@ -31,3 +31,9 @@ revision and the folder is taken out. Which Firefox release that is, is not know
 - `third_party/rust/glean-core/src/dispatcher/global.rs` (flush_init, hard): upstream code, `flush_init` takes the final task.
 - `third_party/rust/glean-core/src/dispatcher/mod.rs` (DispatchGuard::flush_init and the test module, hard): upstream code, the final task is queued behind the pre-init tasks; the unit test of the pull request.
 - `third_party/rust/glean-core/src/lib.rs` (initialize_inner after the pre-init flush, hard): upstream code, the overflow metric and the health ping are recorded in the final task.
+
+## Shape
+
+chosen: hooks=0 files=4 removed=40 conflicts=0; the same fixes written as calls to code of ours in glean-core: hooks=4 files=4 removed=0 conflicts=0; why the upstream commits are taken as they are and leave when the vendored glean of a tag has them, while code of ours would have to be compared with them at every update of the crate.
+
+The numbers of the other shape are an estimate: one call for each of the files the commits change. At a port the folder is removed if the vendored crate has the commits; if not, they are applied again and the checksums of the crate are written again.

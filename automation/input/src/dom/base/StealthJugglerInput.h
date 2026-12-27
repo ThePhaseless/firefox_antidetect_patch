@@ -7,29 +7,52 @@
 #define StealthJugglerInput_h
 
 // Members of nsDOMWindowUtils for the Juggler protocol: a mouse event with an
-// event id, and a drag event. They are member definitions because they need
-// the protected GetWidget and GetPresShell. This header is included by
-// dom/base/nsDOMWindowUtils.cpp and by nothing else; a second includer would
-// define the members twice and fail to link.
+// event id, a drag event, a wheel event, and the birth of a key event. They are
+// member definitions because they need the protected GetWidget and
+// GetPresShell. This header is included by dom/base/nsDOMWindowUtils.cpp and by
+// nothing else; a second includer would define the members twice and fail to
+// link.
+//
+// THE POINT IS BORN HERE, NOT IN THE CALLER. Each door takes the point of the
+// page, in CSS pixels of the chrome relative to the <browser> (the page's CSS
+// pixels times the zoom), and the <browser> itself; it makes the point of the
+// widget of the window (StealthJugglerWidgetPoint) in the call that sends the
+// event, from the matrix the parent will use to hand the event to the child
+// (BrowserParent::TransformChildToParent, whose inverse is
+// TransformParentToChild). A caller that computed the point of the window from
+// the layout of the chrome would read it at another instant than the parent's
+// matrix, which follows the last paint: while the <browser> moves in the
+// chrome (a notification bar slides in above it) the two differ, and the page
+// receives a point other than the one asked for.
 
 #include "StealthChromeOffset.h"
+#include "StealthClickCount.h"
 #include "StealthDeclarationGate.h"
 #include "StealthDragGesture.h"
+#include "StealthInputEventBirth.h"
+#include "StealthJugglerEventId.h"
+#include "StealthJugglerPoint.h"
 #include "StealthJugglerRollup.h"
+#include "StealthLastMouseMove.h"
 #include "Units.h"
 #include "mozilla/EventForwards.h"
 #include "mozilla/Logging.h"
+#include "mozilla/Maybe.h"
 #include "mozilla/MouseEvents.h"
 #include "mozilla/PresShell.h"
 #include "mozilla/RefPtr.h"
 #include "mozilla/Result.h"
+#include "mozilla/TimeStamp.h"
+#include "mozilla/ViewportUtils.h"
 #include "mozilla/dom/BindingDeclarations.h"
+#include "mozilla/dom/BrowserParent.h"
 #include "mozilla/dom/Element.h"
 #include "mozilla/dom/FunctionBinding.h"
 #include "mozilla/dom/MouseEventBinding.h"
 #include "mozilla/dom/WindowBinding.h"
 #include "mozilla/widget/InitData.h"
 #include "mozilla/widget/nsAutoRollup.h"
+#include "nsAtom.h"
 #include "nsCOMPtr.h"
 #include "nsContentUtils.h"
 #include "nsDOMWindowUtils.h"
@@ -37,13 +60,18 @@
 #include "nsGkAtoms.h"
 // Stealthfox [B212]: jugglerSendDragEvent sets the session's drag action from
 // the modifier state, the way nsNativeDragTarget::ProcessDrag does.
+// STEALTH-MIRROR(dragtarget-action) nsNativeDragTarget::ProcessDrag of
+// nsNativeDragTarget.cpp at FIREFOX_159_0_RELEASE.
 #include "nsIDragService.h"
 #include "nsIDragSession.h"
+#include "nsIFrame.h"
 #include "nsIRollupListener.h"
 #include "nsIWidget.h"
 #include "nsIWidgetListener.h"
+#include "nsLayoutUtils.h"
 #include "nsMenuPopupFrame.h"
 #include "nsPoint.h"
+#include "nsPresContext.h"
 #include "nsServiceManagerUtils.h"
 #include "nsString.h"
 #include "nsXULAppAPI.h"
@@ -165,6 +193,59 @@ static void StealthEndRollupTrace(
            aResult.mPopup ? 1 : 0, aResult.mConsumed ? 1 : 0));
 }
 
+// The point of the widget of the window, in device pixels, for a point of the
+// page: aX and aY are CSS pixels of the chrome relative to the <browser>
+// aBrowser (the page's CSS pixels times the zoom). The one conversion of every
+// door.
+//
+// - A <browser> with a BrowserParent: the point the parent hands to the child
+//   is TransformParentToChild of the point of the widget, which is the inverse
+//   of GetChildToParentConversionMatrix; the point of the widget is the
+//   child's point through that same matrix (TransformChildToParent), so the
+//   child gets back the point it was given. The matrix is the one of the last
+//   paint, and without one, the translation of GetChildProcessOffset
+//   (GetChildToParentConversionMatrix). The point is in the space of the
+//   widget of the BrowserParent; the door's widget may be another one, as in
+//   TransformParentToChild(const WidgetMouseEvent&).
+// - A <browser> with no BrowserParent (not remote): there is no matrix and
+//   nothing forwards the event, the layout of the same process finds the
+//   frame under the point (EventStateManager::HandleCrossProcessEvent finds no
+//   remote target). The <browser> starts where GetChildProcessOffset would
+//   put it: the offset of its primary frame to the widget, rounded to device
+//   pixels.
+// - No <browser>: the point is already a point of the chrome (the move off the
+//   web content), made as nsContentUtils::ToWidgetPoint makes it.
+static mozilla::LayoutDeviceIntPoint StealthJugglerWidgetPoint(
+    mozilla::dom::Element* aBrowser, float aX, float aY, nsIWidget* aWidget,
+    const nsPoint& aOffset, nsPresContext* aPresContext) {
+  const mozilla::CSSPoint point(aX, aY);
+  if (!aBrowser) {
+    return nsContentUtils::ToWidgetPoint(point, aOffset, aPresContext);
+  }
+  const mozilla::LayoutDeviceIntPoint child = mozilla::StealthBrowserDevicePoint(
+      point, aPresContext->AppUnitsPerDevPixel());
+  if (RefPtr<mozilla::dom::BrowserParent> parent =
+          mozilla::dom::BrowserParent::GetFrom(aBrowser)) {
+    mozilla::LayoutDeviceIntPoint inWidget =
+        parent->TransformChildToParent(child);
+    nsCOMPtr<nsIWidget> parentWidget = parent->GetWidget();
+    if (parentWidget && parentWidget != aWidget) {
+      inWidget -= nsLayoutUtils::WidgetToWidgetOffset(aWidget, parentWidget);
+    }
+    return inWidget;
+  }
+  mozilla::LayoutDeviceIntPoint origin;
+  if (nsIFrame* frame = aBrowser->GetPrimaryFrame()) {
+    const mozilla::Maybe<nsPoint> frameOffset =
+        nsLayoutUtils::FrameToWidgetOffset(frame, aWidget);
+    if (frameOffset.isSome()) {
+      origin = mozilla::LayoutDeviceIntPoint::FromAppUnitsRounded(
+          *frameOffset, frame->PresContext()->AppUnitsPerDevPixel());
+    }
+  }
+  return child + origin;
+}
+
 // Playwright: dispatch a synthetic mouse event and return a monotonically
 // incrementing event identifier. Restored from the FF146 Juggler patch;
 // dropped during the FF150 port and now re-added for issue #9.
@@ -173,40 +254,35 @@ static void StealthEndRollupTrace(
 // (widget/MouseEvents.h, see automation/input/FEATURE.md).
 NS_IMETHODIMP
 nsDOMWindowUtils::JugglerSendMouseEvent(
-    const nsAString& aType, float aX, float aY, int32_t aButton,
-    int32_t aClickCount, int32_t aModifiers, bool aIgnoreRootScrollFrame,
-    float aPressure, unsigned short aInputSourceArg,
-    bool aIsDOMEventSynthesized, bool aIsWidgetEventSynthesized,
-    int32_t aButtons, uint32_t aIdentifier, double aLatency,
+    const nsAString& aType, mozilla::dom::Element* aBrowser, float aX,
+    float aY, int32_t aButton, int32_t aClickCount, int32_t aModifiers,
+    int32_t aButtons, double aBirthMs, bool aBeginsDrag,
     uint32_t* aJugglerEventId) {
   *aJugglerEventId = StealthNextJugglerEventId();
-
-  // Stealthfox [B299]: aLatency took the place of aDisablePointerEvent, which
-  // this method accepted for FF146's signature and ignored (FF150's
-  // SynthesizeMouseEvent gates pointer dispatch on the event type). XPConnect
-  // takes 15 arguments at most, and a 16th failed the build.
 
   RefPtr<mozilla::PresShell> presShell = GetPresShell();
   if (!presShell) {
     return NS_ERROR_FAILURE;
   }
 
+  // STEALTH-MIRROR(juggler-input-widget) nsDOMWindowUtils::SendWheelEvent, nsDOMWindowUtils.cpp at FIREFOX_159_0_RELEASE
+  // The three senders below open as it does: presShell, then the widget.
   nsPoint offset;
   nsCOMPtr<nsIWidget> widget = GetWidget(&offset);
   if (!widget) {
     return NS_ERROR_FAILURE;
   }
 
-  mozilla::LayoutDeviceIntPoint refPoint = nsContentUtils::ToWidgetPoint(
-      mozilla::CSSPoint(aX, aY), offset, presShell->GetPresContext());
+  mozilla::LayoutDeviceIntPoint refPoint = StealthJugglerWidgetPoint(
+      aBrowser, aX, aY, widget, offset, presShell->GetPresContext());
 
-  // STEALTH-MIRROR(nsautorollup-scope) nsWindow::WindowProcInternal, nsWindow.cpp:4711-4716 at FIREFOX_159_0_RELEASE
+  // STEALTH-MIRROR(nsautorollup-scope) nsWindow::WindowProcInternal, nsWindow.cpp at FIREFOX_159_0_RELEASE
   // The window procedure holds this across DealWithPopups and the processing of
   // the message, so that the popup the rollup closed is not reopened by the
   // press that closed it; here it is held across the dispatch below.
   mozilla::widget::nsAutoRollup autoRollup;
 
-  // STEALTH-MIRROR(dealwithpopups-press) nsWindow::DealWithPopups, nsWindow.cpp:7711-7733 at FIREFOX_159_0_RELEASE
+  // STEALTH-MIRROR(dealwithpopups-press) nsWindow::DealWithPopups, nsWindow.cpp at FIREFOX_159_0_RELEASE
   // An event that Juggler hands to the widget does not pass the window
   // procedure, which is where a real press reaches the popup manager. While a
   // popup is open the press goes through the same decision: a left press on
@@ -216,6 +292,46 @@ nsDOMWindowUtils::JugglerSendMouseEvent(
   // goes to the popup's widget. Every type of event at a point inside a popup
   // goes to the popup's widget.
   nsCOMPtr<nsIWidget> target = widget;
+  // The count of a mouse's events is the platform's, not the caller's
+  // (StealthClickCount.h).
+  static mozilla::StealthClickCounter sClicks;
+  const bool isPress = aType.EqualsLiteral("mousedown");
+  const mozilla::TimeStamp when = mozilla::StealthBirthInstant(aBirthMs);
+  // A move that stays on its pixel of the screen does not reach the page. The
+  // move a release sends to begin the parent's drag session is not the
+  // pointer's: the drag loop of Windows needs none, so it is always sent.
+  // The last point is kept with the page's <browser>: each page has its own
+  // pointer, and pages driven side by side stand on the same pixels. A move
+  // with no <browser> to keep it on is sent.
+  if (aType.EqualsLiteral("mousemove") && aBrowser) {
+    RefPtr<nsAtom> key = NS_Atomize(u"stealthLastMouseMove"_ns);
+    auto* lastMove = static_cast<mozilla::StealthLastMouseMove*>(
+        aBrowser->GetProperty(key));
+    if (!lastMove) {
+      lastMove = new mozilla::StealthLastMouseMove();
+      if (NS_FAILED(aBrowser->SetProperty(
+              key, lastMove, [](void*, nsAtom*, void* aValue, void*) {
+                delete static_cast<mozilla::StealthLastMouseMove*>(aValue);
+              }))) {
+        delete lastMove;
+        return NS_ERROR_FAILURE;
+      }
+    }
+    const mozilla::LayoutDeviceIntPoint screenPoint =
+        refPoint + widget->WidgetToScreenOffset();
+    const bool fullscreen = widget->SizeMode() == nsSizeMode_Fullscreen;
+    if (!aBeginsDrag && lastMove->ShouldIgnore(screenPoint, fullscreen)) {
+      *aJugglerEventId = 0;
+      return NS_OK;
+    }
+    lastMove->WillDispatch(screenPoint, fullscreen);
+  }
+
+  const int32_t rollupCount =
+      isPress &&
+              sClicks.IsDoubleClickPress(widget.get(), refPoint, aButton, when)
+          ? 2
+          : aClickCount;
   {
     const mozilla::LayoutDeviceIntPoint screenPoint =
         refPoint + widget->WidgetToScreenOffset();
@@ -224,10 +340,11 @@ nsDOMWindowUtils::JugglerSendMouseEvent(
     const mozilla::StealthMouseRollup rollup =
         mozilla::StealthJugglerMouseRollup(
             nsIWidget::GetActiveRollupListener(),
-            aType.EqualsLiteral("mousedown"), screenPoint, aButton,
-            aClickCount, StealthPopupGeometryOf);
+            aType.EqualsLiteral("mousedown"), screenPoint,
+            aButton, rollupCount, StealthPopupGeometryOf);
     StealthEndRollupTrace(trace, aType, screenPoint, rollup);
     if (rollup.mConsumed) {
+      sClicks.NoteConsumedPress(widget.get(), refPoint, aButton, when);
       *aJugglerEventId = 0;
       return NS_OK;
     }
@@ -237,23 +354,30 @@ nsDOMWindowUtils::JugglerSendMouseEvent(
     }
   }
 
+  const int32_t clickCount = sClicks.Count(
+      isPress ? mozilla::StealthClickEvent::Press
+      : aType.EqualsLiteral("mouseup") ? mozilla::StealthClickEvent::Release
+      : aType.EqualsLiteral("mousemove") ? mozilla::StealthClickEvent::Move
+                                         : mozilla::StealthClickEvent::Other,
+      target.get(), refPoint, aButton, when, aClickCount);
+
   mozilla::dom::SynthesizeMouseEventData mouseEventData;
-  mouseEventData.mIdentifier = aIdentifier;
+  // Every event of this door is the mouse's: its pointer id, its input source
+  // and no pressure of its own (the engine makes the Pointer Events pressure
+  // from the buttons).
+  mouseEventData.mIdentifier = nsIDOMWindowUtils::DEFAULT_MOUSE_POINTER_ID;
   mouseEventData.mButton = aButton;
   mouseEventData.mButtons.Construct(aButtons);
-  mouseEventData.mClickCount.Construct(aClickCount);
-  mouseEventData.mPressure.Construct(aPressure);
-  mouseEventData.mInputSource = aInputSourceArg;
+  mouseEventData.mClickCount.Construct(clickCount);
+  mouseEventData.mPressure.Construct(0);
+  mouseEventData.mInputSource =
+      mozilla::dom::MouseEvent_Binding::MOZ_SOURCE_MOUSE;
   mouseEventData.mModifiers = aModifiers;
-  mouseEventData.mJugglerEventId = *aJugglerEventId;
-  // Stealthfox [B299]: born that many milliseconds before its dispatch; see
-  // nsContentUtils::SynthesizeMouseEvent.
-  mouseEventData.mLatency = aLatency;
 
   mozilla::dom::SynthesizeMouseEventOptions options;
-  options.mIgnoreRootScrollFrame = aIgnoreRootScrollFrame;
-  options.mIsDOMEventSynthesized = aIsDOMEventSynthesized;
-  options.mIsWidgetEventSynthesized = aIsWidgetEventSynthesized;
+  options.mIgnoreRootScrollFrame = false;
+  options.mIsDOMEventSynthesized = true;
+  options.mIsWidgetEventSynthesized = false;
   // Stealthfox [F6]: asynchronous means the APZ hit test: the event gets the
   // layers id of the process that owns the point (an iframe of another site
   // is handled in its own process), and EventStateManager sends it there. On
@@ -262,6 +386,10 @@ nsDOMWindowUtils::JugglerSendMouseEvent(
   // Without the hit test a click on such an iframe never reaches it.
   options.mIsAsyncEnabled = true;
 
+  // The id of the event and its birth, the instant aBirthMs (Stealthfox
+  // [B299]): the hooks of SynthesizeMouseEvent take them.
+  const mozilla::StealthJugglerIdScope idScope(*aJugglerEventId);
+  const mozilla::StealthDeclaredBirthScope birthScope(aBirthMs);
   auto result = nsContentUtils::SynthesizeMouseEvent(
       presShell, target, aType, refPoint, mouseEventData, options,
       mozilla::dom::Optional<
@@ -269,14 +397,29 @@ nsDOMWindowUtils::JugglerSendMouseEvent(
   return result.isOk() ? NS_OK : result.unwrapErr();
 }
 
-// Playwright: the wheel of Juggler while a popup of the browser window is
-// open. True when the wheel is consumed: the caller sends nothing, and the
-// page sees no event and does not scroll. Retail consumes the wheel with a
-// select dropdown or a context menu open, rolls only the autocomplete list up
-// on it, and leaves the wheel over the popup to the popup. The decision is
-// StealthJugglerWheelRollup (StealthJugglerRollup.h).
+// Playwright: the wheel of Juggler. The door decides the rollup of a popup of
+// the browser window, then sends the wheel with Mozilla's own SendWheelEvent
+// (nsDOMWindowUtils.cpp), unchanged, in the same call and at the point it
+// decided on. True when the wheel is consumed: nothing is sent, the page sees
+// no event and does not scroll, and the callback is not called. Retail
+// consumes the wheel with a select dropdown or a context menu open, rolls only
+// the autocomplete list up on it, and leaves the wheel over the popup to the
+// popup. The decision is StealthJugglerWheelRollup (StealthJugglerRollup.h).
+//
+// SendWheelEvent takes a CSS point of the chrome and makes the point of the
+// widget of it with ToWidgetPoint. The point of the widget is made here
+// (StealthJugglerWidgetPoint), so it is handed over as the CSS point that
+// ToWidgetPoint turns into exactly that point (StealthCssPointOfLayoutPoint:
+// the app units of the point, back through the visual viewport, less the
+// offset). The rollup is held only across its own decision, as it was when the
+// caller asked for it apart from the send.
 NS_IMETHODIMP
-nsDOMWindowUtils::JugglerRollupForWheel(float aX, float aY, bool* aConsumed) {
+nsDOMWindowUtils::JugglerSendWheelEvent(
+    mozilla::dom::Element* aBrowser, float aX, float aY, double aDeltaX,
+    double aDeltaY, double aDeltaZ, uint32_t aDeltaMode, int32_t aModifiers,
+    int32_t aLineOrPageDeltaX, int32_t aLineOrPageDeltaY, uint32_t aOptions,
+    nsISynthesizedEventCallback* aCallback, double aBirthMs,
+    bool* aConsumed) {
   *aConsumed = false;
   RefPtr<mozilla::PresShell> presShell = GetPresShell();
   if (!presShell) {
@@ -287,12 +430,46 @@ nsDOMWindowUtils::JugglerRollupForWheel(float aX, float aY, bool* aConsumed) {
   if (!widget) {
     return NS_ERROR_FAILURE;
   }
-  const mozilla::LayoutDeviceIntPoint refPoint = nsContentUtils::ToWidgetPoint(
-      mozilla::CSSPoint(aX, aY), offset, presShell->GetPresContext());
-  mozilla::widget::nsAutoRollup autoRollup;
-  *aConsumed = mozilla::StealthJugglerWheelRollup(
-      nsIWidget::GetActiveRollupListener(),
-      refPoint + widget->WidgetToScreenOffset(), StealthPopupGeometryOf);
+  nsPresContext* presContext = presShell->GetPresContext();
+  NS_ENSURE_TRUE(presContext, NS_ERROR_FAILURE);
+  const mozilla::LayoutDeviceIntPoint refPoint =
+      StealthJugglerWidgetPoint(aBrowser, aX, aY, widget, offset, presContext);
+  {
+    mozilla::widget::nsAutoRollup autoRollup;
+    *aConsumed = mozilla::StealthJugglerWheelRollup(
+        nsIWidget::GetActiveRollupListener(),
+        refPoint + widget->WidgetToScreenOffset(), StealthPopupGeometryOf);
+  }
+  if (*aConsumed) {
+    return NS_OK;
+  }
+  const nsPoint visualPoint = mozilla::StealthDevicePointInAppUnits(
+      refPoint, presContext->AppUnitsPerDevPixel());
+  const mozilla::CSSPoint cssPoint = mozilla::StealthCssPointOfLayoutPoint(
+      mozilla::ViewportUtils::VisualToLayout(visualPoint,
+                                             presContext->PresShell()),
+      offset);
+  // Born at the instant aBirthMs (Stealthfox [B299]): the hook of
+  // SendWheelEvent takes it.
+  const mozilla::StealthDeclaredBirthScope birthScope(aBirthMs);
+  return SendWheelEvent(cssPoint.x, cssPoint.y, aDeltaX, aDeltaY, aDeltaZ,
+                        aDeltaMode, aModifiers, aLineOrPageDeltaX,
+                        aLineOrPageDeltaY, aOptions, aCallback);
+}
+
+// Playwright: the birth of a key event or of an inserted text, decided here, in
+// the parent (Stealthfox [F418]). aBirthMs is declared as that of a mouse event
+// and joins the order of births of this window's document, where those of its
+// mouse and wheel events are; the ticks returned are what the content process
+// stamps on the key (setNextKeyBirth). 0 when none is declared.
+NS_IMETHODIMP
+nsDOMWindowUtils::JugglerKeyBirth(double aBirthMs, double* aTicks) {
+  RefPtr<mozilla::PresShell> presShell = GetPresShell();
+  if (!presShell) {
+    return NS_ERROR_FAILURE;
+  }
+  *aTicks = mozilla::StealthKeyBirthAt(
+      aBirthMs, mozilla::StealthPageOfSource(presShell.get(), 0));
   return NS_OK;
 }
 
@@ -335,7 +512,7 @@ nsDOMWindowUtils::GetStealthEngineActive(bool* aActive) {
 // dispatch of DispatchDragDropEvent, the session action of ProcessDrag, and
 // for the drop and the exit the end of the session that Drop and the end of
 // the source's drag loop do (nsNativeDragTarget::Drop, nsDragSession::
-// InvokeDragSessionImpl). It is not the mIsSynthesizedForTests path that
+// StartInvokingDragSession). It is not the mIsSynthesizedForTests path that
 // EventStateManager also accepts: both deliver the event, only one puts the
 // engine on the code path a retail Firefox runs, for the same reason
 // inputSource moved from 0 to MOZ_SOURCE_MOUSE.
@@ -345,9 +522,17 @@ nsDOMWindowUtils::GetStealthEngineActive(bool* aActive) {
 // page has handled a dragover or a drop the way it learns it for a mouse
 // event. Whether the page called preventDefault is NOT reported back: the drop
 // decision is the page's, and the caller learns it from the session.
+//
+// STEALTH-MIRROR(dragtarget-effect) nsNativeDragTarget::GetGeckoDragAction, nsNativeDragTarget.cpp at FIREFOX_159_0_RELEASE
+// STEALTH-MIRROR(dragtarget-dispatch) nsNativeDragTarget::DispatchDragDropEvent, nsNativeDragTarget.cpp at FIREFOX_159_0_RELEASE
+// STEALTH-MIRROR(dragtarget-action) nsNativeDragTarget::ProcessDrag, nsNativeDragTarget.cpp at FIREFOX_159_0_RELEASE
+// STEALTH-MIRROR(dragtarget-over) nsNativeDragTarget::DragOver, nsNativeDragTarget.cpp at FIREFOX_159_0_RELEASE
+// STEALTH-MIRROR(dragtarget-drop) nsNativeDragTarget::Drop, nsNativeDragTarget.cpp at FIREFOX_159_0_RELEASE
+// STEALTH-MIRROR(dragsource-end) nsDragSession::StartInvokingDragSession, nsDragService.cpp at FIREFOX_159_0_RELEASE
 NS_IMETHODIMP
-nsDOMWindowUtils::JugglerSendDragEvent(const nsAString& aType, float aX,
-                                       float aY, int32_t aModifiers,
+nsDOMWindowUtils::JugglerSendDragEvent(const nsAString& aType,
+                                       mozilla::dom::Element* aBrowser,
+                                       float aX, float aY, int32_t aModifiers,
                                        int32_t aButtons,
                                        uint32_t* aJugglerEventId) {
   *aJugglerEventId = 0;
@@ -381,8 +566,8 @@ nsDOMWindowUtils::JugglerSendDragEvent(const nsAString& aType, float aX,
   }
 
   mozilla::WidgetDragEvent event(true, step.mMessage, widget);
-  event.mRefPoint = nsContentUtils::ToWidgetPoint(
-      mozilla::CSSPoint(aX, aY), offset, presShell->GetPresContext());
+  event.mRefPoint = StealthJugglerWidgetPoint(
+      aBrowser, aX, aY, widget, offset, presShell->GetPresContext());
   // The point of the top-level widget, as it was made: the dispatch may move
   // the event's own point into the space of the process it goes to.
   const mozilla::LayoutDeviceIntPoint widgetPoint = event.mRefPoint;
@@ -444,7 +629,7 @@ nsDOMWindowUtils::JugglerSendDragEvent(const nsAString& aType, float aX,
   // A drop and an exit end the gesture: the platform's drop target ends the
   // session at the drop (nsNativeDragTarget::Drop), and the source's drag loop
   // ends it when the release found no drop target (nsDragSession::
-  // InvokeDragSessionImpl). The session is looked up again: the page may have
+  // StartInvokingDragSession). The session is looked up again: the page may have
   // ended it during the dispatch.
   //
   // The end point is set first, as retail sets it, and it is not the same
@@ -455,7 +640,7 @@ nsDOMWindowUtils::JugglerSendDragEvent(const nsAString& aType, float aX,
   // - no drop (the release found no drop target, or Escape): the drag loop of
   //   the source ends the session with the cursor's position converted to the
   //   client coordinates of the source window (nsDragService.cpp,
-  //   InvokeDragSessionImpl: ScreenToClient, then SetDragEndPoint and
+  //   StartInvokingDragSession: ScreenToClient, then SetDragEndPoint and
   //   EndDragSession), which is the point of the top-level widget.
   if (step.mEndsSession && dragService) {
     if (nsCOMPtr<nsIDragSession> session =

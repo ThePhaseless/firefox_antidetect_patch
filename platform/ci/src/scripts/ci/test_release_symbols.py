@@ -24,12 +24,14 @@ import struct
 import sys
 import tarfile
 import tempfile
-import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
+
+import test_every_upload_is_tried_a_second_time as upload_rule  # noqa: E402
+from zip_fixture import zipped  # noqa: E402
 
 WORKFLOWS = HERE.parent.parent / ".github" / "workflows"
 BUILD = "20261126101112"
@@ -43,7 +45,8 @@ def load(name):
 
 
 def step(doc, job, name):
-    found = [s for s in doc["jobs"][job]["steps"] if str(s.get("name", "")).startswith(name)]
+    # the first attempt of an upload: its second attempt (test_every_upload_is_tried_a_second_time.py) has the same name and ` (second attempt)`
+    found = [s for s in doc["jobs"][job]["steps"] if str(s.get("name", "")).startswith(name) and not upload_rule.is_second_attempt(s)]
     if len(found) != 1:
         raise KeyError("%s: %d steps start with %r" % (job, len(found), name))
     return found[0]
@@ -74,18 +77,14 @@ def tar_package(path: Path, files: dict) -> Path:
 
 
 def zip_package(path: Path, files: dict) -> Path:
-    with zipfile.ZipFile(path, "w") as z:
-        for name, data in files.items():
-            z.writestr(name, data)
+    path.write_bytes(zipped(files))
     return path
 
 
 def symbols_zip(path: Path, binaries: dict) -> Path:
     import symbols_match as sm
 
-    with zipfile.ZipFile(path, "w") as z:
-        for name, data in binaries.items():
-            z.writestr("%s/%s/%s.sym" % (name, sm.elf_debug_id(data), name), "MODULE Linux x86_64 %s %s\n" % (sm.elf_debug_id(data), name))
+    path.write_bytes(zipped({"%s/%s/%s.sym" % (name, sm.elf_debug_id(data), name): "MODULE Linux x86_64 %s %s\n" % (sm.elf_debug_id(data), name) for name, data in binaries.items()}))
     return path
 
 
@@ -282,10 +281,7 @@ def _cases() -> list:
                 return 0, ("%s-id" % leg if leg in self.artifacts else ""), ""
             if args[0] == "api" and args[1].endswith("/zip"):
                 leg = args[1].split("/artifacts/")[1].split("-id")[0]
-                buf = io.BytesIO()
-                with zipfile.ZipFile(buf, "w") as z:
-                    z.writestr("x.crashreporter-symbols.zip", self.artifacts[leg])
-                return 0, buf.getvalue(), ""
+                return 0, zipped({"x.crashreporter-symbols.zip": self.artifacts[leg]}), ""
             return 1, "", "unexpected %r" % (args,)
 
     def release_assets(**override):
@@ -407,7 +403,7 @@ def _cases() -> list:
     def retention():
         s = step(rel, "build", "Upload crash symbols")
         return (str(s["with"]["retention-days"]).replace(" ", "") == "${{needs.plan.outputs.kind=='release'&&30||2}}" and s["with"]["name"] == "symbols-${{ matrix.leg }}"
-                and s["with"]["if-no-files-found"] == "error")
+                and s["with"]["if-no-files-found"] == "error" and not upload_rule.pair_problems_of(rel["jobs"]["build"]["steps"], s))
     add("release.yml: a release's symbols artifact is kept 30 days so publish can fetch it, a candidate's 2", retention)
 
     def package_ab_takes_the_engine_only():

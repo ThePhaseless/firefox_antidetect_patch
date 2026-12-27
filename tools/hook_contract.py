@@ -156,6 +156,11 @@ RULES = _rules(
          "call it from one line of a form; a rewrite of Mozilla's lines that no form can express is declared in its HOOKS.json entry (`exception` with the "
          "reason, `reason_kind` in %s, `pm`) and its form is then `excepted` (G63)" % _KINDS_LIST,
          D_HOOK02, "{detail}"),
+    Rule("C22", "a behaviour hook has no `red_on_old`: nothing shows that its test is red without the hook",
+         "run the hook's test on a branch without the hook (release.yml, kind=red-on-old) and write that GitHub run, its id or URL, "
+         "in the `red_on_old` field of the HOOKS.json entry", D_HOOK04),
+    Rule("C23", "a `red_on_old` that does not name a GitHub run",
+         "write the run id (digits) or https://github.com/<owner>/<repo>/actions/runs/<id>", D_HOOK04, "it holds {detail}"),
     Rule("T1", "a hook has no test (the `test` of its HOOKS.json entry is empty)",
          "write the test, with a negative control, and name it in the `test` field of the HOOKS.json entry of this hook (grammar: docs/STRUCTURE.md, test references)",
          D_HOOK04),
@@ -167,14 +172,16 @@ RULES = _rules(
          "a workflow step that runs the python file, a `cargo test` step), or name a test that a round already runs",
          D_HOOK04, "it names the test `{detail}`"),
 )
-# Rules added after main's debt list was written: main's list has no entry of them yet, so the entries
+# Rules added after main's debt list was written: main's list has no entry of them yet, so the entries,
 # they add to the list are not "entries main does not have" (tools/hooks_list.py; remove this once main has them).
-INTRODUCED_RULES = {"T1", "T2", "T3"}
+INTRODUCED_RULES = {"T1", "T2", "T3", "C22"}
 # port-06: these rules are fixed by the engine change and the HOOKS.json fields, never by the debt list (debt_problems refuses them)
 PORT06_RULES = ("C12", "C13", "C14", "C15", "C16", "C17")      # C16 and C17 are hook-02 rules: fixed by the hook, never by the debt
 PORT07_RULES = ("C18",)         # port-07: fixed by moving the hook or by its reason in HOOKS.json, never by the debt
 HOOK02_NEVER_DEBT = ("C20", "C21")    # C20: fixed by the export (a line in the hooks.patch of its marker's folder); C21: by a form or an exception row; never by the debt
-NEVER_DEBT_RULES = PORT06_RULES + PORT07_RULES + HOOK02_NEVER_DEBT
+NEVER_DEBT_RULES = PORT06_RULES + PORT07_RULES + HOOK02_NEVER_DEBT + ("C23",)
+NO_BEHAVIOUR_FORMS = ("registration", "member", "notice")     # C22: these forms change no behaviour by themselves
+RED_ON_OLD_RE = re.compile(r"\d{8,}|https://github\.com/[\w.-]+/[\w.-]+/actions/runs/\d+(?:/job/\d+)?")
 QUIET_KINDS = ("only-place", "deferred")        # the two forms of the HOOKS.json hand field `quiet_anchor_why`
 
 # The forms of a hook line, in the order of STRUCTURE.md: (form, where, looks like). The one table of the forms.
@@ -204,14 +211,14 @@ FORMS_TABLE = (
      "of ours (`[\"test_stealth_x.js\"]`), a Rust module declaration of ours (`pub mod stealth_x;`, `#[path = \"stealth_x.rs\"] mod stealth_x;`, "
      "`#[cfg(test)] mod stealth_tests;`), one line of a `.md` that imports or links our own file (`@STEALTH_X.md`, `[text](STEALTH_X.md)`)"),
     ("member", "A Mozilla class", "One declaration after an existing member, never the last in the block; of ours (G65): a data member of a Stealth type or "
-     "named `mStealth...`, whose initializer, if any, is only a call of ours (`StealthX mStealth;`, `uint32_t mStealthId = StealthId();`), a Rust field "
+     "named `mStealth...`, whose initializer, if any, is only a call of ours (`StealthX mStealth;`, `uint32_t mStealthId = StealthId();`, and for a Stealth type the braces of its constructor, `StealthX mStealth{mContent};`), a Rust field "
      "of ours with its initializer (`stealth_x: T,` and `stealth_x: T::empty(),`, both in the file), a one-line accessor of ours "
      "(`bool StealthIsX() const { return mX; }`)"),
     ("shadow", "Top of a function", "`const auto GetX = StealthGetX;` (G21: our value under a Mozilla name)"),
     ("scope", "First statement of a function", "One local of a Stealth-named type, built by its arguments, that lives to the end of the function: "
      "`StealthXScope s(this, aArg);`, `const StealthXAnswer a(*this, aArg);` (G60); mid-function the same line is an anchor"),
     ("rewire", "A new line after the line where the value is born", "One line of ours that passes a variable through one call of ours and assigns "
-     "it back: `x = StealthX(this, x);`, `out = stealth_long_path(out)` (G61); a line that replaces a Mozilla line is no rewire, it is a rewrite (C12)"),
+     "it back: `x = StealthX(this, x);`, `out = stealth_long_path(out)`, in Rust only `let backends = stealth_x(backends);` (one call of ours, `stealth_` prefix, whose one argument is the variable it shadows; never `let mut`, a type or more than the call) (G61); a line that replaces a Mozilla line is no rewire, it is a rewrite (C12)"),
     ("parameter", "A declaration of a chain: definition, declaration, `.idl`, `.webidl`", "Exactly one trailing parameter of ours added to Mozilla's "
      "parameter list on its line (`(nsIPrincipal& aSubject)`, `, double aLatency`), or the extended attribute `[NeedsSubjectPrincipal]` that makes the "
      "binding add it (G62); the recogniser is the one of rule C15, and the rewrite is judged by C12 and C15 as before"),
@@ -244,7 +251,7 @@ EXPLAIN = {
     "G2": "The one-line declarations and the internal calls of a renamed `Foo` are rewritten to the same new name as part of the same wrap.",
     "G9": "One plain argument of ours, a Stealth call, is added to a call on Mozilla's line (wrap-call, wrap-function).",
     "G15": "A guard with a value: `if (StealthX(this, aArg, &rv)) return rv;`, the guard returns the value our function computed.",
-    "G19": "No two files of ours share a basename: among the C, C++, JavaScript and Rust files of ours (but lib.rs, mod.rs, main.rs and build.rs), two with the same name in any folders fail prebuild, as soon as one of them is in scope.",
+    "G19": "No two files of ours share a basename: among the C, C++, JavaScript and Rust files of ours (but lib.rs, mod.rs, main.rs and build.rs), two with the same name in any folders fail prebuild, as soon as one of them is in scope, unless every one of them is a file media/ffvpx/stealth_ffmpeg_sources.sha256 lists whose sha256 is still the one written there (a byte for byte copy of FFmpeg).",
     "G20": "A test must also be run by a round: a suite of tools/gtest-suites.json, a node job, a python step or a cargo step runs it (rule T3).",
     "G21": "A shadow: `const auto GetX = StealthGetX;` at the top of a function gives Mozilla's name our value.",
     "G23": "An anchor on the last statement of a block, declared with its `anchor` and `why`, is not a C9.",
@@ -257,11 +264,11 @@ EXPLAIN = {
     "G50": "In a preprocessed pref file or a JSON file, where a trailing comment is impossible, a marker comment alone on the line before a directive is the marker of the directive: one hook.",
     "G51": "Per Mozilla file, the lines the head removes or rewrites (the `-` lines of the diff against the tag) are not more than the base's, unless a HOOKS.json entry of the file carries `replaces` (one rewritten line standing for several hooks); prebuild check 8.",
     "G60": "A scope: the first statement of a function is one local of a Stealth-named type built by its arguments (`StealthXScope s(this, aArg);`); the same line mid-function is an anchor (it carries its `anchor` and `why`, rule T2).",
-    "G61": "A rewire: an added line of ours (never a rewrite of a Mozilla line) that assigns a variable the result of one call of ours that takes the variable itself (`x = StealthX(this, x);`, `out = stealth_long_path(out)`); it names the variable it reassigns, so rule C16 does not read it as a local passed by a hook.",
+    "G61": "A rewire: an added line of ours (never a rewrite of a Mozilla line) that assigns a variable the result of one call of ours that takes the variable itself (`x = StealthX(this, x);`, `out = stealth_long_path(out)`); in Rust, where a `let` variable is not mutable, only the shadowing `let backends = stealth_x(backends);`: one call of ours (last component `stealth_...`, qualifiers `stealth_...`, `crate`, `super` or `self`, no turbofish) whose one argument is the variable, nothing else on the line, never `let mut` or a type; it names the variable it reassigns, so rule C16 does not read it as a local passed by a hook.",
     "G62": "A parameter: one trailing parameter of ours is added to Mozilla's parameter list on its line, or the extended attribute `NeedsSubjectPrincipal` is added to a WebIDL member; rule C15 finds the parameter (the same insertion), and C12 and C15 judge the rewrite as before, so it still needs its exception row.",
     "G63": "An excepted line: a line that no form takes and whose HOOKS.json entry has `exception`, `reason_kind` (one of expression, declaration, macro, skip) and `pm: \"approvato\"`; the form is written `excepted` by the tool, and C12 to C15 judge the exception itself.",
     "G64": "Registrations of ours: a moz.build `include()` of a file named stealth (`.mozbuild` or `.build`), a test manifest `.toml` line that names a test with stealth in its name, a Rust module declaration of a module named stealth_*, and one `.md` line that imports or links a file named STEALTH_*.",
-    "G65": "Members of ours: a data member of a Stealth-named type, or named `mStealth...`, whose initializer is only a call of ours; a Rust field `stealth_x:` that has its initializer in the same file (and the initializer that has its field); a one-line accessor of ours `T StealthX() const { return mY; }` in a header.",
+    "G65": "Members of ours: a data member of a Stealth-named type, or named `mStealth...`, whose initializer is only a call of ours (for a Stealth type also the braces of its constructor, with no logic in them); a Rust field `stealth_x:` that has its initializer in the same file (and the initializer that has its field); a one-line accessor of ours `T StealthX() const { return mY; }` in a header.",
     "G66": "A guard in JavaScript: `if (stealthX(this, aArg)) { return; }`, the call named stealth<What> or Stealth<What> and a block holding only the return.",
     "G67": "A guard may leave by `goto <label>;` of Mozilla's own cleanup of the function instead of a return.",
     "G68": "No file of ours under */src/ calls `GetHBFace(` but the one that defines our wrapper type StealthHBFace and StealthGetHBFace (GETHBFACE_ALLOWED_FILE): our code goes through StealthGetHBFace, whose result cannot be turned into a raw hb_face_t* from a temporary, because a direct call could dangle again, as it did in StealthDesignMetrics; Mozilla's files are not scanned (prebuild check 6).",
@@ -471,18 +478,22 @@ FORWARD_DECL = re.compile(r"^(?:class|struct)\s+\w+\s*;$|^namespace\s+\w+\s*\{\s
 # G64: registrations of ours outside C++ includes. A file of ours is named stealth (a build file, a test) or STEALTH_ (a doc).
 BUILD_INCLUDE_OURS = re.compile(r"""^include\(\s*["'](?:[^"'\n]*/)?[Ss]tealth[^"'/\n]*\.(?:mozbuild|build)["']\s*\)$""")
 TEST_MANIFEST_OURS = re.compile(r"""^\[\s*["'][^"'\]\n]*stealth[^"'\]\n]*["']\s*\]$""", re.I)
-RUST_MOD_OURS = re.compile(r"^(?:#\[[^\n]*?\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+stealth_\w+\s*;$")
+RUST_MOD_OURS = re.compile(r"^(?:#\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+stealth_\w+\s*;$")
 DOC_IMPORT_OURS = re.compile(r"^(?:@STEALTH_\w+\.md|\[[^\]\n]+\]\((?:\./)?STEALTH_\w+\.md\))$")
 # G60: a local of a Stealth-named type built by its arguments; G61: a variable passed through one call of ours and assigned back;
 # G65: a data member of ours, a one-line accessor of ours, a Rust field of ours.
 SCOPE_LOCAL = re.compile(r"^(?:const\s+)?(?:[A-Za-z_]\w*::)*Stealth\w*(?:<[^;()]*>)?\s+[A-Za-z_]\w*\s*(\(.*\))\s*;$")
 REWIRE_LHS = re.compile(r"^([A-Za-z_]\w*)\s*=\s*")
+# Rust (G61): `let x = stealth_f(x);` shadows an immutable variable; the qualifiers are modules of ours or crate/super/self, no turbofish, no `mut`, no type
+REWIRE_RUST = re.compile(r"^let\s+(?P<x>[A-Za-z_]\w*)\s*=\s*(?:(?:stealth_\w*|crate|super|self)::)*stealth_\w+\s*(?P<args>\(\s*(?P=x)\s*\))\s*;$")
 DATA_MEMBER = re.compile(r"^(?:(?:static|mutable|const|constexpr|inline)\s+)*(?P<type>[A-Za-z_][\w:]*(?:<[^;=()]*>)?(?:\s*[*&]+\s*|\s+))"
-                         r"(?P<name>[A-Za-z_]\w*)\s*(?:=\s*(?P<init>.+?))?;$")
+                         r"(?P<name>[A-Za-z_]\w*)\s*(?:=\s*(?P<init>.+?)|(?P<braced>\{[^{}]*\}))?;$")
 OUR_MEMBER_NAME = re.compile(r"^(?:[ms]?Stealth\w*|stealth(?:_|(?=[A-Z]))\w*)$")
 MOZILLA_MEMBER_NAME = re.compile(r"^(?:m|s)[A-Z]")
 ACCESSOR_OURS = re.compile(r"^(?:(?:static|inline|virtual|constexpr)\s+)*[\w:<>,]+(?:\s*[*&]+\s*|\s+)(?:[A-Za-z_]\w*::)*" + OURS + r"\w*\s*\(\s*\)\s*(?:const\s*)?"
                            r"\{\s*return\s+[A-Za-z_]\w*(?:(?:->|\.|::)[A-Za-z_]\w*)*\s*;\s*\}$")
+# Rust: a tuple or struct pattern given exactly one call of ours: `let` and the pattern are no call. Any other `let (` line reads as before.
+RUST_DESTRUCTURE = re.compile(r"^let\s+(?:\([^=;]*\)|(?:[A-Za-z_]\w*::)*[A-Z]\w*\s*\{[^=;]*\})\s*=(?!=)\s*(?P<call>.+?)\s*;$")
 RUST_FIELD = re.compile(r"^(stealth_\w+)\s*:\s*\S.*,$")
 PARAMETER_ATTRIBUTES = {"NeedsSubjectPrincipal", "NeedsCallerType"}     # G62: the WebIDL extended attributes that make the binding add a parameter
 OWN_DECL = re.compile(r"^(?:[\w:<>,\[\]]+[\s*&]+)+(?:[A-Za-z_]\w*::)*(?:nr_stealth_|Stealth|stealth_)\w*\s*\([^;{}]*\)\s*(?:const\s*)?;$")
@@ -553,6 +564,9 @@ def marker_split(line: str):
 
 
 def calls(code: str) -> list:
+    bound = RUST_DESTRUCTURE.match(code)
+    if bound and _whole_call(bound.group("call")):
+        code = bound.group("call")
     return [c for c in CALL.findall(code) if c.rsplit("::", 1)[-1] not in KEYWORDS and c not in KEYWORDS]
 
 
@@ -564,6 +578,8 @@ def is_stealth_chain(chain: str, ft: str = "") -> bool:
 
 MOZILLA_CALLS = {"MOZ_RELEASE_ASSERT", "ABORT", "NS_ENSURE_SUCCESS", "Services.prefs.getBoolPref",
                  "ChromeUtils.importESModule"}
+# A preference declared in a JavaScript preference file: `pref` is Mozilla's declaration, and the whole line is its call.
+PREF_DECLARATION = re.compile(r'^\s*pref\("[\w.\-]+",')
 KNOWN_NAMES_FILE = Path(__file__).with_name("hook-names.json")
 _known_names = None
 
@@ -984,9 +1000,14 @@ def scope_arguments(ft: str, code: str):
     return m.group(1) if m and _close_paren(m.group(1), 0) == len(m.group(1)) - 1 else None
 
 
-def rewire_arguments(code: str):
+def rewire_arguments(code: str, ft: str = ""):
     """G61: the argument list of a line `x = StealthF(..., x, ...);` (the `;` may be absent: Python), a variable assigned the result of one
-    call of ours that takes the variable itself, else None."""
+    call of ours that takes the variable itself, else None. In Rust (`ft == "rs"`) the line is exactly `let x = stealth_f(x);`: the `let`
+    binding is not mutable and the new one shadows it; the one argument is the variable, the call is ours (`stealth_` last component, qualifiers
+    `stealth_*`, `crate`, `super` or `self`, no turbofish); `let mut`, a type, another argument or more than the call is none."""
+    if ft == "rs" and re.match(r"let\s", code):
+        m = REWIRE_RUST.match(code)
+        return m.group("args") if m else None
     m = REWIRE_LHS.match(code)
     if not m:
         return None
@@ -1011,7 +1032,10 @@ def member_of_ours(ft: str, code: str, fields=()) -> bool:
     if not m:
         return False
     name, init = m.group("name"), m.group("init")
-    ours = OUR_MEMBER_NAME.match(name) or any(STEALTH_NAME.match(seg) for seg in re.split(r"::|[<>,\s*&]", m.group("type")) if seg)
+    our_type = any(STEALTH_NAME.match(seg) for seg in re.split(r"::|[<>,\s*&]", m.group("type")) if seg)
+    if m.group("braced") and not our_type:      # braces call the constructor of the type: it must be ours, the name is not enough
+        return False
+    ours = OUR_MEMBER_NAME.match(name) or our_type
     return bool(ours) and (ft in HEADERS or bool(MOZILLA_MEMBER_NAME.match(name))) and (init is None or _whole_call(init.strip()) is not None)
 
 
@@ -1069,16 +1093,18 @@ def line_form(ft: str, base: str, code: str, removed: str, kind: str, placement:
     args = scope_arguments(ft, code)
     if args is not None:
         return ("scope" if placement == "function_top" else "anchor"), args       # G60; the remainder is the arguments: the logic rule reads them
-    args = rewire_arguments(code) if ft in CLIKE or ft == "py" else None
+    args = rewire_arguments(code, ft) if ft in CLIKE or ft == "py" else None
     if args is not None:
         return "rewire", args       # G61
     guard = GUARD_PY.match(code) if ft == "py" else (GUARD_C.match(code) or (ft in JS_TYPES and GUARD_JS.match(code)))
     if guard and calls(code):
         return ("guard" if placement == "function_top" else "anchor"), code
-    if NOTICE.match(code) and not re.match(r"^(return|else|do|goto|delete|throw|co_return)\b", code):
+    bound = ft == "rs" and RUST_DESTRUCTURE.match(code)        # the pattern takes the answer of one call: a notice
+    if (bound and _whole_call(bound.group("call"))) or (NOTICE.match(code) and not re.match(r"^(return|else|do|goto|delete|throw|co_return)\b", code)):
         return ("notice" if placement == "function_top" else "anchor"), code
     if member_of_ours(ft, code, fields):
-        return "member", code       # G65
+        m = DATA_MEMBER.match(code)
+        return "member", (m and m.group("braced")) or code       # G65; of braces, the logic rule reads what is in them
     if ft in HEADERS and re.search(r"[;,]$", code) and not NOTICE.match(code):
         return "member", code
     return "unknown", code
@@ -1375,11 +1401,14 @@ def _analyse_patch(folder: str, text: str):
                         violate("C2", path, section, run_text, hooks=run_hooks)
                     for (form, remainder), hk, (_, x) in zip(run_forms, run_hooks, run) if multi_ok else ():
                         if (form in ("guard", "notice", "anchor", "wrap-expression", "declared-value", "scope", "rewire")
+                                or (form == "member" and remainder.startswith("{"))
                                 or (form == "unknown" and any(is_stealth_chain(c) for c in calls(remainder))))                                 and has_logic(remainder, ft):
                             violate("C5", path, section, x, hooks=[hk])
                         if form in ("guard", "notice", "anchor", "wrap-expression"):
                             # C10 is about the function of ours a hook calls: Mozilla's own macros and APIs are not read as it
                             cs = [c for c in calls(remainder) if c not in MOZILLA_CALLS]
+                            if ft == "js" and PREF_DECLARATION.match(remainder):
+                                cs = [c for c in cs if c != "pref"]
                             if cs and not is_stealth_chain(cs[0], ft) and not is_known_name(cs[0]):
                                 violate("C10", path, section, x, hooks=[hk], fact=cs[0])
                 add_text = "\n".join(x for _, x in nonblank)
@@ -1837,6 +1866,14 @@ def git_base_reader(source, tag: str):
     return read
 
 
+def tag_in_source(source, tag: str) -> bool:
+    """True when `tag` names a commit in the repository `source` (`git -C <source> rev-parse --verify --quiet <tag>^{commit}`, exit 0); False for an empty tag."""
+    import subprocess
+    if not tag:
+        return False
+    return subprocess.run(["git", "-C", str(source), "rev-parse", "--verify", "--quiet", "%s^{commit}" % tag], capture_output=True).returncode == 0
+
+
 def analyse_locals(folder: str, text: str, base=None) -> list:
     """C16 of one hooks.patch: every hook that is not an anchor (nor a registration, member or shadow) and passes a local of
     Mozilla's function. The locals are read from the lines the hunks show of the function; with `base` (a function from a
@@ -2065,9 +2102,91 @@ def _c18(folder: str, h: Hook, text: str, why: Failure) -> Violation:
                      (hook_identity(h),), why)
 
 
+def proof_violations(root) -> list:
+    """C22 and C23: every hook that changes behaviour names the GitHub run where its test is red without it (`red_on_old`). The
+    declared exceptions and the untestable hooks are out. Its own function, like churn_violations: contract_violations is judged on
+    any series root, this one on the hand fields of the series' HOOKS.json."""
+    import hooks_list      # imports this module: loaded here, not at the top
+    root = Path(root)
+    found, seen = [], {}
+    for folder in hooks_list.folders(root):
+        for e in hooks_list.expected(root, folder):
+            value = e.get("red_on_old")
+            if value not in (None, ""):
+                if isinstance(value, str) and RED_ON_OLD_RE.fullmatch(value):
+                    continue
+                rule, detail = "C23", repr(value)
+            elif e["form"] in NO_BEHAVIOUR_FORMS or hooks_list.is_declared_exception(e) or hooks_list.is_untestable(e):
+                continue
+            else:
+                rule, detail = "C22", ""
+            same = _key(rule, folder, e["file"], e["function"], e["line"])
+            n = seen[same] = seen.get(same, 0) + 1
+            text = e["line"] if n == 1 else "%s #%d" % (e["line"], n)        # a second hook with the same key is another entry
+            found.append(Violation(rule, folder, e["file"], e["function"], text, _key(rule, folder, e["file"], e["function"], text),
+                                   detail, (hooks_list.identity(e),)))
+    return sorted(found, key=lambda v: v.key)
+
+
+def deferred_hooks(root) -> list:
+    """[(folder, entry)] of every hook whose `quiet_anchor_why` is of kind `deferred`."""
+    import hooks_list      # imports this module: loaded here, not at the top
+    return [(folder, e) for folder in hooks_list.folders(Path(root)) for e in hooks_list.expected(Path(root), folder)
+            if isinstance(e.get("quiet_anchor_why"), dict) and e["quiet_anchor_why"].get("kind") == "deferred"]
+
+
+def _deferred_failure(folder: str, e: dict, why: str, fix: str) -> Failure:
+    return fail("%s/HOOKS.json" % folder, "C18: the hook `%s` of %s %s" % (e["line"].strip(), e["file"], why), fix, D_PORT07)
+
+
+def new_deferred_problems(root, main_entries: list) -> list:
+    """port-07 against main: a `deferred` reason that main's HOOKS.json files do not have is refused, so their number only shrinks.
+    `main_entries` are the entries of every HOOKS.json of main; a hook is told by hooks_list.identity, so one that changes folder is
+    the same hook."""
+    import hooks_list
+    left = {}
+    for e in main_entries:
+        value = e.get("quiet_anchor_why")
+        if isinstance(value, dict) and value.get("kind") == "deferred":
+            left[hooks_list.identity(e)] = left.get(hooks_list.identity(e), 0) + 1
+    found = []
+    for folder, e in deferred_hooks(root):
+        key = hooks_list.identity(e)
+        if left.get(key, 0):
+            left[key] -= 1
+            continue
+        found.append(_deferred_failure(folder, e, "has a new `deferred` reason, which main does not have",
+                                       "move the hook to the quieter anchor now, or give it an `only-place` reason: `deferred` only shrinks against main"))
+    return found
+
+
+def candidate_deferred_problems(root) -> list:
+    """port-07 for a candidate or a release: no hook keeps a `deferred` reason."""
+    return [_deferred_failure(folder, e, "is still `deferred`, and a candidate or a release has none",
+                              "move the hook to the quieter anchor, or give it an `only-place` reason") for folder, e in deferred_hooks(root)]
+
+
+def _beside(patch: str, file: str, hunk: int, line: str, anchor: str) -> bool:
+    """The hook's added block in hunk `hunk` of `file` touches the unchanged line `anchor`: the hook is already where `quieter` sends it."""
+    for part in re.split(r"(?m)^(?=diff --git )", patch.replace("\r\n", "\n")):
+        if not part.startswith("diff --git a/%s " % file):
+            continue
+        hunks = re.split(r"(?m)^@@ .*\n", part)[1:]
+        if not 0 < hunk <= len(hunks):
+            return False
+        body = hunks[hunk - 1].split("\n")
+        for i, row in enumerate(body):
+            if row.startswith("+") and row[1:].strip() == line.strip():
+                before = next((r[1:] for r in reversed(body[:i]) if not r.startswith("+")), None)
+                after = next((r[1:] for r in body[i + 1:] if not r.startswith("+")), None)
+                return anchor.strip() in [t.strip() for t in (before, after) if t is not None]
+    return False
+
+
 def churn_violations(root) -> list:
     """C18 of every non-backport folder: a hook whose hunk is not in tools/churn.json, a hook whose hunk is in the band
-    (churn.BAND_MIN_CHURN) without a valid `quiet_anchor_why`, a `deferred` reason older than the tag the series is on."""
+    (churn.BAND_MIN_CHURN) without a valid `quiet_anchor_why`, a `quiet_anchor_why` left on a hook below the band or already beside
+    the anchor it names (the export keeps hand fields when a hook moves), a `deferred` reason older than the tag the series is on."""
     import churn            # imports this module (and hooks_list does): loaded here, not at the top
     import hooks_list
     root = Path(root)
@@ -2089,7 +2208,8 @@ def churn_violations(root) -> list:
     fix_churn = "run `python tools/churn.py --source <repo with the tags> --write` and commit tools/churn.json"
     out = []
     for folder in _folders(root):
-        hooks, _ = analyse_patch(folder, (root / folder / "hooks.patch").read_text(encoding="utf-8", errors="replace"))
+        patch = (root / folder / "hooks.patch").read_text(encoding="utf-8", errors="replace")
+        hooks, _ = analyse_patch(folder, patch)
         entries = hooks_list.expected(root, folder)
         for h, e in zip(hooks, entries):
             text = h.line.strip() or "<%s> %s" % (h.kind, _squeeze(h.removed))
@@ -2116,6 +2236,15 @@ def churn_violations(root) -> list:
                     where, "C18: %s is at or above BAND_MIN_CHURN of tools/churn.py and has no `quiet_anchor_why`" % about,
                     "name why no quieter anchor serves with the hand field `quiet_anchor_why` of its HOOKS.json entry "
                     "({kind: only-place, why} or {kind: deferred, quieter}), or move the hook to a quieter anchor", D_PORT07)))
+            elif value and row["churn"] < churn.BAND_MIN_CHURN:
+                out.append(_c18(folder, h, text, fail(
+                    where, "C18: %s is below BAND_MIN_CHURN of tools/churn.py and still has a `quiet_anchor_why`" % about,
+                    "delete the `quiet_anchor_why` of its HOOKS.json entry: the export keeps hand fields when a hook moves", D_PORT07)))
+            elif value and value["kind"] == "deferred" and value["quieter"].partition(":")[0].strip() == h.file and h.hunk and _beside(
+                    patch, h.file, h.hunk, h.line, value["quieter"].partition(":")[2]):
+                out.append(_c18(folder, h, text, fail(
+                    where, "C18: %s is already beside the anchor its `deferred` reason names, %r" % (about, value["quieter"]),
+                    "delete the `quiet_anchor_why`, or give it an `only-place` reason if the hook is still in the band", D_PORT07)))
             elif row["churn"] >= churn.BAND_MIN_CHURN and value["kind"] == "deferred" and (data or {}).get("base") != tag:
                 out.append(_c18(folder, h, text, fail(
                     where, "C18: %s has a `deferred` reason, which holds only for the port that wrote it (tools/churn.json is for %s, "

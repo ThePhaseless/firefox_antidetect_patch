@@ -1,14 +1,24 @@
 {
- "commit": "99ca9b2a39b0c3aeab2c35fd0ea1fa44edaa0a94",
+ "commit": "a51ed295406e4801c8fe90907ac2160962942f96",
  "dest": "gfx/idwr",
  "gtest_suites": [
   {
    "linux_only": false,
    "suite": "Idwr",
    "windows_only": false
+  },
+  {
+   "linux_only": false,
+   "suite": "IdwrLibm",
+   "windows_only": false
+  },
+  {
+   "linux_only": true,
+   "suite": "IdwrLibmXul",
+   "windows_only": false
   }
  ],
  "path": "firefox/gfx/idwr",
  "repo": "oss-invisible/DWriteCore",
- "tree_sha256": "c4cef7bbc8efd3f571bd918c737b87d199a6fcdee186adbc61bedf86b8df5931"
+ "tree_sha256": "2e901d3711ae5049a84172feeecfe539309e5d346db974e893cf375b648efbdf"
 }

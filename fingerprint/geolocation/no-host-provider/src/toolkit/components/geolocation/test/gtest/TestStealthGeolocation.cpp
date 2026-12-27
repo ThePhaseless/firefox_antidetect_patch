@@ -18,8 +18,8 @@
 TEST(StealthDeclaredNetwork, GeolocationProviderIsTheNetworkProviderOnEveryOS)
 {
   // The same contract on Windows, Linux and macOS: the network provider, which
-  // with no URL and no Wi-Fi scan reads nobody. Not Portal, GeoClue or CoreLocation,
-  // whose construction or start reads the host (Windows has no host provider left).
+  // with no URL and no Wi-Fi scan reads nobody. Not Portal, GeoClue, CoreLocation
+  // nor the Windows provider, whose construction or start reads the host.
   EXPECT_STREQ(mozilla::StealthGeolocationProviderContract(),
                NS_GEOLOCATION_PROVIDER_CONTRACTID);
   EXPECT_STREQ(mozilla::StealthGeolocationProviderContract(),

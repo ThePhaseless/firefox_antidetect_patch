@@ -1,0 +1,9 @@
+{
+ "relation": "product",
+ "on": [
+  "pref:zoom.stealth.audio.max_channel_count",
+  "pref:zoom.stealth.audio.output_latency_ms",
+  "pref:zoom.stealth.audio.start_delay_max_ms",
+  "pref:zoom.stealth.audio.start_delay_min_ms"
+ ]
+}

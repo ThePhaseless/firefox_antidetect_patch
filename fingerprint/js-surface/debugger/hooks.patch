@@ -11,17 +11,18 @@ index 6363c0c5110d30071e9b18a25e4500dd290570b6..4db243f105a0708a2ae59a4ea87d7f58
      // But just in case, avoid any possible duplicate call to attach.
      if (this.alreadyAttached) {
 diff --git a/devtools/shared/heapsnapshot/tests/gtest/moz.build b/devtools/shared/heapsnapshot/tests/gtest/moz.build
-index c02913fac9def98eb43df329bd7d5d62c2597ea8..2a8b7f7d0f5e22186e323f8ce0dd19c09021696c 100644
+index c02913fac9def98eb43df329bd7d5d62c2597ea8..a8622e914d52866787c30cefaaa895d4442a6855 100644
 --- a/devtools/shared/heapsnapshot/tests/gtest/moz.build
 +++ b/devtools/shared/heapsnapshot/tests/gtest/moz.build
-@@ -29,3 +29,5 @@ if CONFIG["CC_TYPE"] == "clang":
+@@ -28,4 +28,6 @@ UNIFIED_SOURCES = [
+ if CONFIG["CC_TYPE"] == "clang":
      CXXFLAGS += ["-Wno-inconsistent-missing-override"]
  
- FINAL_LIBRARY = "xul-gtest"
-+
 +UNIFIED_SOURCES += ["TestStealthDebugger.cpp"]  # STEALTH-HOOK(fingerprint/js-surface/debugger)
++
+ FINAL_LIBRARY = "xul-gtest"
 diff --git a/js/src/debugger/Debugger.cpp b/js/src/debugger/Debugger.cpp
-index 734904920529c1a426772aae5513b37c7d5b76e7..64dab1e4bfab0d8cc04e3eb29d3e702de690bbfb 100644
+index 734904920529c1a426772aae5513b37c7d5b76e7..3531ba93aff6817330784c2a7f94b6d3990b6562 100644
 --- a/js/src/debugger/Debugger.cpp
 +++ b/js/src/debugger/Debugger.cpp
 @@ -134,6 +134,8 @@
@@ -33,51 +34,19 @@ index 734904920529c1a426772aae5513b37c7d5b76e7..64dab1e4bfab0d8cc04e3eb29d3e702d
  namespace js {
  
  namespace frontend {
-@@ -5093,16 +5095,19 @@ bool Debugger::addDebuggeeGlobal(JSContext* cx, Handle<GlobalObject*> global) {
-     return false;
-   }
+@@ -5085,6 +5087,7 @@ bool Debugger::addDebuggeeGlobal(JSContext* cx, Handle<GlobalObject*> global) {
+   //
+   // All five indications must be kept consistent.
  
-+  mozilla::StealthDebuggerReadMode(cx, object, &invisibleDebuggee_);  // STEALTH-HOOK(fingerprint/js-surface/debugger)
-   // There can be no GC past this point.
-   JS::AutoAssertNoGC nogc;
++  if (mozilla::StealthDebuggerReadMode(cx, object)) return mozilla::StealthDebuggerTrack(cx, debuggees, debuggeeZones, global);  // STEALTH-HOOK(fingerprint/js-surface/debugger)
+   AutoRealm ar(cx, global);
+   Zone* zone = global->zone();
  
-   // (1)
-   auto& globalDebuggers = global->getDebuggers(nogc);
-+  if (!invisibleDebuggee_)  // STEALTH-HOOK(fingerprint/js-surface/debugger)
-   if (!globalDebuggers.append(Realm::DebuggerVectorEntry(this, debuggeeLink))) {
-     ReportOutOfMemory(cx);
-     return false;
-   }
-   auto globalDebuggersGuard = MakeScopeExit([&] { globalDebuggers.popBack(); });
-+  mozilla::StealthDebuggerReleaseIfInvisible(invisibleDebuggee_, globalDebuggersGuard);  // STEALTH-HOOK(fingerprint/js-surface/debugger)
- 
-   // (2)
-   if (!debuggees.put(global)) {
-@@ -5124,6 +5129,7 @@ bool Debugger::addDebuggeeGlobal(JSContext* cx, Handle<GlobalObject*> global) {
-     }
-   });
- 
-+  if (invisibleDebuggee_) return mozilla::StealthDebuggerReleaseGuards(globalDebuggersGuard, debuggeesGuard, debuggeeZonesGuard);  // STEALTH-HOOK(fingerprint/js-surface/debugger)
-   // (4)
-   if (trackingAllocationSites) {
-     Debugger::addAllocationsTracking(cx, global);
-@@ -5226,6 +5232,7 @@ void Debugger::removeDebuggeeGlobal(JS::GCContext* gcx, GlobalObject* global,
+@@ -5226,6 +5229,7 @@ void Debugger::removeDebuggeeGlobal(JS::GCContext* gcx, GlobalObject* global,
    // the same zone. If after recomputing the debuggee zone set, this global's
    // zone is not in the set, then we must remove ourselves from the zone's
    // vector of observing debuggers.
-+  if (!invisibleDebuggee_)  // STEALTH-HOOK(fingerprint/js-surface/debugger)
++  if (mozilla::StealthDebuggerListed(globalDebuggersVector, this))  // STEALTH-HOOK(fingerprint/js-surface/debugger)
    globalDebuggersVector.erase(
        findDebuggerInVector(this, &globalDebuggersVector));
  
-diff --git a/js/src/debugger/Debugger.h b/js/src/debugger/Debugger.h
-index 50438c8f63bbb278d665ad9d4c9975486a537b05..f1f2d12e55bfbd3c0518502c0852e577f8b2ec31 100644
---- a/js/src/debugger/Debugger.h
-+++ b/js/src/debugger/Debugger.h
-@@ -691,6 +691,7 @@ class Debugger : private mozilla::LinkedListElement<Debugger> {
-   using AllocationsLog = js::TraceableFifo<AllocationsLogEntry>;
- 
-   AllocationsLog allocationsLog;
-+  bool invisibleDebuggee_ = false;  // STEALTH-HOOK(fingerprint/js-surface/debugger)
-   bool trackingAllocationSites;
-   double allocationSamplingProbability;
-   size_t maxAllocationsLogLength;

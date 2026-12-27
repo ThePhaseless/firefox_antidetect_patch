@@ -67,24 +67,16 @@
 //    gfxPlatformFontList::FindAndAddFamiliesLocked) and then the bundle family
 //    list, and nothing else. CSS generics do not depend on this path -
 //    AddGenericFonts already forces the base class under bundle-only, so
-//    serif/sans-serif/monospace/cursive resolve through
-//    StealthDeclaredGenericFont (StealthBundleFontList.h, reached through
-//    StealthPrependDeclaredGeneric in gfxPlatformFontList::
-//    ResolveGenericFontNames).
-//
-//    (The text said `StealthGenericWindowsFont`, a name that exists nowhere in
-//    the tree; StealthDeclaredGenericFont is the function that does what the
-//    sentence describes.)
+//    serif/sans-serif/monospace/cursive resolve through the font.name-list
+//    prefs of Windows (StealthWindowsFontPrefs.js).
 //
 //  - AddGenericFonts: StealthUsePrefFontList(this, usePrefFontList)
 //
 //    when pref fonts exist, use standard pref font lookup. Stealth: also force
 //    this path when bundle-only, so the CSS generics resolve via the base-class
-//    ResolveGenericFontNames (StealthDeclaredGenericFont -> Windows fonts,
-//    through StealthPrependDeclaredGeneric) instead of fontconfig, which would
-//    map them to a host font we have dropped (making serif/monospace collapse
-//    to Arial). (Same correction as above: the name used to be
-//    `StealthGenericWindowsFont`.)
+//    ResolveGenericFontNames (the font.name-list prefs of Windows) instead of
+//    fontconfig, which would map them to a host font we have dropped (making
+//    serif/monospace collapse to Arial).
 
 #include <stdint.h>
 
@@ -130,23 +122,19 @@ void StealthDeclareTextOptions(FcPattern* aPattern);
 // Returns whether the options changed, as UpdateSystemFontOptions does.
 bool StealthUpdateSystemFontOptions(gfxFcPlatformFontList* aList);
 
-// The body of gfxFcPlatformFontList::GetDefaultFontForPlatform: the family of
-// the declared row "-moz-default" of zoom.stealth.fonts.generics for the
-// language group, looked up in the font list. FontFamily() when no row matches
-// or the family is not in the list: Mozilla's last resort (the first family of
-// the list) then applies.
+// The body of gfxFcPlatformFontList::GetDefaultFontForPlatform: Arial, the
+// family Windows answers (gfxDWriteFontList::GetDefaultFontForPlatform), looked
+// up in the font list. FontFamily() when it is not in the list: Mozilla's last
+// resort (the first family of the list) then applies.
 FontFamily StealthDefaultFontForPlatform(
     gfxFcPlatformFontList* aList,
-    FontVisibilityProvider* aFontVisibilityProvider, nsAtom* aLanguage);
+    FontVisibilityProvider* aFontVisibilityProvider);
 
 // AddPatternToFontList: true when the pattern arrives with no family (see the
-// comment above). InitFontListForPlatform: true under bundle-only, when only
+// comment above). InitFontListForPlatform: true, as only
 // the app-bundled set (processed just before the hook) populates the list.
-// The Core takes the flag as a value so a test can see the answer of stock
-// Firefox.
 bool StealthDropPatternWithoutFamily(
     const RefPtr<gfxFontconfigFontFamily>& aFamily);
-bool StealthSkipsSystemFontSetCore(bool aBundleOnly);
 bool StealthSkipsSystemFontSet(const gfxPlatformFontList* aList);
 
 // Bundle-only: builds the shared family list and, eagerly (Linux builds faces

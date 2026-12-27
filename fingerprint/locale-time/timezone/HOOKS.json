@@ -45,6 +45,17 @@
   "test": "wrapper:tests/test_a_launch_and_a_context_timezone_reach_the_page_e2e.py::test_a_launch_and_a_context_timezone_reach_the_page"
  },
  {
+  "file": "docshell/base/BrowsingContext.cpp",
+  "function": "void BrowsingContext::DidSet(FieldIndex<IDX_TimezoneOverride>,",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  StealthAnnounceDeclaredTimezone(this, aOldValue, timezoneOverride);  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "wrapper:tests/test_context_locale_e2e.py::test_a_worker_with_its_own_language_ignores_the_accept_languages_pref",
+  "anchor": "the end of BrowsingContext::DidSet(FieldIndex<IDX_TimezoneOverride>), after the realm of the page has moved",
+  "why": "the sandboxes of Juggler take the zone and the languages at their birth (Sandbox.cpp:1388-1400) and DidSet does not move them; the value stays the field's. The test is the one that on the engine of the 14 read the zone of the file late in the page of a context (test_context_locale_e2e.py:424, \"never read the zone of the file\")",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51533639075"
+ },
+ {
   "file": "dom/base/Document.cpp",
   "function": "",
   "kind": "add",
@@ -117,6 +128,14 @@
   "test": "gtest:StealthTimezone.LocalTimeIsTheDeclaredZonesWallClock"
  },
  {
+  "file": "dom/base/test/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [\"TestStealthDocumentLanguage.cpp\"]  # STEALTH-HOOK(fingerpri",
+  "kind": "add",
+  "form": "registration",
+  "line": "LOCAL_INCLUDES += [\"/dom/workers\"]  # STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "gtest:StealthContainerTimezone.AnIdMatchesWholeOrNotAtAll"
+ },
+ {
   "file": "dom/xslt/xslt/txEXSLTFunctions.cpp",
   "function": "",
   "kind": "add",
@@ -126,20 +145,24 @@
  },
  {
   "file": "dom/xslt/xslt/txEXSLTFunctions.cpp",
-  "function": "",
+  "function": "nsresult txEXSLTFunctionCall::evaluate(txIEvalContext* aContext,",
   "kind": "add",
-  "form": "registration",
-  "line": "#include \"StealthExsltTime.h\"  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
-  "test": "node:juggler/tests/exslt_time_finds_the_source_document_as_the_file_does.test.mjs#ours finds the source document the way getSourceDocument does, and explodes in its zone"
+  "form": "anchor",
+  "line": "      StealthTimeDocumentScope stealthTimeDocument(sourceDoc);  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "test": "wrapper:tests/test_a_launch_and_a_context_timezone_reach_the_page_e2e.py::test_a_launch_and_a_context_timezone_reach_the_page",
+  "anchor": "NS_ENSURE_STATE(sourceDoc);",
+  "why": "sourceDoc is known only here.",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51533639075"
  },
  {
   "file": "dom/xslt/xslt/txEXSLTFunctions.cpp",
   "function": "nsresult txEXSLTFunctionCall::evaluate(txIEvalContext* aContext,",
   "kind": "rewrite",
   "form": "wrap-call",
-  "line": "      StealthExplodeTime(aContext, time, timezone, &prtime);  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
+  "line": "      StealthExplodeTime(time, timezone, &prtime);  // STEALTH-HOOK(fingerprint/locale-time/timezone)",
   "removed": "      PR_ExplodeTime(time, timezone, &prtime);",
-  "test": "node:juggler/tests/exslt_time_finds_the_source_document_as_the_file_does.test.mjs#ours finds the source document the way getSourceDocument does, and explodes in its zone"
+  "test": "wrapper:tests/test_a_launch_and_a_context_timezone_reach_the_page_e2e.py::test_a_launch_and_a_context_timezone_reach_the_page",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51525311144"
  },
  {
   "file": "js/xpconnect/src/Sandbox.cpp",

@@ -1,0 +1,9 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+# Read by dom/events/moz.build (one include line). The GTK build compiles the
+# shortcut table as Windows reads it, in a file of its own because of the macros.
+if CONFIG["MOZ_WIDGET_TOOLKIT"] == "gtk":
+    UNIFIED_SOURCES.remove("ShortcutKeyDefinitions.cpp")
+    SOURCES += ["StealthShortcutKeyDefinitions.cpp"]

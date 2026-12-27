@@ -3,14 +3,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-// Stealthfox: the two attributes Juggler sets; see nsIDocShell.idl for
-// where each is read (fileInputInterceptionEnabled by HTMLInputElement, the
-// file picker; bypassCSPEnabled by CSP_IsBypassedFor in nsCSPUtils). They are
-// declared by NS_DECL_NSIDOCSHELL and backed by two bit-fields of nsDocShell
-// that are false from construction (a default member initialiser in the
-// header): a docshell the automation never wrote to neither intercepts a file
-// picker nor bypasses a policy. The IDL declares the pair after
-// synchronizeLayoutHistoryState and persistLayoutHistoryState.
+// The attribute Juggler sets; see nsIDocShell.idl for where it is read
+// (fileInputInterceptionEnabled by HTMLInputElement, the file picker). It is
+// declared by NS_DECL_NSIDOCSHELL and backed by a bit-field of nsDocShell that
+// is false from construction (a default member initialiser in the header): a
+// docshell the automation never wrote to does not intercept a file picker. The
+// IDL declares it after synchronizeLayoutHistoryState.
 
 #include "nsDocShell.h"
 
@@ -23,17 +21,5 @@ nsDocShell::GetFileInputInterceptionEnabled(bool* aEnabled) {
 NS_IMETHODIMP
 nsDocShell::SetFileInputInterceptionEnabled(bool aEnabled) {
   mFileInputInterceptionEnabled = aEnabled;
-  return NS_OK;
-}
-
-NS_IMETHODIMP
-nsDocShell::GetBypassCSPEnabled(bool* aEnabled) {
-  *aEnabled = mBypassCSPEnabled;
-  return NS_OK;
-}
-
-NS_IMETHODIMP
-nsDocShell::SetBypassCSPEnabled(bool aEnabled) {
-  mBypassCSPEnabled = aEnabled;
   return NS_OK;
 }

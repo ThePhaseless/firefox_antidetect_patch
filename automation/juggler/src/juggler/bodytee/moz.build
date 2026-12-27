@@ -1,0 +1,28 @@
+# -*- Mode: python; indent-tabs-mode: nil; tab-width: 40 -*-
+# vim: set filetype=python:
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+# The copy of a response body for Network.getResponseBody: what the channel hands to Juggler's listener goes on to the page's
+# listener without the JavaScript of the parent process reading it, and a Mozilla stream listener tee writes the copy to a file on one
+# serial queue. In every build: it does not rest on WebRTC. When the contract id is not registered, NetworkObserver.js forwards the
+# bytes and answers every body as evicted.
+
+XPIDL_SOURCES = [
+    "nsIJugglerBodyTee.idl",
+]
+
+XPIDL_MODULE = "jugglerbodytee"
+
+SOURCES = [
+    "nsJugglerBodyTee.cpp",
+]
+
+XPCOM_MANIFESTS = [
+    "components.conf",
+]
+
+include("/ipc/chromium/chromium-config.mozbuild")
+
+FINAL_LIBRARY = "xul"

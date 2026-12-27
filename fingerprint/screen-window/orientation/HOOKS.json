@@ -1,0 +1,78 @@
+[
+ {
+  "file": "dom/base/ScreenOrientation.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthOrientationBranch.h\"  // STEALTH-HOOK(fingerprint/screen-window/orientation)",
+  "test": "wrapper:tests/test_the_orientation_lock_is_refused_as_on_a_declared_machine_e2e.py::test_the_orientation_lock_is_refused_as_on_a_declared_machine"
+ },
+ {
+  "file": "dom/base/ScreenOrientation.cpp",
+  "function": "already_AddRefed<Promise> ScreenOrientation::LockInternal(",
+  "kind": "rewrite",
+  "form": "excepted",
+  "line": "#if STEALTH_ORIENTATION_LOCK_ENDS_IN_DOM  // STEALTH-HOOK(fingerprint/screen-window/orientation)",
+  "removed": "#if !defined(MOZ_WIDGET_ANDROID) && !defined(XP_WIN)",
+  "test": "wrapper:tests/test_the_orientation_lock_is_refused_as_on_a_declared_machine_e2e.py::test_the_orientation_lock_is_refused_as_on_a_declared_machine",
+  "exception": "pm 23/12 (F140): Linux takes the Windows branch of LockInternal at build time, so one Mozilla preprocessor line gains MOZ_WIDGET_GTK and Mozilla's code for Windows runs unchanged, with no copy of the branch",
+  "reason_kind": "macro",
+  "pm": "approvato"
+ },
+ {
+  "file": "hal/windows/WindowsScreenConfiguration.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthOrientationLock.h\"  // STEALTH-HOOK(fingerprint/screen-window/orientation)",
+  "test": "gtest:StealthOrientationLock.ADeclaredMachineRefusesTheLock"
+ },
+ {
+  "file": "hal/windows/WindowsScreenConfiguration.cpp",
+  "function": "RefPtr<GenericNonExclusivePromise> LockScreenOrientation(",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (StealthOrientationLockRefused()) return GenericNonExclusivePromise::CreateAndReject(NS_ERROR_DOM_NOT_SUPPORTED_ERR, __func__);  // STEALTH-HOOK(fingerprint/screen-window/orientation)",
+  "test": "gtest:StealthOrientationLock.ADeclaredMachineRefusesTheLock"
+ },
+ {
+  "file": "widget/windows/WindowsUIUtils.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthTabletMode.h\"  // STEALTH-HOOK(fingerprint/screen-window/orientation)",
+  "test": "gtest:StealthTabletMode.ADeclaredMachineIsNotInTabletMode"
+ },
+ {
+  "file": "widget/windows/WindowsUIUtils.cpp",
+  "function": "void WindowsUIUtils::UpdateInWin10TabletMode() {",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (mozilla::widget::StealthTabletModeDeclared(sInTabletModeState)) return;  // STEALTH-HOOK(fingerprint/screen-window/orientation)",
+  "test": "gtest:StealthTabletMode.ADeclaredMachineIsNotInTabletMode"
+ },
+ {
+  "file": "widget/windows/WindowsUIUtils.cpp",
+  "function": "void WindowsUIUtils::UpdateInWin11TabletMode(TabletModeUpdateReason aReason) {",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (mozilla::widget::StealthTabletModeDeclared(sInTabletModeState)) return;  // STEALTH-HOOK(fingerprint/screen-window/orientation)",
+  "test": "gtest:StealthTabletMode.ADeclaredMachineIsNotInTabletMode"
+ },
+ {
+  "file": "widget/windows/tests/gtest/moz.build",
+  "function": "LOCAL_INCLUDES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"TestStealthDeclaredDevice.cpp\"]  # STEALTH-HOOK(fingerprint/screen-window/orientation)",
+  "test": "gtest:StealthTabletMode.ADeclaredMachineIsNotInTabletMode"
+ },
+ {
+  "file": "widget/windows/tests/gtest/moz.build",
+  "function": "LOCAL_INCLUDES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "LOCAL_INCLUDES += [\"/hal/windows\"]  # STEALTH-HOOK(fingerprint/screen-window/orientation)",
+  "test": "gtest:StealthOrientationLock.ADeclaredMachineRefusesTheLock"
+ }
+]

@@ -1,0 +1,38 @@
+[
+ {
+  "file": "netwerk/base/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "EXPORTS += [\"StealthFileDriveURL.h\"]  # STEALTH-HOOK(network/file-drive-url)",
+  "test": "gtest:TestStealthFileDriveURL.ADriveLetterAloneIsADirectory"
+ },
+ {
+  "file": "netwerk/base/nsURLParsers.cpp",
+  "function": "void nsNoAuthURLParser::ParseAfterScheme(const char* spec, int32_t specLen,",
+  "kind": "rewrite",
+  "form": "declared-value",
+  "line": "#if defined(STEALTH_EVERY_SYSTEM)  // STEALTH-HOOK(network/file-drive-url)",
+  "removed": "#if defined(XP_WIN)",
+  "test": "gtest:TestStealthFileDriveURL.ADriveLetterAloneIsADirectory",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51259064210"
+ },
+ {
+  "file": "netwerk/base/nsURLParsers.h",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthFileDriveURL.h\"  // STEALTH-HOOK(network/file-drive-url)",
+  "test": "gtest:TestStealthFileDriveURL.ADriveLetterAloneIsADirectory"
+ },
+ {
+  "file": "netwerk/base/nsURLParsers.h",
+  "function": "class nsNoAuthURLParser final : public nsBaseURLParser {",
+  "kind": "rewrite",
+  "form": "declared-value",
+  "line": "#if defined(STEALTH_EVERY_SYSTEM)  // STEALTH-HOOK(network/file-drive-url)",
+  "removed": "#if defined(XP_WIN)",
+  "test": "gtest:TestStealthFileDriveURL.ADriveLetterAloneIsADirectory",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51259064210"
+ }
+]

@@ -1,0 +1,3 @@
+# The launch counter: its module and its component (browser/components/moz.build includes this file).
+EXTRA_JS_MODULES += ["StealthLaunchCounter.sys.mjs"]
+EXTRA_COMPONENTS += ["StealthLaunchCounter.manifest"]

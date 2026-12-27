@@ -453,9 +453,9 @@ def assert_juggler_provenance(tree: Path) -> None:
     them must never be published. Measured 2026-07-25: firefox-14 and
     firefox-18 mark 4/4; stock builds mark 0/4.
 
-    TWO LAYOUTS. The Windows zip and the macOS tarballs pack the juggler into
-    omni.ja. The Linux tarballs carry no omni.ja at all - linux_release.sh tars
-    the pre-package dist/bin layout, where the juggler is loose in the tree
+    TWO LAYOUTS. A packaged archive packs the juggler into
+    omni.ja. A Linux tarball of the pre-package dist/bin layout carries no omni.ja
+    at all: there the juggler is loose in the tree
     (measured on firefox-18: 0 *.ja members, 21 loose juggler members). Reading
     only omni.ja made this gate raise on the Linux arm, and since Hard rule 4
     makes this script a publishing precondition, that would have blocked every
@@ -604,7 +604,7 @@ def assert_windows_runtime_is_shipped(tree: Path) -> None:
 RETAIL_MAR_CHANNELS = b"ACCEPTED_MAR_CHANNEL_IDS=firefox-mozilla-release"
 #: The calls that keep an answer of the update server from being acted on, as
 #: UpdateService.sys.mjs carries them (toolkit/mozapps/update/StealthUpdate.sys.mjs).
-UPDATE_REFUSALS = (b"StealthNoneOffered(", b"StealthUpdate.refusesDownload(")
+UPDATE_REFUSALS = (b"StealthNoneOffered(", b"stealthRefusesDownload(")
 
 
 def assert_updater_is_retails(tree: Path) -> None:
@@ -670,23 +670,36 @@ def assert_updater_is_retails(tree: Path) -> None:
     print("    updater as the retail, offered updates refused OK")
 
 
-#: The modules of the launch counter, as the browser's package serves them (resource:///modules/). BrowserGlue's one line
-#: imports the loader, which guards the import of the counter, so the loader is the one file a user's startup cannot do
-#: without: a package that lacks it fails here, in the build round, and not in the browser of a user.
-LAUNCH_COUNTER_MODULES = ("StealthLaunchCounterLoader.sys.mjs", "StealthLaunchCounter.sys.mjs")
+#: The modules of the launch counter, as the browser's package serves them (resource:///modules/). The counter is
+#: mandatory and the category that fires it only logs a module that is missing, so a package that lacks it fails here,
+#: in the build round, and not silently in the browser of a user.
+LAUNCH_COUNTER_MODULES = ("StealthLaunchCounter.sys.mjs",)
+
+#: The one start of the counter: this line of a .manifest of the browser's package. Without it the module is shipped
+#: and nothing runs it, and the browser says nothing about it.
+LAUNCH_COUNTER_CATEGORY = ("category browser-before-ui-startup resource:///modules/StealthLaunchCounter.sys.mjs "
+                           "StealthLaunchCounter.fire")
 
 
 def assert_launch_counter_is_shipped(tree: Path) -> None:
-    """The launch counter and its loader are in the browser's package: in browser/omni.ja under modules/, or loose in
-    browser/modules/ (the Linux tarball may carry the unpacked tree)."""
+    """The launch counter is in the browser's package and something starts it: the module in browser/omni.ja under
+    modules/, or loose in browser/modules/ (the Linux tarball may carry the unpacked tree), and the category line in a
+    .manifest of browser/omni.ja, or loose under browser/."""
     import stock_parity  # Mozilla's reader: optimized jars too
     shipped: set[str] = set()
+    manifest_lines: set[str] = set()
     for omni in sorted(tree.rglob("omni.ja")):
         rel = omni.relative_to(tree).as_posix()
         if rel != "browser/omni.ja" and not rel.endswith("/browser/omni.ja"):
             continue
         jar = stock_parity.open_jar(omni.read_bytes(), rel)
         shipped |= {n.split("/", 1)[1] for n in jar.entries if n.startswith("modules/") and n.count("/") == 1}
+        for n in jar.entries:
+            if n.endswith(".manifest"):
+                manifest_lines |= {l.strip() for l in jar[n].read().decode("utf-8", "replace").splitlines()}
+    for p in tree.rglob("*.manifest"):
+        if p.is_file() and "browser" in p.relative_to(tree).parts[:-1]:
+            manifest_lines |= {l.strip() for l in p.read_text(encoding="utf-8", errors="replace").splitlines()}
     for d in tree.rglob("modules"):
         if d.is_dir() and d.parent.name == "browser":
             shipped |= {f.name for f in d.iterdir() if f.is_file()}
@@ -694,9 +707,14 @@ def assert_launch_counter_is_shipped(tree: Path) -> None:
     if missing:
         raise ValidationError(
             f"the launch counter is not in the package: {', '.join(missing)} missing from browser/omni.ja "
-            "(modules/) and from browser/modules/. A browser without the loader would stop at start-up. "
+            "(modules/) and from browser/modules/. A browser without it counts nothing. "
             "Do not publish it.")
-    print("    launch counter and its loader are in the package OK")
+    if LAUNCH_COUNTER_CATEGORY not in manifest_lines:
+        raise ValidationError(
+            "the launch counter is in the package and nothing starts it: no .manifest of browser/omni.ja, and none "
+            f"loose under browser/, has the line '{LAUNCH_COUNTER_CATEGORY}'. A browser without it counts nothing. "
+            "Do not publish it.")
+    print("    launch counter is in the package and started OK")
 
 
 def _build_id(ini: Path) -> str:
@@ -873,7 +891,7 @@ def _selftest() -> int:
                     zf.writestr(m, "x")
         return d
 
-    refusing = b"x = StealthNoneOffered(u); if (StealthUpdate.refusesDownload()) {}"
+    refusing = b"x = StealthNoneOffered(u); if (stealthRefusesDownload()) {}"
     settings_ok = b"[Settings]\n" + RETAIL_MAR_CHANNELS + b"\n"
 
     def updtree(binary="updater.exe", settings=settings_ok, service=refusing,
@@ -1146,34 +1164,51 @@ def _selftest() -> int:
          assert_updater_is_retails),
     ]
 
-    def counter_tree(omni_members=(), loose_members=(), where="browser/omni.ja"):
+    def counter_tree(omni_members=(), loose_members=(), where="browser/omni.ja", manifest=LAUNCH_COUNTER_CATEGORY,
+                     manifest_where="browser/omni.ja", loose_manifest=None):
         d = tree()
-        if omni_members:
-            jar = d / where
+        jars: dict = {}
+        for m in omni_members:
+            jars.setdefault(where, {})[m] = "x"
+        if manifest is not None and loose_manifest is None:
+            jars.setdefault(manifest_where, {})["components/StealthLaunchCounter.manifest"] = manifest + "\n"
+        for name, members in jars.items():
+            jar = d / name
             jar.parent.mkdir(parents=True, exist_ok=True)
             with zipfile.ZipFile(jar, "w") as zf:
-                for m in omni_members:
-                    zf.writestr(m, "x")
+                for m, body in members.items():
+                    zf.writestr(m, body)
         for rel in loose_members:
             f = d / rel
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_bytes(b"x")
+        if loose_manifest is not None:
+            f = d / loose_manifest
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(manifest + "\n", encoding="utf-8")
         return d
 
-    both = ["modules/StealthLaunchCounterLoader.sys.mjs", "modules/StealthLaunchCounter.sys.mjs"]
+    one = ["modules/StealthLaunchCounter.sys.mjs"]
+    unpacked = ["browser/modules/StealthLaunchCounter.sys.mjs"]
     cases += [(name, factory, must_raise, assert_launch_counter_is_shipped) for name, factory, must_raise in [
-        ("the loader and the counter inside browser/omni.ja", lambda: counter_tree(both), False),
-        ("the loader and the counter loose in browser/modules (the unpacked Linux tree)",
-         lambda: counter_tree(loose_members=["browser/modules/StealthLaunchCounterLoader.sys.mjs",
-                                             "browser/modules/StealthLaunchCounter.sys.mjs"]), False),
-        ("the counter without its loader", lambda: counter_tree(both[1:]), True),
-        ("the loader without the counter", lambda: counter_tree(both[:1]), True),
+        ("the counter inside browser/omni.ja", lambda: counter_tree(one), False),
+        ("the counter loose in browser/modules (the unpacked Linux tree)",
+         lambda: counter_tree(loose_members=unpacked,
+                              loose_manifest="browser/components/StealthLaunchCounter.manifest"), False),
         ("no launch counter at all", lambda: counter_tree(["modules/AppConstants.sys.mjs"]), True),
         ("no browser/omni.ja", lambda: tree(), True),
-        ("the loader only in the OTHER omni.ja (the toolkit's, not the browser's)",
-         lambda: counter_tree(both, where="omni.ja"), True),
-        ("the loader under another directory of the browser's omni.ja",
-         lambda: counter_tree(["chrome/StealthLaunchCounterLoader.sys.mjs", both[1]]), True),
+        ("the counter only in the OTHER omni.ja (the toolkit's, not the browser's)",
+         lambda: counter_tree(one, where="omni.ja"), True),
+        ("the counter under another directory of the browser's omni.ja",
+         lambda: counter_tree(["chrome/StealthLaunchCounter.sys.mjs"]), True),
+        ("the module is there and no manifest starts it", lambda: counter_tree(one, manifest=None), True),
+        ("the module is there and the manifest names another category",
+         lambda: counter_tree(one, manifest=LAUNCH_COUNTER_CATEGORY.replace("before-ui", "idle")), True),
+        ("the module is there and the line is commented out",
+         lambda: counter_tree(one, manifest="# " + LAUNCH_COUNTER_CATEGORY), True),
+        ("the line only in the OTHER omni.ja", lambda: counter_tree(one, manifest_where="omni.ja"), True),
+        ("the line only in a loose manifest outside browser/",
+         lambda: counter_tree(one, loose_manifest="components/StealthLaunchCounter.manifest"), True),
     ]]
 
     bad = 0

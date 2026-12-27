@@ -5,6 +5,43 @@
   "kind": "add",
   "form": "registration",
   "line": "DIRS += [\"idwr\"]  # STEALTH-HOOK(fingerprint/fonts/idwr)",
-  "test": "wrapper:tests/test_a_screenshot_draws_the_text_of_the_bundled_fonts_as_the_content_does_e2e.py::test_the_text_of_a_bundled_family_is_drawn_by_the_screenshot_as_the_content_drew_it"
+  "test": "wrapper:tests/test_the_math_of_a_page_is_the_retail_windows_one_e2e.py::test_every_math_result_a_page_reads_is_the_retail_windows_one"
+ },
+ {
+  "file": "modules/libpref/Preferences.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthLibraries.h\"  // STEALTH-HOOK(fingerprint/fonts/idwr)",
+  "test": "wrapper:tests/test_the_math_of_a_page_is_the_retail_windows_one_e2e.py::test_with_the_rebuilt_libraries_off_the_math_is_the_hosts"
+ },
+ {
+  "file": "modules/libpref/Preferences.cpp",
+  "function": "already_AddRefed<Preferences> Preferences::GetInstanceForService() {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    mozilla::StealthBindMath();  // STEALTH-HOOK(fingerprint/fonts/idwr)",
+  "test": "wrapper:tests/test_the_math_of_a_page_is_the_retail_windows_one_e2e.py::test_with_the_rebuilt_libraries_off_the_math_is_the_hosts",
+  "anchor": "    gChangedDomPrefs = nullptr;",
+  "why": "The call must run after this process has read its prefs and before any page; Mozilla has no observer or callback at that point that a guard or a wrap could use."
+ },
+ {
+  "file": "modules/libpref/Preferences.cpp",
+  "function": "void Preferences::InitializeUserPrefs() {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  mozilla::StealthBindMath();  // STEALTH-HOOK(fingerprint/fonts/idwr)",
+  "test": "static:build/stealth_check_sources.py",
+  "anchor": "  sPImpl->mCurrentFile = std::move(prefsFile);",
+  "why": "The call must run after this process has read its prefs and before any page; Mozilla has no observer or callback at that point that a guard or a wrap could use."
+ },
+ {
+  "file": "modules/libpref/init/StaticPrefList.yaml",
+  "function": "",
+  "kind": "rewrite",
+  "form": "declared-value",
+  "line": "  value: false  # STEALTH-HOOK(fingerprint/fonts/idwr)",
+  "removed": "  value: true",
+  "test": "wrapper:tests/test_the_math_of_a_page_is_the_retail_windows_one_e2e.py::test_every_math_result_a_page_reads_is_the_retail_windows_one"
  }
 ]

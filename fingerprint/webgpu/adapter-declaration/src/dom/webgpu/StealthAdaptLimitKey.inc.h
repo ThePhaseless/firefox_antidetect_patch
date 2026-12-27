@@ -8,3 +8,14 @@
 // is not a header: another file that included it would declare a function of its own.
 
 static std::string_view ToJsKey(const Limit limit);
+
+// The bits the constructor's loop walks: with a declaration, the declared features instead of the host's, so that
+// Mozilla's loop inserts them into the setlike in its own order, the order of the bits, as on retail.
+// FeatureImplementationStatus is Adapter.cpp's own, above the include.
+static uint64_t StealthWebGPUFeatureBits(const uint64_t aHostBits) {
+  if (!StealthWebGPUDeclared()) {
+    return aHostBits;
+  }
+  return StealthWebGPUBitsOf<FeatureImplementationStatus>(
+      StealthDeclaredWebGPUFeatures());
+}

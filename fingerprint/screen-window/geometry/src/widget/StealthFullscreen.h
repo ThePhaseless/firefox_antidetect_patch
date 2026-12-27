@@ -17,12 +17,11 @@ class nsIWidget;
 
 namespace mozilla::widget {
 
-// The declared screen (CSS pixels, at the origin) times the CSS to device
-// scale, in desktop pixels, placed at aScreenOrigin. Nothing() without a
-// declared screen or with a scale that is not positive.
+// The declared screen (device pixels, at the origin) in desktop pixels, placed
+// at aScreenOrigin. Nothing() without a declared screen or with a desktop scale
+// that is not positive.
 Maybe<DesktopRect> StealthFullscreenRect(
-    const Maybe<CSSIntRect>& aDeclaredScreen,
-    CSSToLayoutDeviceScale aCSSToDevice,
+    const Maybe<LayoutDeviceIntRect>& aDeclaredScreen,
     DesktopToLayoutDeviceScale aDesktopToDevice,
     const DesktopPoint& aScreenOrigin);
 

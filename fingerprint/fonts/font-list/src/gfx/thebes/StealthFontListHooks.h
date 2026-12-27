@@ -15,10 +15,8 @@
 // used to carry in the Mozilla files are in FEATURE.md.
 //
 // Every function takes the font list (`this` of the hook) and, where the hook
-// wraps a Mozilla expression, the value Mozilla computed. Each has a pure core
-// `...Core(bool aBundleOnly, ...)` that decides from plain values: the
-// font list is bundle-only in every build, so the core is what lets a test see
-// the answer for aBundleOnly = false, the answer of stock Firefox.
+// wraps a Mozilla expression, the value Mozilla computed. The build is always
+// bundle-only, so none of them has a branch for any other list.
 
 #include <stdint.h>
 
@@ -44,49 +42,35 @@ class UnscaledFontDWrite;
 #endif
 
 // ReadCMAP: whether the entry's character map goes into the shared font list.
-// aMozilla is Mozilla's own term (`!IsUserFont()`). A bundled face is built
-// from file data, so IsUserFont() is true for it and Mozilla's term rejects the
-// whole list; a face made for src:local() is never published.
-bool StealthPublishCharacterMapCore(bool aMozilla, bool aBundleOnly,
-                                    bool aIsDataUserFont,
-                                    bool aIsLocalUserFont);
+// aMozilla is Mozilla's own term (`!IsUserFont()`), which is true for the faces
+// of the bundle (they are installed fonts). A data face publishes as well; a
+// face made for src:local() is never published.
 bool StealthPublishCharacterMap(const gfxFontEntry* aEntry, bool aMozilla);
 
-// GetFacesInitDataForFamily: under bundle-only the faces of the family come
-// from the manifest and no platform query runs. True when it appended them.
-bool StealthFacesForFamilyCore(
-    bool aBundleOnly, const nsACString& aFamilyName,
-    nsTArray<mozilla::fontlist::Face::InitData>& aFaces);
+// GetFacesInitDataForFamily: the faces of the family come from the manifest and
+// no platform query runs. Appends them and returns true.
 bool StealthFacesForFamily(
     const gfxPlatformFontList* aList, const mozilla::fontlist::Family* aFamily,
     nsTArray<mozilla::fontlist::Face::InitData>& aFaces);
 
 // The host substitute tables (registry FontSubstitutes and DirectWrite's own
-// list): skipped when the manifest carries the aliases
-// (StealthBundleFontList::UsesHostSubstitutes). Called at the top of
+// list): skipped when the manifest carries the aliases. Called at the top of
 // GetDirectWriteSubstitutes and GetFontSubstitutes, which are called from four
 // places in the tag and all four had the same condition.
-bool StealthSkipsHostSubstitutesCore(bool aBundleOnly);
 bool StealthSkipsHostSubstitutes(const gfxPlatformFontList* aList);
 
-// InitFontListForPlatform: "no font found" is the expected state when the
-// list is the bundle and nothing else (aMozilla: the count equals the bundled
-// count).
-bool StealthNoFontsFoundCore(bool aBundleOnly, bool aMozilla);
+// InitFontListForPlatform: "no font found" is the expected state when the list
+// is the bundle and nothing else, so the answer is always false.
 bool StealthNoFontsFound(const gfxPlatformFontList* aList, bool aMozilla);
 
-// InitSharedFontListForPlatform: the bundled DirectWrite collection is
-// appended to the family list, and its timing recorded, only when the list is
-// not bundle-only (the manifest is the list then). aBundled is Mozilla's own
-// condition (`mBundledFonts`).
-bool StealthBundledFontsApplyCore(bool aBundleOnly, bool aBundled);
+// InitSharedFontListForPlatform: the bundled DirectWrite collection is not
+// appended to the family list, and its timing is not recorded (the manifest is
+// the list). aBundled is Mozilla's own condition (`mBundledFonts`).
 bool StealthBundledFontsApply(const gfxPlatformFontList* aList,
                               const IDWriteFontCollection* aBundled);
 
-// GetFontsFromCollection: the system collection is not enumerated under
-// bundle-only; the bundled collection still is (its other caller).
-bool StealthSkipsHostCollectionCore(bool aBundleOnly, const void* aCollection,
-                                    const void* aSystemCollection);
+// GetFontsFromCollection: the system collection is not enumerated; the bundled
+// collection still is (its other caller).
 bool StealthSkipsHostCollection(const gfxPlatformFontList* aList,
                                 const IDWriteFontCollection* aCollection,
                                 const IDWriteFontCollection* aSystemCollection);
@@ -110,49 +94,43 @@ mozilla::gfx::UnscaledFontDWrite* StealthWithBundlePath(
 #endif
 
 // AddGenericFonts (fontconfig): the CSS generics are resolved by the base
-// class under bundle-only. aMozilla is Mozilla's `usePrefFontList`.
-bool StealthUsePrefFontListCore(bool aMozilla, bool aBundleOnly);
+// class, always. aMozilla is Mozilla's `usePrefFontList`.
 bool StealthUsePrefFontList(const gfxPlatformFontList* aList, bool aMozilla);
 
-// GlobalFontFallback: the cmap route is always taken under bundle-only.
-// aMozilla is Mozilla's `IsFontFamilyWhitelistActive()`.
-bool StealthUseCmapsCore(bool aMozilla, bool aBundleOnly);
+// GlobalFontFallback: the cmap route is always taken. aMozilla is Mozilla's
+// `IsFontFamilyWhitelistActive()`.
 bool StealthUseCmaps(const gfxPlatformFontList* aList, bool aMozilla);
 
-// A fallback search may skip a family whose character maps are not loaded
-// yet, and start an async load, only when the async pref is on and the font
-// list is not bundle-only: aPref is Mozilla's
-// StaticPrefs::gfx_font_rendering_fallback_async(). The one predicate both
+// A fallback search never skips a family whose character maps are not loaded
+// yet to start an async load: the answer is false whatever aPref (Mozilla's
+// StaticPrefs::gfx_font_rendering_fallback_async()) says. The one predicate both
 // sites that ask use (GlobalFontFallback, gfxFontGroup::FindFallbackFaceForChar).
-bool StealthMayDeferCmapLoadingCore(bool aBundleOnly, bool aPref);
 bool StealthMayDeferCmapLoading(const gfxPlatformFontList* aList, bool aPref);
 
-// CommonFontFallback: Mozilla has just filled aOut from the platform; under
-// bundle-only, when the manifest carries a fallback table, aOut becomes the
-// manifest's list, in its order.
-void StealthReplaceCommonFallbackFontsCore(
-    bool aBundleOnly, uint32_t aCh, mozilla::intl::Script aRunScript,
-    FontPresentation aPresentation, nsTArray<const char*>& aOut);
+// CommonFontFallback: Mozilla has just filled aOut from the platform; when the
+// manifest carries a fallback table, aOut becomes the manifest's list, in its
+// order.
 void StealthReplaceCommonFallbackFonts(const gfxPlatformFontList* aList,
                                        uint32_t aCh,
                                        mozilla::intl::Script aRunScript,
                                        FontPresentation aPresentation,
                                        nsTArray<const char*>& aOut);
 
-// FindAndAddFamiliesLocked, ResolveGenericFontNames, ResolveEmojiFontNames:
-// the overloads of the bundle-only functions of StealthBundleFontList.h that
-// read the flag from the font list.
+// FindAndAddFamiliesLocked: the alias lookup of StealthBundleFontList.h, for a
+// hook that has the font list.
 void StealthApplyAlias(const gfxPlatformFontList* aList, nsACString& aKey);
-void StealthPrependDeclaredGeneric(const gfxPlatformFontList* aList,
-                                   mozilla::StyleGenericFontFamily aGeneric,
-                                   const char* aLang,
-                                   nsTArray<nsCString>& aFamilies);
-void StealthPrependEmojiFamily(const gfxPlatformFontList* aList,
-                               nsTArray<nsCString>& aFamilies);
 
 // MemoryReporter::CollectReports: the bundled font files, with the report
 // function of this file.
 void StealthReportBundleFiles(nsIHandleReportCallback* aHandleReport,
                               nsISupports* aData);
+
+// The variation settings of a system face are applied through
+// IDWriteFontFace5, which a host below Windows build 16299 does not have:
+// there they are not applied (platform/windows-version).
+template <class Face>
+inline bool StealthWithFontFace5(const Face& aFace5, bool aWanted) {
+  return aFace5 && aWanted;
+}
 
 #endif  // GFX_STEALTHFONTLISTHOOKS_H

@@ -1,0 +1,66 @@
+{
+ "modified": [
+  "widget/GfxInfoBase.cpp",
+  "widget/gtk/GfxInfo.cpp",
+  "widget/gtk/moz.build"
+ ],
+ "added": {
+  "gfx/thebes/StealthGfxFeatureStatus.cpp": "100644",
+  "gfx/thebes/StealthGfxFeatureStatus.h": "100644",
+  "gfx/thebes/gtest/TestStealthGfxFeatureStatus.cpp": "100644",
+  "widget/gtk/StealthHostGLProbe.cpp": "100644"
+ },
+ "sha256": {
+  "gfx/thebes/StealthGfxFeatureStatus.cpp": "4bde3da74c25202beaeed88befbc8079663c638303487e944eeacd79efbd1752",
+  "gfx/thebes/StealthGfxFeatureStatus.h": "bb41e5399851e11c0aaca43b9b7e45f0f6fb96d346d08b80feb2b25f7c67f1ec",
+  "gfx/thebes/gtest/TestStealthGfxFeatureStatus.cpp": "694aafaa18bfc12a00bf1f692dd6eef134222d098b7cf548110f11c240968d7f",
+  "widget/gtk/StealthHostGLProbe.cpp": "139f766ac4f3fc595003d0a3b05adc3b803ad423d2fa32354cf503e503f4b159"
+ },
+ "inventory": [
+  {
+   "file": "widget/GfxInfoBase.cpp",
+   "category": "spoof",
+   "feature": "gfx-status",
+   "prefs": [
+    "zoom.stealth.gfx.feature_status"
+   ],
+   "added": 5,
+   "removed": 0,
+   "hunks": 4,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "GfxInfoBase::GetFeatureStatus; GfxInfoBase::GetFeatureSuggestedDriverVersion; GfxInfoBase::EvaluateDownloadedBlocklist",
+   "notes": "nsIGfxInfo answers from the declaration and the downloaded blocklist is not evaluated while declared."
+  },
+  {
+   "file": "widget/gtk/GfxInfo.cpp",
+   "category": "spoof",
+   "feature": "gfx-status",
+   "prefs": [
+    "zoom.stealth.gfx.feature_status"
+   ],
+   "added": 4,
+   "removed": 0,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "GfxInfo::GetData; GfxInfo::FireGLXTestProcess",
+   "notes": "The host is not probed while declared."
+  },
+  {
+   "file": "widget/gtk/moz.build",
+   "category": "spoof",
+   "feature": "gfx-status",
+   "prefs": [
+    "zoom.stealth.gfx.feature_status"
+   ],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "SOURCES",
+   "notes": "Adds our StealthHostGLProbe.cpp."
+  }
+ ]
+}

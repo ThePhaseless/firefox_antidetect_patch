@@ -21,77 +21,27 @@ struct SupportDecoderParams;
 
 /**
  * What this build reports it can decode, DECLARED by invisible_core instead of
- * derived from what the machine happens to have installed.
+ * derived from what the machine has installed.
  *
- * WHERE THE HOST-DEPENDENCE ACTUALLY IS, measured 2026-08-08 across four arms
- * (retail Windows headed, retail Windows headless, our Windows, our Linux) over
- * 45 media types and 8 decodingInfo configurations:
+ * PDMFactory is asked about a TRACK mime type (video/avc, video/hevc,
+ * video/av1, video/vp9, a dozen names Gecko defines), so declaring those covers
+ * every type string built from them; container rules, the codec-list AND and
+ * the H.264 profile and level windows of IsAllowedH264Codec stay Gecko's own
+ * host-independent logic, so there is no hook in DecoderTraits.cpp.
  *
- *   our Windows vs retail Windows      45/45 and 8/8 identical
- *   our Linux   vs retail Windows      12 canPlayType rows differ, all of them
- *                                      avc1 with a supported profile, plus
- *                                      hev1/hvc1
+ * Only query roads answer from the declaration: PDMFactory::Supports
+ * (MP4Decoder, MatroskaDecoder, WebMDecoder, KeySystemConfig,
+ * MediaKeySystemAccess, GMPParent, MediaCapabilities with the codec-support
+ * cache off) and PDMFactory::SupportsAsync (the WebRTC branch of decodingInfo
+ * and the cache-backed path), which asks each platform module directly and so
+ * has its own hook. Decoder creation is untouched: CreateDecoder,
+ * GetDecoderModule and StrictSupportsAsync ask each module's own Supports, and
+ * the non-WebRTC decodingInfo is answered by StealthDeclaredDecodingInfoFor.
  *
- * So exactly one question is host-dependent: does this build have an H.264 (or
- * HEVC) decoder. The Linux build ships ffvpx with H.264 compiled out and reaches
- * for the system libavcodec, so two Linux users differ from EACH OTHER, which is
- * worse than differing from Windows.
- *
- * WHAT IS NOT HOST-DEPENDENT, and this correction matters because the previous
- * version of this table was built on the opposite belief. The rule that
- * baseline/main/extended/high answer and high10/high422/high444 do not, and that
- * the level must fall in [1, 6.2], is IsAllowedH264Codec in VideoUtils.cpp:1109
- * - a compiled Gecko constant, applied identically on every platform. Measuring
- * it on retail Windows and reading it as a Windows fact produced a 112-vs-84
- * split that looked like a rule worth declaring and was simply Gecko's own
- * arithmetic. Verified at the edges: avc1.644000 (level 0) and avc1.64403F
- * (level 6.3) answer empty on retail, exactly as that function says they must.
- *
- * WHY THE DECLARATION MOVED DOWN A LAYER. It used to sit in
- * DecoderTraits::CanHandleMediaType as a table of whole type STRINGS, which
- * could only ever hold the strings somebody had seen: measured that day, it
- * carried 3 of the 12 rows that actually differed. The space of type strings is
- * not enumerable - profile x constraint x level x container x the audio codec
- * travelling with it - so no list of strings can be complete.
- *
- * One layer down it is finite and small. PDMFactory::Supports is asked about a
- * TRACK mime type: video/avc, video/hevc, video/av1, video/vp9, audio/opus, a
- * dozen or so names Gecko itself defines. Declaring those covers every string
- * that can ever be built out of them, and everything above - container rules,
- * the codec-list AND, the profile and level windows - stays Gecko's own
- * host-independent logic. That is the difference between declaring a result and
- * declaring the alphabet the results are made of.
- *
- * PDMFactory::Supports is a QUERY path only; decoder creation does not go
- * through it. CreateDecoder and GetDecoderModule ask each platform module's own
- * Supports, so creating a decoder is untouched. Verified by reading the callers
- * against the 157.0.1 tree:
- *
- *   - Through PDMFactorySupport::IsSupported -> PDMFactorySupport::Supports ->
- *     PDMFactory::Supports: MP4Decoder::IsSupportedType, MatroskaDecoder,
- *     WebMDecoder, and MediaCapabilities when the codec-support cache pref is
- *     off (the synchronous branch).
- *   - Through the instance PDMFactory::SupportsMimeType, which builds a track
- *     info and calls Supports: KeySystemConfig, MediaKeySystemAccess, GMPParent.
- *   - NOT through MFMediaEngineDecoderModule::SupportsConfig: it asks a
- *     RemoteDecoderModule, not a PDMFactory.
- *   - Through PDMFactory::SupportsAsync, which asks each platform module
- *     directly and so carries the same hook at its entry. Since 159 the
- *     WebRTC branch of MediaCapabilities.decodingInfo asks here
- *     (WebrtcMediaDataDecoder::Supports -> PDMFactorySupport::IsSupportedAsync),
- *     and so does the cache-backed path (codec-support cache pref on).
- *   - NOT through PDMFactory::StrictSupportsAsync (159), which creates a real
- *     decoder as retail does; its only caller, the non-WebRTC decodingInfo,
- *     is answered by StealthDeclaredDecodingInfoFor after it.
- *
- * The declaration is consulted BEFORE the EME module, so on a build where EME is
- * present the declared answer wins over the EME answer.
- *
- * THE COST, stated because it is a trade and not a win: a declared "yes" for a
- * codec this build cannot decode means a site picks H.264 and the video does not
- * play, where today it falls back to WebM and plays. Fidelity to what a Windows
- * Firefox reports is bought with broken playback on Linux. The way out is to
- * ship the decoder, not to change this answer back.
+ * The declaration is consulted before the EME module, so it wins over the EME
+ * answer. A declared "yes" for a codec the build cannot decode (a platform
+ * without a bundled or system decoder) makes a site pick it and the video does
+ * not play.
  */
 
 /**
@@ -131,9 +81,9 @@ Maybe<media::DecodeSupportSet> StealthDeclaredDecodeSupportSet(
  * The hook of PDMFactory::Supports: true, with the declared set in *aOut, when
  * StealthDeclaredDecodeSupportSet declares the track mime type of aParams
  * (an empty set is an answer and is returned as it is); false when it does not
- * and Mozilla's code (EME, then the platform module) answers. It stands where
- * the first statement of Supports has always stood, so neither the EME module
- * nor the host's module is asked for a declared type.
+ * and Mozilla's code (EME, then the platform module) answers. It is the first
+ * statement of Supports, so neither the EME module nor the host's module is
+ * asked for a declared type.
  */
 bool StealthDeclaredDecodeSupportFor(const SupportDecoderParams& aParams,
                                      media::DecodeSupportSet* aOut);
@@ -296,35 +246,13 @@ struct MediaDecodingConfiguration;
  * The declared mediaCapabilities.decodingInfo answer for a whole video
  * configuration, or Nothing() when it is not declared (the caller then keeps
  * the engine's own answer). Called from
- * MediaCapabilities::CreateNonWebRTCDecodingInfo on both resolve branches.
+ * MediaCapabilities::CreateNonWebRTCDecodingInfo before the engine asks a real
+ * decoder, whose support and powerEfficient are the host's.
  *
  * Every codec named in the video configuration has to be declared, and the
- * three answers are ANDed across them - the same shape the engine uses in
- * MediaCapabilities::CreateNonWebRTCDecodingInfo, and the same shape canPlayType
- * uses for a codec list. One undeclared codec means the whole configuration is
- * undeclared and falls through to the real answer: an override, never a
- * replacement.
- *
- * Audio is deliberately not consulted. Gecko answers true/true/true for every
- * audio track it can decode (the kAudioTrack check in
- * MediaCapabilities::CreateNonWebRTCDecodingInfo, which is upstream code), and
- * audio decoding is bundled, so it carries no host dependence to declare away.
- *
- * THE HOOK APPLIES ON BOTH BRANCHES, the reject and the resolve one.
- * decodingInfo asks two questions - "is this type supported" and "can the
- * decoder actually handle this stream" - and the second one queries a real
- * decoder, so it is host-dependent twice over. It REJECTS on a build with no
- * H.264, and its powerEfficient comes from whether a hardware decoder answered.
- *
- * The previous version of this hook ran ONLY on the reject branch and answered
- * true/true/true, and it was wrong in both directions. It never reached Windows
- * at all, where the engine resolves and computes the three fields itself. And
- * on Linux it did nothing for av01 and vp09, which have real decoders there, so
- * the promise resolved, powerEfficient came back false, and retail Windows says
- * true. Measured 2026-08-08 against retail run HEADED - the mode a user's
- * machine is in, and the mode that answers differently: 4 of 8 rows still
- * differed with that hook in place. A declaration that only applies when the
- * engine fails is not a declaration, it is a fallback.
+ * three answers are ANDed across them, as the engine does in that function.
+ * One undeclared codec means the whole configuration is undeclared. Audio is
+ * not consulted: its decoders are bundled.
  *
  * Declared here rather than at PDMFactory::Supports because powerEfficient is
  * not a property of the track mime type: vp09 in mp4 reports true and a bare
@@ -335,6 +263,16 @@ struct MediaDecodingConfiguration;
  */
 Maybe<MediaCapabilitiesDecodingInfo> StealthDeclaredDecodingInfoFor(
     const MediaDecodingConfiguration& aConfiguration);
+
+/**
+ * Sets aPowerEfficient to the declared powerEfficient of aConfiguration, and
+ * leaves it when nothing is declared for it. For the software DRM branch of decodingInfo,
+ * whose answer otherwise comes from a decoder of the host: retail asks that
+ * decoder about the same clear stream, so the declaration is the same as
+ * without a key system.
+ */
+void StealthDeclarePowerEfficient(
+    const MediaDecodingConfiguration& aConfiguration, bool& aPowerEfficient);
 
 }  // namespace dom
 

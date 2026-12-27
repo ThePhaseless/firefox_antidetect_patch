@@ -12,6 +12,11 @@ Why it exists: in run 40593659072 the symbols step recompiled Rust and
 relinked xul after the package was made, and the archive it uploaded described
 a xul.dll (3E2BB500...) that was not the one shipped (030D79D8...). A crash
 report from that build could never have been read, and nothing said so.
+
+It refuses as well an archive whose symbols name a source file of a closed
+library (CLOSED_DIRS): the symbols of a release are published beside it, and a
+FILE record is the path of a source file. The message counts them and never
+prints one.
 """
 from __future__ import annotations
 
@@ -23,6 +28,10 @@ from pathlib import Path
 
 class MismatchError(Exception):
     pass
+
+
+#: The directories of the engine tree whose source files are not published.
+CLOSED_DIRS = (b"gfx/idwr",)
 
 
 def _guid_id(raw16: bytes, age: int) -> str:
@@ -146,5 +155,24 @@ def check(binaries: dict, ids: dict) -> list:
     return ok
 
 
+def closed_sources(symbols: Path) -> dict:
+    """symbol file in the archive -> how many of its FILE records name a file of a closed directory."""
+    found = {}
+    with zipfile.ZipFile(symbols) as z:
+        for name in z.namelist():
+            if not name.endswith(".sym"):
+                continue
+            with z.open(name) as lines:
+                for line in lines:
+                    if line.startswith(b"FILE ") and any(d in line.replace(b"\\", b"/").lower() for d in CLOSED_DIRS):
+                        found[name] = found.get(name, 0) + 1
+    return found
+
+
 def run(package: Path, symbols: Path) -> list:
+    found = closed_sources(symbols)
+    if found:
+        raise MismatchError("the symbols name source files of a closed library (%s): %s" % (
+            ", ".join(d.decode() for d in CLOSED_DIRS),
+            "; ".join("%s: %d FILE record(s)" % item for item in sorted(found.items()))))
     return check(package_binaries(package), symbol_ids(symbols))

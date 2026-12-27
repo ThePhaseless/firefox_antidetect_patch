@@ -25,10 +25,45 @@ import ab_package  # noqa: E402
 import lavapipe_build  # noqa: E402
 import published_release  # noqa: E402
 import py_junit  # noqa: E402
+from zip_fixture import zipped  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 ELF = b"\x7fELF" + b"\x02\x01\x01" + b"\0" * 40
 PE = b"MZ" + b"\x90\0\x03\0" + b"\0" * 40
+SERIES_MAIN_ENV = "SERIES_MAIN"
+
+
+@contextlib.contextmanager
+def series_main_env(value=None):
+    """The environment of the process while a case runs the command line: SERIES_MAIN is `value`, or absent (None), whatever the machine or the job has."""
+    was = os.environ.get(SERIES_MAIN_ENV)
+    if value is None:
+        os.environ.pop(SERIES_MAIN_ENV, None)
+    else:
+        os.environ[SERIES_MAIN_ENV] = value
+    try:
+        yield
+    finally:
+        if was is None:
+            os.environ.pop(SERIES_MAIN_ENV, None)
+        else:
+            os.environ[SERIES_MAIN_ENV] = was
+
+
+def cli(args, series_main=None):
+    """ab_package.main(args) with SERIES_MAIN controlled by the case (absent by default)."""
+    with series_main_env(series_main):
+        return ab_package.main(args)
+
+
+def clean_env(series_main=None):
+    """The environment of a child process: the one of this process, SERIES_MAIN as the case says (absent by default)."""
+    env = {k: v for k, v in os.environ.items() if k != SERIES_MAIN_ENV}
+    if series_main is not None:
+        env[SERIES_MAIN_ENV] = series_main
+    return env
+
+
 JA_FILES = {"modules/juggler/Helper.js": b"helper v1\n", "modules/Other.sys.mjs": b"other v1\n", "chrome/a.css": b"a{}\n"}
 
 
@@ -60,9 +95,7 @@ def make_tgz(path, files):
 
 
 def make_zip(path, files):
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name, data in files.items():
-            zf.writestr(name, data)
+    Path(path).write_bytes(zipped(files, zipfile.ZIP_DEFLATED))
 
 
 def package(ja=None, **changes):
@@ -112,13 +145,13 @@ def test_a_file_added_is_red():
 
 def test_a_file_added_that_a_source_of_ours_explains_is_green_and_names_its_source():
     """A new file of ours (the series adds it under <folder>/src/<tree path>) is explained like a changed one, by the rule of the basename or of juggler/."""
-    ja = dict(JA_FILES, **{"modules/StealthLaunchCounterLoader.sys.mjs": b"loader\n", "modules/juggler/StealthAtoms.sys.mjs": b"atoms\n"})
-    sources = ["browser/components/StealthLaunchCounterLoader.sys.mjs", "juggler/StealthAtoms.sys.mjs"]
+    ja = dict(JA_FILES, **{"modules/StealthLaunchCounter.sys.mjs": b"counter\n", "modules/juggler/StealthAtoms.sys.mjs": b"atoms\n"})
+    sources = ["browser/components/StealthLaunchCounter.sys.mjs", "juggler/StealthAtoms.sys.mjs"]
     report = compare(package(), package(ja=ja), sources=sources)
     assert report["verdict"] == "green" and "added" not in report["red"], report["red"]
-    assert {r["path"]: r["explained"] for r in report["added"]} == {"omni.ja!modules/StealthLaunchCounterLoader.sys.mjs": [sources[0]],
+    assert {r["path"]: r["explained"] for r in report["added"]} == {"omni.ja!modules/StealthLaunchCounter.sys.mjs": [sources[0]],
                                                                     "omni.ja!modules/juggler/StealthAtoms.sys.mjs": [sources[1]]}
-    assert "(explained by browser/components/StealthLaunchCounterLoader.sys.mjs)" in ab_package.summary(report)
+    assert "(explained by browser/components/StealthLaunchCounter.sys.mjs)" in ab_package.summary(report)
     report = compare(package(), package(ja=ja), sources=sources[:1])    # the atoms module has no source named: that one is red
     assert report["verdict"] == "red" and report["red"] == {"added": 1}
     assert [r["path"] for r in report["added"] if not r["explained"]] == ["omni.ja!modules/juggler/StealthAtoms.sys.mjs"]
@@ -128,6 +161,52 @@ def test_a_file_added_that_a_source_of_ours_explains_is_green_and_names_its_sour
 def test_a_file_missing_is_red():
     report = compare(package(), package(**{"defaults/pref/channel-prefs.js": None}))
     assert report["verdict"] == "red" and [r["path"] for r in report["missing"]] == ["defaults/pref/channel-prefs.js"]
+
+
+def test_a_file_missing_is_explained_only_by_a_deleted_source_of_ours():
+    ja = dict(JA_FILES, **{"modules/StealthOld.sys.mjs": b"old\n", "modules/juggler/Gone.jsm": b"gone\n"})
+    deleted = ["browser/components/StealthOld.sys.mjs", "juggler/content/Gone.jsm"]
+    report = compare(package(ja=ja), package(), removed_sources=deleted)
+    assert report["verdict"] == "green", report["red"]
+    assert {r["path"]: r["explained"] for r in report["missing"]} == {"omni.ja!modules/StealthOld.sys.mjs": [deleted[0]],
+                                                                      "omni.ja!modules/juggler/Gone.jsm": [deleted[1]]}
+    report = compare(package(ja=ja), package(), sources=deleted, removed_sources=deleted[:1])   # changed is not deleted: the other one stays red
+    assert report["red"] == {"missing": 1}, report["red"]
+    report = compare(package(**{"fonts/a.ttf": b"f"}), package(), removed_sources=["browser/fonts/a.ttf"])   # fonts keep their own rule
+    assert report["red"] == {"missing": 1}, report["red"]
+
+
+def test_components_manifest_is_explained_line_by_line():
+    manifests = {"browser/components/StealthOld.manifest": {"added": ["ours"], "removed": []}}
+    for new, red in ((b"a\nours\n", False), (b"a\nours\nothers\n", True), (b"a\nours\nours\n", True), (b"ours\n", True)):
+        report = compare(package(ja=dict(JA_FILES, **{"components/components.manifest": b"a\n"})),
+                         package(ja=dict(JA_FILES, **{"components/components.manifest": new})), manifests=manifests)
+        assert (report["verdict"] == "red") == red, (new, report["red"])
+
+
+def test_explain_names_the_deleted_sources_and_the_lines_of_a_changed_manifest():
+    with tempfile.TemporaryDirectory() as repo:
+        _git(repo, "init", "-q")
+
+        def write(rel, text):
+            path = Path(repo, rel)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="\n")
+
+        write("a/b/src/dom/Gone.sys.mjs", "gone\n")
+        write("a/b/src/dom/Moved.sys.mjs", "moved\n")
+        write("a/b/src/dom/x.manifest", "kept\nold\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "one")
+        old = _git(repo, "rev-parse", "HEAD")
+        _git(repo, "rm", "-q", "a/b/src/dom/Gone.sys.mjs", "a/b/src/dom/Moved.sys.mjs")
+        write("c/d/src/dom/Moved.sys.mjs", "moved\n")
+        write("a/b/src/dom/x.manifest", "kept\nnew\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "two")
+        result = ab_package.explain(repo, old, _git(repo, "rev-parse", "HEAD"))
+        assert result["removed_sources"] == ["dom/Gone.sys.mjs"], result
+        assert result["manifests"] == {"dom/x.manifest": {"added": ["new"], "removed": ["old"]}}, result
 
 
 def test_a_changed_binary_is_reported_and_green():
@@ -277,7 +356,7 @@ def test_a_ja_that_cannot_be_read_is_not_a_pass():
         except ab_package.Unreadable:
             pass
         with contextlib.redirect_stderr(io.StringIO()):
-            assert ab_package.main(["list", os.path.join(tmp, "a.tar.gz")]) == 2
+            assert cli(["list", os.path.join(tmp, "a.tar.gz")]) == 2
 
 
 def test_the_exit_code_is_one_when_red_and_the_report_is_written():
@@ -288,8 +367,8 @@ def test_the_exit_code_is_one_when_red_and_the_report_is_written():
         args = ["compare", os.path.join(tmp, "old.tar.gz"), os.path.join(tmp, "new.tar.gz"), "--report", os.path.join(tmp, "r.json"), "--summary", os.path.join(tmp, "s.md"),
                 "--intended", os.path.join(tmp, "none.json")]
         with contextlib.redirect_stdout(io.StringIO()):
-            assert ab_package.main(args) == 1
-            assert ab_package.main(["compare", os.path.join(tmp, "old.tar.gz"), os.path.join(tmp, "same.tar.gz"), "--intended", os.path.join(tmp, "none.json")]) == 0
+            assert cli(args) == 1
+            assert cli(["compare", os.path.join(tmp, "old.tar.gz"), os.path.join(tmp, "same.tar.gz"), "--intended", os.path.join(tmp, "none.json")]) == 0
         assert json.loads(Path(tmp, "r.json").read_text())["verdict"] == "red" and "RED" in Path(tmp, "s.md").read_text()
 
 
@@ -435,17 +514,20 @@ def test_an_explicit_published_tag_wins_and_the_resolver_runs_only_when_it_is_em
     steps = [s for s in xp["xpcshell"]["steps"] if "published_release.py" in str(s.get("run", ""))]
     assert len(steps) == 1 and steps[0]["if"].startswith("inputs.published_tag == '' &&") and "--name PUBLISHED_TAG" in steps[0]["run"]
     steps = [s for s in xp["prefs"]["steps"] if "published_release.py" in str(s.get("run", ""))]
-    assert len(steps) == 1 and "if" not in steps[0] and 'echo "PREFS_BASE_TAG=$LATEST" >> "$GITHUB_ENV"' in steps[0]["run"] and xp["prefs"]["env"]["PREFS_BASE_TAG"] == ""
+    # (the published mode of published-gate.yml names the base itself, in a step of its own: the resolver waits for `inputs.release_tag == ''`, nothing else)
+    assert len(steps) == 1 and steps[0].get("if") == "inputs.release_tag == ''" and 'echo "PREFS_BASE_TAG=$LATEST" >> "$GITHUB_ENV"' in steps[0]["run"] and xp["prefs"]["env"]["PREFS_BASE_TAG"] == ""
     # gate.yml: the input goes to the called workflow as it came, and its default is empty
     gate = _workflow("gate.yml")
-    assert gate["jobs"]["package-ab"]["with"]["published_tag"] == "${{ inputs.published_tag }}"
+    # (the published mode of published-gate.yml has no published_tag: its base is base_tag, which is empty in a candidate's gate)
+    assert gate["jobs"]["package-ab"]["with"]["published_tag"] == "${{ inputs.published_tag || inputs.base_tag }}"
     assert (gate.get(True) or gate["on"])["workflow_call"]["inputs"]["published_tag"]["default"] == ""
     # every call of the resolver has the token and the checkout that holds the script
     # (xpcshell.yml's main job takes it from engine-ci, the pushed commit's CI code, because its engine-series is the series at the binary's commit)
     for name in ("package-ab.yml", "xpcshell.yml"):
         text = (WORKFLOWS / name).read_text(encoding="utf-8")
         assert text.count("engine-series/platform/ci/src/scripts/ci/published_release.py") + text.count("engine-ci/platform/ci/src/scripts/ci/published_release.py") == text.count("published_release.py --repo")
-    assert (WORKFLOWS / "xpcshell.yml").read_text(encoding="utf-8").count("/platform/ci/src/scripts/ci/published_release.py\n") == 2
+    # (the sparse lists that hold the resolver: the main job's, the prefs job's, and the published mode's twin of the prefs job's, which is that list as it is)
+    assert (WORKFLOWS / "xpcshell.yml").read_text(encoding="utf-8").count("/platform/ci/src/scripts/ci/published_release.py\n") == 3
 
 
 # ---------------------------------------------------------------- RULE (decision ci-02, "derived, never written"), over every workflow and every CI script
@@ -667,8 +749,8 @@ def test_the_rule_detector_on_a_shell_script_checks_what_runs_and_not_the_commen
 def test_the_rule_reads_every_workflow_and_every_script_but_the_tests():
     names = [path.relative_to(ROOT).as_posix() for path, _ in rule_files()]
     assert len([n for n in names if n.startswith(".github/workflows/")]) >= 12 and len(names) >= 50, names
-    assert ".github/workflows/package-ab.yml" in names and "scripts/ci/node_bootstrap.sh" in names and "scripts/stock_parity.py" in names
-    assert "scripts/ci/published_release.py" in names and "scripts/make_release.sh" in names
+    assert ".github/workflows/package-ab.yml" in names and "scripts/ci/leg_toolchain.sh" in names and "scripts/stock_parity.py" in names
+    assert "scripts/ci/published_release.py" in names and "scripts/ci/package_linux.sh" in names
     assert not any("/test_" in n or "/tests/" in n or "__pycache__" in n for n in names), names
 
 
@@ -795,7 +877,11 @@ COMMIT_RULE_DECLARED = {
     "xpcshell.yml::prefs": "comparator: the preferences of two binaries dumped and compared by CI code (xpcshell_run.py prefs, prefs_dump.js); no test of the series runs",
     "gate.yml::wrapper-e2e": "the tests are the wrapper's, from its own repository at wrapper_ref (the pairing of a binary with a wrapper ref is the caller's: the refs are today's, the bytes are that run's)",
     "verify-assets.yml::drive": "the test is the wrapper's drive gate, from its own repository, on a release's archive; no test of the series runs",
+    "official-suite.yml::part": "the tests are the upstream playwright-python suite as the wrapper runs it, from its own repository at wrapper_ref (the pairing of a binary "
+                                "with a wrapper ref is the caller's, as for gate.yml::wrapper-e2e); no test of the series runs",
+    "official-suite.yml::verdict": "comparator: it reads application.ini of the candidate's archives to check which browser the parts launched; no test runs on the binary",
     "publish.yml::publish": "publisher: it seals and uploads the build's archives with the build's own series-commit.txt and runs no test on the binary",
+    "release.yml::seal": "publisher: it seals and attests the files of the release from the build's archives and series-commit.txt, the ones promote.yml publishes, and runs no test on the binary",
     "release-closed.yml::rows": "comparator: the preferences of the published binary are dumped by CI code (xpcshell_run.py prefs) and compared with main's "
                                 "tools/prefs-declared.json by main's judge (prefs-stale); no test of the series runs on the binary",
 }
@@ -858,7 +944,14 @@ def test_tests_and_binary_come_from_the_same_commit():
     for name, job_id in (("gate.yml", "gate"), ("xpcshell.yml", "xpcshell")):
         steps = docs[name]["jobs"][job_id]["steps"]
         series = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout") and (s["with"].get("path") == "engine-series")]
-        assert len(series) == 1 and SERIES_REF.fullmatch(series[0]["with"]["ref"]), (name, series)
+        # one checkout per mode: a candidate's, and, in gate.yml, the published mode's twin (`inputs.release_tag != ''`), whose commit is the seal's
+        published = [s for s in series if "inputs.release_tag != ''" in str(s.get("if", ""))]
+        assert len(series) - len(published) == 1 and len(published) == (1 if name == "gate.yml" else 0), (name, series)
+        for step in series:
+            assert SERIES_REF.fullmatch(step["with"]["ref"]), (name, step)
+        for step in published:
+            sealed = [s for s in steps if s.get("id") == SERIES_REF.fullmatch(step["with"]["ref"]).group(1)]
+            assert len(sealed) == 1 and "binary_series.py seal --dir art" in sealed[0]["run"] and sealed[0]["if"] == "inputs.release_tag != ''", (name, sealed)
         resolve = [s for s in steps if s.get("id") == "binary"]
         assert len(resolve) == 1 and "binary_series.py" in resolve[0]["run"] and '--own-run-id "$GITHUB_RUN_ID" --own-sha "$GITHUB_SHA"' in resolve[0]["run"], name
     xp_resolve = [s for s in docs["xpcshell.yml"]["jobs"]["xpcshell"]["steps"] if s.get("id") == "binary"][0]["run"]
@@ -1378,8 +1471,8 @@ def fc_rows(**more):
     return [intended_row(symbol=symbol, **more) for symbol, _v, _l in FC_CALLS]
 
 
-def declared(old, new, rows, source, zipped=False):
-    return compare(old, new, zipped=zipped, intended=rows, source=source)
+def declared(old, new, rows, source, zipped=False, **options):
+    return compare(old, new, zipped=zipped, intended=rows, source=source, **options)
 
 
 def test_the_four_imports_of_the_series_are_declared_by_rows_of_the_case_and_are_not_red():
@@ -1436,6 +1529,15 @@ def test_a_row_whose_cited_file_lacks_the_call_is_red_and_its_import_stays_red()
     with cited_tree() as source:  # a source that is no path of a file: a line, an absolute path, a parent, a drive
         for src in ("gfx/Fc.cpp:2", "gfx/Fc.cpp:99", "gfx/Fc.cpp:0", "gfx/Fc.cpp:", "../Fc.cpp", "/gfx/Fc.cpp", "gfx/../Fc.cpp", "C:/gfx/Fc.cpp", ""):
             assert declared(linux(), linux(FC_CALLS[:1]), [intended_row(source=src)], source)["red"] == {"new_host_import": 1, "intended_invalid": 1}, src
+
+
+def test_a_comment_that_names_the_call_does_not_satisfy_a_row():
+    for text in ("// FcConfigCreate();\n", "  int x; // was FcConfigCreate(a)\n", "/* FcConfigCreate(); */\n", "/*\n * FcConfigCreate(a)\n */\n"):
+        with cited_tree(text) as source:
+            report = declared(linux(), linux(FC_CALLS[:1]), [intended_row()], source)
+            assert report["red"] == {"new_host_import": 1, "intended_invalid": 1}, (text, report["red"])
+    with cited_tree('/* two\n   lines */\n  u = "http://x /*"; a = FcConfigCreate(); // FcConfigCreate(\n') as source:
+        assert ab_package.find_row(intended_row(), source) == ([3], None)
 
 
 def test_a_source_that_cites_a_line_is_refused_with_the_fix_by_the_loader_and_by_the_check():
@@ -1568,10 +1670,132 @@ def test_every_declared_row_of_scripts_ci_ab_intended_imports_json_finds_its_cal
     rows = ab_package.load_intended()
     failing = ["%s %s %s (%s): %s" % (r["os"], r["library"] or "(unversioned)", r["symbol"], r["source"], ab_package.check_row(r)) for r in rows if ab_package.check_row(r)]
     assert not failing, "; ".join(failing)
-    # The exact set the file declares today: none. The 72's four (FcConfigCreate, FcConfigSetRescanInterval, FcConfigSetCurrent on Linux, IsZoomed on
-    # Windows) are imported by the published firefox-72, so their rows are stale (series run 47691111689); a release that adds a host import adds its row here.
-    assert {(r["os"], r["library"], r["symbol"]) for r in rows} == set(), rows
-    assert all(r["why"].strip() for r in rows), rows
+    # The exact set the file declares today: none. A declaration lasts only until the published package has the import, and firefox-78 has all
+    # that were declared against firefox-77 (compare of its Linux package with these rows: intended stale 6). A release that adds a host import adds its row here.
+    assert rows == [], rows
+
+
+TWIN_NEW, TWIN_OLD = "_ZNK5blink7Decimal8toStringEv", "_ZNK5blink7Decimal8toStringB5cxx11Ev"
+ABI_MEMCMP = ("memcmp", "GLIBC_2.2.5", "libc.so.6")
+ABI_CXX11 = ("_ZNSt7__cxx1112basic_stringIcE6appendEPKc", "GLIBCXX_3.4.21", "libstdc++.so.6")  # what a package of the new ABI imports
+ABI_UNDER = [("_ZdlPv", "GLIBCXX_3.4", "libstdc++.so.6"), ("__cxa_thread_atexit", "CXXABI_1.3.7", "libstdc++.so.6"),
+             ("_ZTIe", "GLIBCXX_3.4.28", "libstdc++.so.6"), (TWIN_NEW, None, ""), ABI_MEMCMP]
+MOZCONFIG = 'if leg.family == "linux":\n    lines.append("export MOZ_STDCXX_COMPAT=1")\n'
+
+
+def abi_row(**more):
+    row = {"os": "linux", "library": "libstdc++.so.6", "runtime": "cxx-old-abi", "floor": {"GLIBCXX": "3.4.28", "CXXABI": "1.3.12"},
+           "also": [{"library": "libc.so.6", "symbol": "memcmp@GLIBC_2.2.5"}], "folder": "platform/ci", "source": "gfx/Fc.cpp", "why": "the old C++ ABI"}
+    row.update(more)
+    return ab_package.parse_intended(json.dumps([row]), "case")[0]
+
+
+def abi_published(*extra, memcmp_held=True, cxx11=(ABI_CXX11,)):
+    """The published package of the class cases: libxul imports the cxx11 name of the twin; another library of the package already imports memcmp."""
+    nss = make_elf(needed=("libc.so.6",), soname="libnss3.so", undefined=LIBC + ([ABI_MEMCMP] if memcmp_held else []), defined=["NSS_Init"])
+    return linux([(TWIN_OLD, None, "")] + list(cxx11) + list(extra), **{"libnss3.so": nss})
+
+
+def abi_candidate(undefined, memcmp_held=True):
+    nss = make_elf(needed=("libc.so.6",), soname="libnss3.so", undefined=LIBC + ([ABI_MEMCMP] if memcmp_held else []), defined=["NSS_Init"])
+    return linux(undefined, **{"libnss3.so": nss})
+
+
+def red_symbols(report):
+    return sorted(r["symbol"] for r in report["new_imports"] if r["provider"] is None and "declared" not in r)
+
+
+def test_a_class_row_accepts_what_the_old_cxx_abi_brings_up_to_its_floor():
+    with cited_tree(MOZCONFIG) as source:
+        report = declared(abi_published(), abi_candidate(ABI_UNDER), [abi_row()], source)
+    assert report["verdict"] == "green" and report["red"] == {} and report["counts"]["declared_imports"] == len(ABI_UNDER), (report["red"], red_symbols(report))
+
+
+def test_a_class_row_leaves_red_what_is_above_its_floor_or_outside_it():
+    over = [("_ZTIe", "GLIBCXX_3.4.29", "libstdc++.so.6"), ("__cxa_x", "CXXABI_1.3.13", "libstdc++.so.6"), ("__cxa_tm", "CXXABI_TM_1", "libstdc++.so.6"),
+            ("_Z9no_twin_v", None, ""), ("getenv", "GLIBC_2.2.5", "libc.so.6")]
+    with cited_tree(MOZCONFIG) as source:
+        report = declared(abi_published(), abi_candidate(ABI_UNDER + over), [abi_row()], source)
+        assert report["verdict"] == "red" and red_symbols(report) == ["_Z9no_twin_v", "_ZTIe@GLIBCXX_3.4.29", "__cxa_tm@CXXABI_TM_1", "__cxa_x@CXXABI_1.3.13",
+                                                                    "getenv@GLIBC_2.2.5"], red_symbols(report)
+        text = ab_package.summary(report)
+        for rule in ("class row: above the floor or outside it (CXXABI 1.3.12, GLIBCXX 3.4.28)", "class row: unversioned with no twin",
+                     "class row: not in the closed list"):
+            assert rule in text, text
+        # an import of the closed list that the published package does not have anywhere is a new call into the host
+        report = declared(abi_published(memcmp_held=False), abi_candidate(ABI_UNDER, memcmp_held=False), [abi_row()], source)
+        assert red_symbols(report) == ["memcmp@GLIBC_2.2.5"], red_symbols(report)
+        assert "class row: in the closed list, but no binary of the published package imports it from libc.so.6" in ab_package.summary(report)
+
+
+def test_a_class_row_accepts_nothing_once_the_published_package_has_the_old_abi():
+    with cited_tree(MOZCONFIG) as source:
+        report = declared(abi_published(cxx11=()), abi_candidate(ABI_UNDER), [abi_row()], source)
+    assert report["verdict"] == "red" and len(red_symbols(report)) == len(ABI_UNDER) and report["red"]["intended_stale"] == 1, report["red"]
+    assert "class row: the change of ABI is over: the published package imports no C++11-ABI name from libstdc++.so.6" in ab_package.summary(report)
+
+
+def test_a_class_row_leaves_red_the_twin_of_a_name_that_another_binary_loses():
+    def package_of(nss_extra, xul):
+        nss = make_elf(needed=("libc.so.6",), soname="libnss3.so", undefined=LIBC + [ABI_MEMCMP] + nss_extra, defined=["NSS_Init"])
+        return linux(xul, **{"libnss3.so": nss})
+
+    with cited_tree(MOZCONFIG) as source:
+        report = declared(package_of([(TWIN_OLD, None, "")], [ABI_CXX11]), package_of([], [(TWIN_NEW, None, "")]), [abi_row()], source)
+    assert TWIN_NEW in red_symbols(report), red_symbols(report)
+
+
+def test_a_class_row_that_main_lacks_or_holds_with_another_floor_or_list_is_listed_as_declared_by_the_branch():
+    with tempfile.TemporaryDirectory() as repo:
+        os.makedirs(os.path.join(repo, "scripts", "ci"))
+        file = os.path.join(repo, "scripts", "ci", "ab_intended_imports.json")
+        _git(repo, "init", "-q")
+        row = {k: v for k, v in abi_row().items() if k != "symbol"}  # as the file holds it
+        Path(file).write_text(json.dumps([row]), encoding="utf-8")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "the class row")
+        head = _git(repo, "rev-parse", "HEAD")
+
+        def new_rows(**more):
+            return ab_package.declared_by_branch([abi_row(**more)], file, main_commit=head)[0]
+
+        assert new_rows() == []
+        assert len(new_rows(floor={"GLIBCXX": "3.4.29"})) == 1 and len(new_rows(also=[])) == 1
+
+
+def test_a_class_row_is_invalid_when_the_build_setting_is_gone():
+    with cited_tree('# export MOZ_STDCXX_COMPAT=1\nlines.append("MOZ_STDCXX_COMPAT=1 as the retail")\n') as source:
+        report = declared(abi_published(), abi_candidate(ABI_UNDER), [abi_row()], source)
+    assert report["verdict"] == "red" and report["red"]["intended_invalid"] == 1 and len(red_symbols(report)) == len(ABI_UNDER), report["red"]
+    assert "sets MOZ_STDCXX_COMPAT=1" in ab_package.summary(report) and "class row: the class row is refused" in ab_package.summary(report)
+
+
+def test_a_class_row_that_accepts_nothing_is_stale():
+    held = abi_published(*ABI_UNDER)
+    with cited_tree(MOZCONFIG) as source:
+        report = declared(held, held, [abi_row()], source)
+        assert report["verdict"] == "red" and report["red"] == {"intended_stale": 1}, report["red"]
+        report = declared(held, held, [abi_row()], source, newer_is_release=True)
+        assert report["verdict"] == "green", report["red"]
+        report = declared(windows(), windows(), [abi_row()], source, zipped=True)  # the other system has nothing the row speaks of
+        assert report["verdict"] == "green", report["red"]
+
+
+def test_the_name_of_the_old_abi_is_the_cxx11_name_without_its_tag_and_its_namespace():
+    pairs = {"_Z12print_stderrRNSt7__cxx1118basic_stringstreamIcSt11char_traitsIcESaIcEEE": "_Z12print_stderrRSt18basic_stringstreamIcSt11char_traitsIcESaIcEE",
+             "_ZN3fmt3v117vformatB5cxx11ENS0_17basic_string_viewIcEE": "_ZN3fmt3v117vformatENS0_17basic_string_viewIcEE", TWIN_OLD: TWIN_NEW,
+             "_Z3usev": "_Z3usev"}
+    assert {k: ab_package.old_abi_name(k) for k in pairs} == pairs
+
+
+def test_a_class_row_that_is_not_complete_is_an_error():
+    for more in ({"runtime": "other"}, {"floor": {}}, {"floor": {"GLIBCXX": "3.x"}}, {"also": [{"library": "libc.so.6"}]}, {"os": "windows"}, {"symbol": "x"},
+                 {"library": "libc.so.6", "floor": {"GLIBC": "2.34"}}, {"floor": {"GLIBC": "2.34"}}, {"library": "libc.so.6"}):
+        try:
+            abi_row(**more)
+        except ValueError:
+            continue
+        raise AssertionError("accepted %r" % more)
 
 
 def test_the_cited_files_are_read_from_where_the_script_lies_in_the_series_and_in_the_tree():
@@ -1592,12 +1816,12 @@ def test_the_option_intended_reads_another_file_and_a_file_that_is_no_list_of_ro
         Path(tmp, "bad.json").write_text('[{"os": "linux"}]', encoding="utf-8")
         Path(tmp, "line.json").write_text(json.dumps(fc_rows(source="gfx/Fc.cpp:2")), encoding="utf-8")
         with gate_in_use(tmp, fc_rows()), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            assert ab_package.main(args) == 0  # the default: the file the gate reads when it is given none (here: rows of this case)
-            assert ab_package.main(args + ["--intended", os.path.join(tmp, "rows.json")]) == 0
-            assert ab_package.main(args + ["--intended", os.path.join(tmp, "none.json")]) == 1
-            assert ab_package.main(args + ["--intended", os.path.join(tmp, "bad.json")]) == 2
-            assert ab_package.main(args + ["--intended", os.path.join(tmp, "line.json")]) == 2  # a source that cites a line: refused by the loader
-            assert ab_package.main(args + ["--intended", os.path.join(tmp, "absent.json")]) == 2
+            assert cli(args) == 0  # the default: the file the gate reads when it is given none (here: rows of this case)
+            assert cli(args + ["--intended", os.path.join(tmp, "rows.json")]) == 0
+            assert cli(args + ["--intended", os.path.join(tmp, "none.json")]) == 1
+            assert cli(args + ["--intended", os.path.join(tmp, "bad.json")]) == 2
+            assert cli(args + ["--intended", os.path.join(tmp, "line.json")]) == 2  # a source that cites a line: refused by the loader
+            assert cli(args + ["--intended", os.path.join(tmp, "absent.json")]) == 2
 
 
 def test_the_job_exits_1_on_a_stale_row_and_on_an_invalid_row_alone():
@@ -1610,14 +1834,16 @@ def test_the_job_exits_1_on_a_stale_row_and_on_an_invalid_row_alone():
         Path(tmp, "moved.json").write_text(json.dumps([intended_row(source="gfx/NoCall.cpp")]), encoding="utf-8")  # the file is there and holds no call
         held, plain = os.path.join(tmp, "held.tar.gz"), os.path.join(tmp, "plain.tar.gz")
         with gate_in_use(tmp, []), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            assert ab_package.main(["compare", plain, plain, "--intended", os.path.join(tmp, "rows.json")]) == 0  # the rows stand: green
-            assert ab_package.main(["compare", held, held, "--intended", os.path.join(tmp, "rows.json")]) == 1  # stale: the published package imports them
-            assert ab_package.main(["compare", plain, plain, "--intended", os.path.join(tmp, "moved.json")]) == 1  # invalid: the file holds no call
+            assert cli(["compare", plain, plain, "--intended", os.path.join(tmp, "rows.json")]) == 0  # the rows stand: green
+            assert cli(["compare", held, held, "--intended", os.path.join(tmp, "rows.json")]) == 1  # stale: the published package imports them
+            assert cli(["compare", plain, plain, "--intended", os.path.join(tmp, "moved.json")]) == 1  # invalid: the file holds no call
 
 
 def test_the_cli_lists_the_declared_rows_that_origin_main_lacks_as_notices_and_in_the_summary_and_never_changes_the_verdict():
-    """`compare` from the command line prints a ::notice header with the count and one ::notice line per row that origin/main's copy of the file lacks
-    (os, library, symbol, source, why), writes the same list in the --summary file, and keeps its exit code; with no origin/main every row counts, with the reason."""
+    """`compare` from the command line prints a ::notice header with the count and one ::notice line per row that main's copy of the file lacks
+    (os, library, symbol, source, why), writes the same list in the --summary file, and keeps its exit code. Main is the commit --main-commit names (the sha the run
+    pinned), never the name main: with no --main-commit, or a commit the checkout lacks, every row counts, with the reason; a --main-commit that is not a full
+    lower-case 40-hex sha is refused (exit 2)."""
     rows = fc_rows()[:2]
     old_row, new_row = rows
 
@@ -1625,16 +1851,16 @@ def test_the_cli_lists_the_declared_rows_that_origin_main_lacks_as_notices_and_i
         done = subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], capture_output=True, text=True)
         assert done.returncode == 0, done.stderr
 
-    def run(args):
+    def run(args, series_main=None):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = ab_package.main(args)
+            code = cli(args, series_main)  # SERIES_MAIN is the case's: absent unless the case gives it
         return code, out.getvalue()
 
     with tempfile.TemporaryDirectory() as tmp, gate_in_use(tmp, rows):
         make_tgz(os.path.join(tmp, "plain.tar.gz"), linux())
         plain = os.path.join(tmp, "plain.tar.gz")
-        for name, committed in (("with_main", True), ("no_main", False)):
+        for name, committed in (("with_main", True), ("no_main", False), ("no_commit_given", None)):
             repo = os.path.join(tmp, name)
             os.makedirs(os.path.join(repo, "scripts", "ci"))
             file = os.path.join(repo, "scripts", "ci", "ab_intended_imports.json")
@@ -1642,32 +1868,117 @@ def test_the_cli_lists_the_declared_rows_that_origin_main_lacks_as_notices_and_i
             Path(file).write_text(json.dumps([old_row]), encoding="utf-8")
             git(repo, "add", "-A")
             git(repo, "commit", "-q", "-m", "one row")
-            if committed:
-                git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+            main_args = []
+            if committed is not None:  # a commit that is in the checkout, or one that is not
+                head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+                main_args = ["--main-commit", head if committed else "1" * 40]
             Path(file).write_text(json.dumps([old_row, new_row]), encoding="utf-8")
             summary_file = os.path.join(tmp, name + ".md")
-            code, out = run(["compare", plain, plain, "--intended", file, "--summary", summary_file])
+            code, out = run(["compare", plain, plain, "--intended", file, "--summary", summary_file, *main_args])
             assert code == 0  # the two rows stand and nothing else changed: the verdict is green, the list never changes it
             lines = [l for l in out.splitlines() if l.startswith("::notice")]
             written = Path(summary_file).read_text(encoding="utf-8")
             assert "## declared by this branch" in written
             if committed:
-                assert lines[0] == "::notice title=declared by this branch::1 rows of ab_intended_imports.json that origin/main lacks"
+                assert lines[0] == "::notice title=declared by this branch::1 rows of ab_intended_imports.json that main lacks"
                 assert len(lines) == 2 and lines[1].startswith("::notice::linux (unversioned) %s; source %s; why: " % (new_row["symbol"], new_row["source"]))
                 assert new_row["why"] in lines[1] and old_row["symbol"] not in "".join(lines)
                 assert "  - linux (unversioned) %s; source %s" % (new_row["symbol"], new_row["source"]) in written and "  - linux (unversioned) %s;" % old_row["symbol"] not in written
             else:
-                assert lines[0] == ("::notice title=declared by this branch::2 rows of ab_intended_imports.json that origin/main lacks "
-                                    "(origin/main is not in this checkout: every row counts)")
+                why = "main's commit %s is not in this checkout" % ("1" * 40) if committed is False else "no main commit was given (--main-commit, or SERIES_MAIN in the environment)"
+                assert lines[0] == "::notice title=declared by this branch::2 rows of ab_intended_imports.json that main lacks (%s: every row counts)" % why
                 assert len(lines) == 3 and old_row["symbol"] in lines[1] and new_row["symbol"] in lines[2]
             # the same exit code as before the list existed: a stale row still makes the job red, with the list printed
             held = os.path.join(tmp, "held.tar.gz")
             make_tgz(held, linux(FC_CALLS))
-            code, out = run(["compare", held, held, "--intended", file])
+            code, out = run(["compare", held, held, "--intended", file, *main_args])
             assert code == 1 and "::notice title=declared by this branch::" in out
+            # a main commit that is not a full lower-case sha is refused, not read as a name (a name moves between two jobs)
+            for bad in ("main", "origin/main", "abc1234", "A" * 40):
+                assert run(["compare", plain, plain, "--intended", file, "--main-commit", bad])[0] == 2
         # the default file (here: the rows of this case): the header is printed whatever the count
         code, out = run(["compare", plain, plain])
         assert code == 0 and any(l.startswith("::notice title=declared by this branch::") and " rows of " in l for l in out.splitlines())
+
+
+def _declared_case(tmp, name, old_row, new_row, origin_main=False):
+    """A git repo in `tmp` with a rows file that holds `old_row` at its only commit and both rows in the working tree (the branch's), as the case above makes it.
+    Returns (rows file, the sha of the commit). origin_main: also a refs/remotes/origin/main at that commit (the name main, which no run may read)."""
+    repo = os.path.join(tmp, name)
+    os.makedirs(os.path.join(repo, "scripts", "ci"))
+    file = os.path.join(repo, "scripts", "ci", "ab_intended_imports.json")
+
+    def git(*args):
+        done = subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+        return done.stdout.strip()
+
+    git("init", "-q")
+    Path(file).write_text(json.dumps([old_row]), encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-q", "-m", "one row")
+    head = git("rev-parse", "HEAD")
+    if origin_main:
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+    Path(file).write_text(json.dumps([old_row, new_row]), encoding="utf-8")
+    return file, head
+
+
+def _compare_cli(args, series_main=None):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        code = cli(args, series_main)
+    return code, [l for l in out.getvalue().splitlines() if l.startswith("::notice title=declared by this branch")]
+
+
+def test_the_main_commit_defaults_to_the_series_main_variable_and_a_bad_value_there_is_refused_as_the_flag_is():
+    """Without --main-commit, `compare` takes the commit of main from the environment variable SERIES_MAIN (a comparator that the workflow calls with no argument for it):
+    the list of the rows that main lacks is made against that commit, as with the flag; the flag wins over the variable; an empty variable is no commit; a value that is
+    not a full lower-case 40-hex sha (a name, a short sha, upper case) exits 2."""
+    rows = fc_rows()[:2]
+    old_row, new_row = rows
+    with tempfile.TemporaryDirectory() as tmp, gate_in_use(tmp, rows):
+        plain = os.path.join(tmp, "plain.tar.gz")
+        make_tgz(plain, linux())
+        file, head = _declared_case(tmp, "env_main", old_row, new_row)
+        base = ["compare", plain, plain, "--intended", file]
+        with_flag = _compare_cli(base + ["--main-commit", head])
+        from_env = _compare_cli(base, series_main=head)
+        assert with_flag == (0, ["::notice title=declared by this branch::1 rows of ab_intended_imports.json that main lacks"]), with_flag
+        assert from_env == with_flag, from_env  # the same list, from the variable alone
+        # the flag wins over the variable
+        code, header = _compare_cli(base + ["--main-commit", "1" * 40], series_main=head)
+        assert code == 0 and "main's commit %s is not in this checkout" % ("1" * 40) in header[0], header
+        # an empty variable is no commit: every row counts, with the reason
+        code, header = _compare_cli(base, series_main="")
+        assert code == 0 and "2 rows of ab_intended_imports.json that main lacks" in header[0] and "no main commit was given" in header[0], header
+        # the variable is checked as the flag is
+        for bad in ("main", "origin/main", "abc1234", "A" * 40, head + "0"):
+            assert _compare_cli(base, series_main=bad)[0] == 2, bad
+
+
+def test_without_the_flag_and_the_variable_every_row_counts_with_the_reason_and_origin_main_is_never_read():
+    """With neither --main-commit nor SERIES_MAIN the list of the rows is information only: every row counts, the header names both ways to give the commit, and the exit
+    code is the one of the verdict (0 for a plain package, 1 for a stale row). A refs/remotes/origin/main in the repository, at a commit that has the row, changes
+    nothing: the name main is never read."""
+    rows = fc_rows()[:2]
+    old_row, new_row = rows
+    with tempfile.TemporaryDirectory() as tmp, gate_in_use(tmp, rows):
+        plain, held = os.path.join(tmp, "plain.tar.gz"), os.path.join(tmp, "held.tar.gz")
+        make_tgz(plain, linux())
+        make_tgz(held, linux(FC_CALLS))
+        results = []
+        for name, origin_main in (("no_ref", False), ("with_origin_main", True)):
+            file, head = _declared_case(tmp, name, old_row, new_row, origin_main=origin_main)
+            if origin_main:
+                refs = subprocess.run(["git", "-C", os.path.dirname(os.path.dirname(file)), "for-each-ref", "refs/remotes/origin/main"], capture_output=True, text=True).stdout
+                assert head in refs  # the ref is there, at the commit that has the row
+            results.append((_compare_cli(["compare", plain, plain, "--intended", file]), _compare_cli(["compare", held, held, "--intended", file])))
+        green, stale = results[0]
+        assert green[0] == 0 and stale[0] == 1, (green, stale)
+        assert green[1] == ["::notice title=declared by this branch::2 rows of ab_intended_imports.json that main lacks "
+                            "(no main commit was given (--main-commit, or SERIES_MAIN in the environment): every row counts)"], green
+        assert results[1] == results[0], results  # origin/main present: the same lists, the same codes
 
 
 # ---------------------------------------------------------------- the declared imports belong to the newer side; a stale one is judged against the older side
@@ -1724,7 +2035,7 @@ def series_repo(tmp, rows=None):
     return repo, first, series_git(repo, "rev-parse", "HEAD")
 
 
-def run_series_compare(repo, tmp, old, new, *args, zipped=False):
+def run_series_compare(repo, tmp, old, new, *args, zipped=False, series_main=None):
     """`compare` of the copy of the script inside the series checkout, as the workflow runs it: (exit code, stdout, stderr, report)."""
     ext = "zip" if zipped else "tar.gz"
     pub, cand, report = os.path.join(tmp, "pub." + ext), os.path.join(tmp, "cand." + ext), os.path.join(tmp, "report.json")
@@ -1733,7 +2044,7 @@ def run_series_compare(repo, tmp, old, new, *args, zipped=False):
     for path, files in ((pub, old), (cand, new)):
         (make_zip if zipped else make_tgz)(path, files)
     done = subprocess.run([sys.executable, str(Path(repo).joinpath(*SERIES_CI, "ab_package.py")), "compare", pub, cand, "--report", report, *args],
-                          capture_output=True, text=True, encoding="utf-8")
+                          capture_output=True, text=True, encoding="utf-8", env=clean_env(series_main))
     return done.returncode, done.stdout, done.stderr, (json.loads(Path(report).read_text(encoding="utf-8")) if os.path.exists(report) else None)
 
 
@@ -1835,7 +2146,7 @@ def test_rows_at_exits_2_on_a_commit_that_is_not_there_one_without_the_rows_file
         with tempfile.TemporaryDirectory() as tmp:
             make_tgz(os.path.join(tmp, "a.tar.gz"), linux())
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                assert ab_package.main(["compare", os.path.join(tmp, "a.tar.gz"), os.path.join(tmp, "a.tar.gz"), "--rows-at", "HEAD"]) == 2
+                assert cli(["compare", os.path.join(tmp, "a.tar.gz"), os.path.join(tmp, "a.tar.gz"), "--rows-at", "HEAD"]) == 2
 
 
 def test_the_workflow_step_passes_rows_at_the_newer_commit_and_the_newer_is_release_flag_only_under_cand_tag():
@@ -1852,6 +2163,135 @@ def test_the_workflow_step_passes_rows_at_the_newer_commit_and_the_newer_is_rele
     assert 'NEWER=""' in head and 'NEWER="--newer-is-release"' in branch and 'TO="$CAND_FROM"' in branch, (head, branch)
     assert "--newer-is-release" not in other and "NEWER=" not in other.split("fi\n", 1)[0], "the flag is set outside the CAND_TAG branch"
     assert run.index('NEWER=""') < run.index('if [ -n "$CAND_TAG" ]') < run.index("--rows-at"), run
+
+
+GREPREFS = b'//@line 1 "$SRCDIR/modules/libpref/init/all.js"\npref("a.kept", 1);\npref("a.changed", 1);\n'
+PREFS = {"modules/libpref/init/all.js": {"added": ['pref("a.changed", 2);', 'pref("a.added", true);'], "removed": ['pref("a.changed", 1);']},
+         "browser/app/profile/firefox.js": {"added": ['pref("a.elsewhere", 1);'], "removed": []}}
+
+
+def _greprefs(data):
+    return package(ja=dict(JA_FILES, **{"greprefs.js": data}))
+
+
+def test_greprefs_is_explained_when_every_differing_line_is_a_pref_that_a_generator_changed():
+    new = GREPREFS.replace(b'"a.changed", 1', b'"a.changed", 2') + b'pref("a.added", true);\n'
+    report = compare(_greprefs(GREPREFS), _greprefs(new), prefs=PREFS)  # the markers did not move: no source is needed for them
+    assert report["verdict"] == "green", report["red"]
+    assert [r["explained"] for r in report["changed_ja_entry"] if r["path"] == "omni.ja!greprefs.js"] == [["modules/libpref/init/all.js"]]
+    # one line whose pref no generator changed (firefox.js is not named by a marker of greprefs.js) keeps the whole file red
+    for extra in (b'pref("a.nobody", 1);\n', b'pref("a.elsewhere", 1);\n', b"// words\n"):
+        report = compare(_greprefs(GREPREFS), _greprefs(new + extra), prefs=PREFS)
+        assert report["red"] == {"changed_ja_entry_unexplained": 1}, (extra, report["red"])
+
+
+def test_greprefs_is_red_when_the_package_has_another_value_or_loses_the_line():
+    for new in (GREPREFS.replace(b'"a.changed", 1', b'"a.changed", 3'),  # the source says 2
+                GREPREFS.replace(b'pref("a.changed", 1);\n', b""),  # the source gives it a new line: the package lost it
+                GREPREFS + b'pref("a.changed", 2);\n',  # the source replaced the old line: the package kept it
+                GREPREFS.replace(b'pref("a.kept", 1);\n', b"")):
+        report = compare(_greprefs(GREPREFS), _greprefs(new), prefs=PREFS)
+        assert report["red"] == {"changed_ja_entry_unexplained": 1}, (new, report["red"])
+
+
+def test_greprefs_line_markers_that_moved_are_explained_by_a_changed_source_of_the_series_only():
+    moved = GREPREFS.replace(b"//@line 1 ", b"//@line 3 ")
+    report = compare(_greprefs(GREPREFS), _greprefs(moved), sources=["modules/libpref/init/all.js"], prefs=PREFS)
+    assert report["verdict"] == "green", report["red"]
+    report = compare(_greprefs(GREPREFS), _greprefs(moved), sources=["browser/app/profile/firefox.js"], prefs=PREFS)
+    assert report["red"] == {"changed_ja_entry_unexplained": 1}, report["red"]
+
+
+def _fonts(*names, precomplete=None):
+    files = package(**{"fonts/" + n: b"font" for n in names})
+    if precomplete is not None:
+        files["precomplete"] = precomplete
+    return files
+
+
+def test_a_font_that_the_install_manifest_dropped_is_explained_and_any_other_missing_file_is_red():
+    old = _fonts("dropped.ttf", "kept.ttf")
+    report = compare(old, _fonts("kept.ttf"), removed_fonts=["dropped.ttf"])
+    assert report["verdict"] == "green" and [(r["path"], r["explained"]) for r in report["missing"]] == [("fonts/dropped.ttf", [ab_package.FONT_MANIFEST])], report["red"]
+    report = compare(old, _fonts(), removed_fonts=["dropped.ttf"])  # kept.ttf is still in the manifest
+    assert report["red"] == {"missing": 1}, report["red"]
+    report = compare(package(), package(**{"defaults/pref/channel-prefs.js": None}), removed_fonts=["channel-prefs.js"])  # not a font
+    assert report["red"] == {"missing": 1}, report["red"]
+
+
+def test_precomplete_is_explained_only_by_the_files_the_package_gains_and_loses():
+    old = _fonts("dropped.ttf", precomplete=b'remove "firefox"\nremove "fonts/dropped.ttf"\nrmdir "fonts/"\n')
+    new = _fonts(precomplete=b'remove "firefox"\n')
+    report = compare(old, new, removed_fonts=["dropped.ttf"])
+    assert report["verdict"] == "green", report["red"]
+    report = compare(old, _fonts(precomplete=b'remove "firefox"\nremove "nobody"\n'), removed_fonts=["dropped.ttf"])
+    assert report["red"] == {"changed_non_binary_unexplained": 1}, report["red"]
+    report = compare(old, new)  # the font itself is not explained: neither is the list that lost it
+    assert report["red"] == {"missing": 1, "changed_non_binary_unexplained": 1}, report["red"]
+
+
+def test_a_file_the_packaging_script_stages_owes_precomplete_no_line():
+    old = package(precomplete=b'remove "firefox"\n')
+    new = package(precomplete=b'remove "firefox"\n', **{"NOTICE.txt": b"n"})
+    report = compare(old, dict(new, precomplete=b'remove "firefox" \n'), sources=["x/NOTICE.txt"], staged=["NOTICE.txt"])
+    assert report["red"] == {"changed_non_binary_unexplained": 1}, report["red"]  # no line gained or lost: nothing to explain the change by
+    old = package(precomplete=b'remove "firefox"\nremove "fonts/dropped.ttf"\nrmdir "fonts/"\n', **{"fonts/dropped.ttf": b"font"})
+    report = compare(old, new, sources=["x/NOTICE.txt"], removed_fonts=["dropped.ttf"], staged=["NOTICE.txt"])
+    assert report["verdict"] == "green", report["red"]
+    report = compare(old, new, sources=["x/NOTICE.txt"], removed_fonts=["dropped.ttf"])  # nobody stages it: its line is missing
+    assert report["red"] == {"changed_non_binary_unexplained": 1}, report["red"]
+
+
+def test_explain_names_the_files_that_a_packaging_script_stages():
+    with tempfile.TemporaryDirectory() as repo:
+        _git(repo, "init", "-q")
+        script = Path(repo, "platform/ci/src/scripts/ci/package_linux.sh")
+        script.parent.mkdir(parents=True)
+        script.write_text('cp -aL "$DIST/." "$STAGING/"\ncp a/LICENSE.txt "$STAGING/LICENSE.txt"\ncp -a b/x.so b/v.json "$STAGING/lavapipe/"\n# cp c "$STAGING/no"\n', encoding="utf-8", newline="\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "c")
+        assert ab_package.staged_files(repo, _git(repo, "rev-parse", "HEAD")) == ["LICENSE.txt"]
+
+
+def test_explain_names_the_changed_prefs_and_the_fonts_the_manifest_dropped():
+    with tempfile.TemporaryDirectory() as repo:
+        _git(repo, "init", "-q")
+
+        def commit(patch, prefs, manifest):
+            for rel, text in (("a/hooks.patch", patch), ("b/src/modules/libpref/init/StealthPrefs.js", prefs), ("c/src/" + ab_package.FONT_MANIFEST, manifest)):
+                path = Path(repo, rel)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8", newline="\n")
+            Path(repo, "b/src/a.ttf").write_bytes(b"\x9f\x00" + prefs.encode())  # a binary file of the series that changes is not read
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-qm", "c")
+            return _git(repo, "rev-parse", "HEAD")
+
+        patch = 'diff --git a/modules/libpref/init/all.js b/modules/libpref/init/all.js\n@@ -1 +1 @@\n-pref("p.hook", 1);\n+pref("p.hook", %d);\n'
+        manifest = "FINAL_TARGET_FILES.fonts += [\n%s]\n"
+        old = commit(patch % 2, 'pref("s.kept", 1);\npref("s.changed", 1);\n', manifest % '    "a.ttf",\n    "b.ttf",\n')
+        new = commit(patch % 3, 'pref("s.kept", 1);\npref("s.changed", 2);\n', manifest % '    # "a.ttf", see [1]\n    "b.ttf",\n')
+        result = ab_package.explain(repo, old, new)
+        assert result["prefs"] == {"modules/libpref/init/all.js": {"added": ['pref("p.hook", 3);'], "removed": ['pref("p.hook", 2);']},
+                                   "modules/libpref/init/StealthPrefs.js": {"added": ['pref("s.changed", 2);'], "removed": ['pref("s.changed", 1);']}}, result["prefs"]
+        assert result["removed_fonts"] == ["a.ttf"], result
+
+
+def test_a_declared_import_is_found_by_the_plain_name_or_by_via():
+    chain = {"modules/fdlibm/inexact-math-override/math.h": "#define powf fdlibm_powf\n", "modules/fdlibm/src/e_powf.cpp": "float powf(float a, float b) { return scalbnf(a, 1); }\n"}
+
+    def row(**more):
+        return intended_row(**dict({"library": "libm.so.6", "symbol": "scalbnf@GLIBC_2.2.5", "via": "powf"}, **more))
+
+    with cited_tree("  int n = sscanf(s, f);\n  y = powf(a, b);\n", **chain) as source:
+        assert ab_package.check_row(intended_row(symbol="__isoc99_sscanf@GLIBC_2.7"), source) is None
+        assert ab_package.check_row(row(), source) is None
+        assert "calls scalbnf(" in ab_package.check_row(intended_row(symbol="scalbnf@GLIBC_2.2.5"), source)
+        assert "via is for a call of libm" in ab_package.check_row(row(library="libc.so.6"), source)
+        assert "calls getaddrinfo(" in ab_package.check_row(row(symbol="getaddrinfo@GLIBC_2.2.5"), source)
+        assert "does not rename atan2f" in ab_package.check_row(row(via="atan2f"), source)
+    with cited_tree("  y = powf(a, b);\n") as source:  # the Firefox tree without the override: the chain cannot be proved
+        assert "does not rename powf" in ab_package.check_row(row(), source)
 
 
 def cases() -> list:

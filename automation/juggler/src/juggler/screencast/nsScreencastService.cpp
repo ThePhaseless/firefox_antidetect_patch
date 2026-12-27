@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include "nsScreencastService.h"
+#include "ScreencastPace.h"
 
 #include <stdio.h>
 #include <algorithm>
@@ -83,12 +84,12 @@ const uint32_t kRetryDelayMs = 1000;
 // lands just short of the age lets it run to two ticks: measured with one
 // constant for both, 6 frames in 4 s where 16 were meant.
 //
-// And the age is never shorter than the period the caller asked for (see
-// HeartbeatAgeFor). With a fixed 250 ms every rate under 4 fps was filled up
+// And the age is never shorter than two periods of the rate asked (see
+// HeartbeatAgeMs). With a fixed 250 ms every rate under 4 fps was filled up
 // to about 4: asking for 2 delivered 11 frames in 3 s on CI, the ordinary
 // half-second gap between two captured frames being taken for silence. A
 // repetition must answer a capture that went quiet, never the rate itself.
-const uint32_t kHeartbeatMs = 250;
+// kHeartbeatMs and HeartbeatAgeMs are in ScreencastPace.h, where their test reads them.
 const uint32_t kHeartbeatTickMs = 100;
 
 StaticRefPtr<nsScreencastService> gScreencastService;
@@ -174,13 +175,9 @@ class nsScreencastService::Session final
         mFps(aFps),
         mHeartbeatAge(HeartbeatAgeFor(aFps)) {}
 
-  // The silence after which the last frame is repeated: kHeartbeatMs, or the
-  // period of the requested rate when that is longer, so a repetition never
-  // adds a frame the rate itself would not have. aFps is never 0: Start
-  // refuses it.
+  // The silence after which the last frame is repeated (ScreencastPace.h).
   static TimeDuration HeartbeatAgeFor(uint32_t aFps) {
-    return TimeDuration::FromMilliseconds(
-        std::max(double(kHeartbeatMs), 1000.0 / double(aFps)));
+    return TimeDuration::FromMilliseconds(HeartbeatAgeMs(aFps));
   }
 
   nsIWidget* Widget() const { return mWidget; }

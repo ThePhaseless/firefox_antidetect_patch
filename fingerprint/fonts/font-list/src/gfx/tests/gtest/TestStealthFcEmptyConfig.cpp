@@ -17,9 +17,14 @@
 #include <set>
 #include <string>
 
+#include "StealthBundleFontList.h"
 #include "StealthFcEmptyConfig.h"
+#include "StealthPasswordCharacter.h"
 #include "gfxPlatform.h"
 #include "gfxPlatformFontList.h"
+#include "mozilla/LookAndFeel.h"
+#include "nsString.h"
+#include "nsTArray.h"
 
 namespace {
 
@@ -205,35 +210,68 @@ TEST(StealthFcEmptyConfig, IdempotentAndStaysEmpty)
 }
 
 // The password character (StealthFcEmptyConfig.h): Windows' U+25CF whatever the
-// look and feel holds. The cases call our functions with plain values, so no GDK
-// entry is needed; the answer through LookAndFeel::GetPasswordCharacter is
-// TestStealthPasswordCharacter.cpp.
-TEST(StealthPasswordCharacterCore, BundleOnlyAnswersWindows)
+// look and feel holds. The case calls our function with plain values, so no GDK
+// entry is needed. What GTK (or the headless bullet) holds does not change the
+// answer, so it is not read from the host and corrected.
+TEST(StealthPasswordCharacter, AnswersWindows)
 {
   EXPECT_EQ(char16_t(0x25CF), kStealthWindowsPasswordCharacter);
+  EXPECT_EQ(kStealthWindowsPasswordCharacter, StealthPasswordCharacter());
+}
+
+// The same answer through the look and feel a page's layout asks
+// (our hook in mozilla::LookAndFeel::GetPasswordCharacter).
+TEST(StealthPasswordCharacter, TheLookAndFeelAnswersWindows)
+{
+  gfxPlatform::GetPlatform();
   EXPECT_EQ(kStealthWindowsPasswordCharacter,
-            StealthPasswordCharacterCore(true, u'*'));
+            mozilla::LookAndFeel::GetPasswordCharacter());
 }
 
-// The negative control: what GTK (or the headless bullet) holds does not change
-// the answer, so it is not read from the host and corrected.
-TEST(StealthPasswordCharacterCore, DoesNotDependOnTheHeldCharacter)
+// What GTK runs on (nsLookAndFeel's hook): the same configuration with exactly
+// one application font, the bundle's regular Segoe UI, and no font of the
+// host's. With no font at all Pango crashes on RHEL 9.
+TEST(StealthFcEmptyConfig, GtkHasOneBundleFont)
 {
-  for (char16_t held : {u'*', char16_t(0x2022), char16_t(0x2731),
-                        char16_t(0x25CF), char16_t(0)}) {
-    EXPECT_EQ(kStealthWindowsPasswordCharacter,
-              StealthPasswordCharacterCore(true, held))
-        << "held U+" << std::hex << unsigned(held);
-    EXPECT_EQ(kStealthWindowsPasswordCharacter, StealthPasswordCharacter(held))
-        << "held U+" << std::hex << unsigned(held);
+  gfxPlatform::GetPlatform();
+  ASSERT_TRUE(gfxPlatformFontList::PlatformFontList());
+  FcConfig* config = StealthFcEmptyConfig();
+  // The gtest process has no declaration, so the bundle directory may be in
+  // the application set (gfx.bundled-fonts.activate): out for this case.
+  const bool hadFonts = SetCount(config, FcSetApplication) > 0;
+  FcConfigAppFontClear(config);
+
+  EXPECT_EQ(config, StealthFcEmptyConfigForGtk());
+  EXPECT_EQ(config, StealthFcEmptyConfigForGtk());
+  EXPECT_EQ(config, FcConfigGetCurrent());
+  EXPECT_EQ(0, SetCount(config, FcSetSystem));
+  ASSERT_EQ(1, SetCount(config, FcSetApplication));
+
+  nsTArray<mozilla::fontlist::Face::InitData> faces;
+  StealthBundleFontList::Get()->GetFaces("Segoe UI"_ns, faces);
+  nsAutoCString expected;
+  for (const auto& face : faces) {
+    if (face.mWeight.Min() == mozilla::FontWeight::NORMAL &&
+        face.mStyle.Min().IsNormal()) {
+      ASSERT_TRUE(
+          StealthBundleFontList::GetFacePath(face.mDescriptor, expected));
+      break;
+    }
   }
-}
+  ASSERT_FALSE(expected.IsEmpty());
+  FcChar8* file = nullptr;
+  ASSERT_EQ(FcResultMatch,
+            FcPatternGetString(
+                FcConfigGetFonts(config, FcSetApplication)->fonts[0], FC_FILE,
+                0, &file));
+  EXPECT_STREQ(expected.get(), reinterpret_cast<const char*>(file));
 
-// Outside bundle-only mode the held character is the answer (stock Firefox),
-// so the two modes differ and the test fails if the condition is dropped.
-TEST(StealthPasswordCharacterCore, NotBundleOnlyIsStock)
-{
-  EXPECT_EQ(u'*', StealthPasswordCharacterCore(false, u'*'));
-  EXPECT_EQ(char16_t(0x2022), StealthPasswordCharacterCore(false, 0x2022));
-  EXPECT_TRUE(StealthAnswersPasswordCharacter());
+  // Back to what the other cases of this process saw.
+  FcConfigAppFontClear(config);
+  if (hadFonts) {
+    const nsAutoCString directory(
+        Substring(expected, 0, expected.RFindChar('/')));
+    FcConfigAppFontAddDir(config,
+                          reinterpret_cast<const FcChar8*>(directory.get()));
+  }
 }

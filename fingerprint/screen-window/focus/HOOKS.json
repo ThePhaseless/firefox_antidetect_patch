@@ -1,5 +1,71 @@
 [
  {
+  "file": "widget/gtk/nsWindow.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthWindowFocusGtk.h\"  // STEALTH-HOOK(fingerprint/screen-window/focus)",
+  "test": "wrapper:tests/test_a_change_of_window_gives_the_focus_before_the_key_e2e.py::test_every_change_of_window_is_one_blur_and_one_focus_and_the_key_finds_the_focus"
+ },
+ {
+  "file": "widget/gtk/nsWindow.cpp",
+  "function": "void nsWindow::Show(bool aState) {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  StealthFocusAtShow(this, aState, mAlwaysOnTop, mPiPType, mIsAlert, StealthGtkWindow::StealthNoWindowManager(this));  // STEALTH-HOOK(fingerprint/screen-window/focus)",
+  "test": "wrapper:tests/test_a_new_page_takes_the_focus_as_on_retail_e2e.py::test_ours_after_a_close",
+  "anchor": "RefreshWindowClass()",
+  "why": "the last statement of nsWindow::Show: the focus is given when the window has been mapped by NativeShow(aState); a guard at the top would run before the window exists on screen",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51557135973"
+ },
+ {
+  "file": "widget/gtk/nsWindow.cpp",
+  "function": "void nsWindow::SetFocus(Raise aRaise, mozilla::dom::CallerType aCallerType) {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    StealthFocusAccess::ActivateAtRaise(toplevelWindow);  // STEALTH-HOOK(fingerprint/screen-window/focus)",
+  "test": "wrapper:tests/test_a_change_of_window_gives_the_focus_before_the_key_e2e.py::test_every_change_of_window_is_one_blur_and_one_focus_and_the_key_finds_the_focus",
+  "anchor": "gtk_window_present_with_time(GTK_WINDOW(toplevelWindow->mShell), timestamp)",
+  "why": "last statement of the Raise::Yes branch of nsWindow::SetFocus, where Windows has activated the window",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51525311144"
+ },
+ {
+  "file": "widget/gtk/nsWindow.cpp",
+  "function": "void nsWindow::OnContainerFocusOutEvent(GdkEventFocus* aEvent) {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "    if (StealthRollupAtFocusOut(this, shouldRollupMenus)) {  // STEALTH-HOOK(fingerprint/screen-window/focus)",
+  "removed": "    if (shouldRollupMenus) {",
+  "test": "wrapper:tests/test_a_change_of_window_gives_the_focus_before_the_key_e2e.py::test_a_dropdown_opened_right_after_a_change_of_window_stays_open"
+ },
+ {
+  "file": "widget/gtk/nsWindow.h",
+  "function": "class nsWindow : public nsIWidget {",
+  "kind": "add",
+  "form": "member",
+  "line": "  friend struct StealthFocusAccess;  // STEALTH-HOOK(fingerprint/screen-window/focus)",
+  "test": "wrapper:tests/test_a_change_of_window_gives_the_focus_before_the_key_e2e.py::test_every_change_of_window_is_one_blur_and_one_focus_and_the_key_finds_the_focus"
+ },
+ {
+  "file": "widget/windows/nsWindow.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthWindowFocusWin.h\"  // STEALTH-HOOK(fingerprint/screen-window/focus)",
+  "test": "wrapper:tests/test_a_popup_is_in_front_whatever_else_is_on_the_screen_e2e.py::test_a_popup_takes_the_focus_and_gives_it_back_behind_no_strangers_window"
+ },
+ {
+  "file": "widget/windows/nsWindow.cpp",
+  "function": "void nsWindow::Show(bool aState) {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  StealthFocusAtShow(*this, aState, mAlwaysOnTop, mPiPType, mIsAlert);  // STEALTH-HOOK(fingerprint/screen-window/focus)",
+  "test": "wrapper:tests/test_a_popup_is_in_front_whatever_else_is_on_the_screen_e2e.py::test_a_popup_takes_the_focus_and_gives_it_back_behind_no_strangers_window",
+  "anchor": "SuppressAnimation(false)",
+  "why": "the last statement of nsWindow::Show: the focus is given when Windows has shown or hidden the window; a guard at the top would run before",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51601216113"
+ },
+ {
   "file": "xpfe/appshell/AppWindow.cpp",
   "function": "",
   "kind": "add",

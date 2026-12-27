@@ -4,7 +4,7 @@
   "function": "UNIFIED_SOURCES += [",
   "kind": "add",
   "form": "registration",
-  "line": "UNIFIED_SOURCES += [\"TestStealthMediaDeclaration.cpp\"]  # STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "line": "SOURCES += [\"TestStealthMediaDeclaration.cpp\"]  # STEALTH-HOOK(fingerprint/media/decode-declaration)",
   "test": "gtest:StealthMediaDeclaration.SupportsAsyncAnswersFromTheDeclaration"
  },
  {
@@ -36,10 +36,20 @@
   "function": "void MediaCapabilities::CreateNonWebRTCDecodingInfo(",
   "kind": "add",
   "form": "anchor",
+  "line": "                        StealthDeclarePowerEfficient(aConfiguration, drmInfo.mPowerEfficient);  // STEALTH-HOOK(fingerprint/media/decode-declaration)",
+  "test": "wrapper:tests/test_drm_decoding_info_is_the_declared_one_e2e.py::test_a_key_system_does_not_change_the_declared_power_efficiency",
+  "anchor": "the software DRM branch of CreateNonWebRTCDecodingInfo, after it has set drmInfo.mPowerEfficient from the decoder it created",
+  "why": "the declaration has to win over the value Mozilla has just computed, in the middle of a promise callback: no call of Mozilla's gives that value to wrap, and a guard would skip the decoder check"
+ },
+ {
+  "file": "dom/media/mediacapabilities/MediaCapabilities.cpp",
+  "function": "void MediaCapabilities::CreateNonWebRTCDecodingInfo(",
+  "kind": "add",
+  "form": "anchor",
   "line": "               if (auto d = StealthDeclaredDecodingInfoFor(aConfiguration)) return promise->MaybeResolve(std::move(*d));  // STEALTH-HOOK(fingerprint/media/decode-declaration)",
   "test": "gtest:StealthMediaDeclaration.DecodingInfoOfAFileAnswersFromTheDeclaration",
   "anchor": "NS_ENSURE_TRUE_VOID(global); (inside the lambda of CreateNonWebRTCDecodingInfo)",
-  "why": "it sits inside a lambda of Mozilla's function, after holder->Complete() and the global check and before the reject test, where `promise` and `aConfiguration` are in scope; the lambda has no head of its own to guard (approved by the pm, media/decode-declaration 1: one line added after NS_ENSURE_TRUE_VOID(global))"
+  "why": "it sits inside a lambda of Mozilla's function, after holder->Complete() and the global check and before the reject test, where `promise` and `aConfiguration` are in scope; the lambda has no head of its own to guard: one line added after NS_ENSURE_TRUE_VOID(global)"
  },
  {
   "file": "dom/media/moz.build",

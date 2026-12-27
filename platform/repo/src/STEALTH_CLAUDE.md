@@ -17,47 +17,40 @@ the per-target options.
 
 ## Building
 
-`./mach build`. It is incremental. **Never `mach clobber`**, never delete the
-objdir: 15-60 minutes against 3-4 hours, and a clobber almost never solves
-anything that a `mach build` does not.
+Firefox is compiled by CI (`release.yml`), not on a developer machine.
 
-**The cost depends on WHAT you touch, not on how much you write**, and they are
-different orders of magnitude: a lone `.cpp` takes about 2 minutes;
-`dom/base/Element.h`, which is included almost everywhere, 38 minutes for three
-lines. When the same change can be made without touching a widely included
-header, that choice is worth half an hour and must be made when writing the
-patch, not afterwards. Touching `.mozconfig` forces a reconfigure.
+**The cost of a change depends on WHAT you touch, not on how much you write.** A
+lone `.cpp` is cheap; a widely included header such as `dom/base/Element.h` rebuilds
+most of the tree. When the same change can be made without touching such a header,
+make that choice while writing the patch.
 
-The compile cache is already declared in the `.mozconfig` (`sccache`, for Rust
-too) and works by itself: there is nothing to launch first. Check it with
-`sccache --show-stats`. The first run after a reconfigure is SLOWER with the
-cache than without, because it has to populate.
+`.mozconfig`, at the root, is the only one: it decides what CI builds, which only
+appends the per-target options. Touching it forces a reconfigure. The compile cache
+(`sccache`, for Rust too) is declared there.
 
 ## Building in CI (`release.yml`)
 
-- **Candidate** (`kind=candidate`): builds with sccache backed by the GitHub
-  Actions cache (`compile_cache=gha`, the default), so the run after a fix
-  recompiles only what changed. Build errors are fixed by iterating this way,
-  not with cold runs.
-- **Release**: with the cache too (decision of 03/11). `compile_cache=off`
-  asks for a cold build, and `publish.yml` refuses nothing because of the
-  cache. It is launched by hand from `main`, a candidate from a branch; no
-  build starts from a tag. A candidate is published without recompiling by
-  `republish.yml`.
-- Every build runs with `--keep-going`: a failed run lists all the errors of
-  the leg, not only the first.
+- **Candidate** (`kind=candidate`): a run by hand from a branch; builds and runs the
+  gate, publishes nothing. `republish.yml` publishes a candidate without
+  recompiling.
+- **Release** (`kind=release`): launched by hand from `main`; no build starts from a
+  tag.
+- `compile_cache` is `disk` (default: sccache over a folder that actions/cache saves
+  and restores, one entry per leg) or `off` (a cold build).
+- Every build runs with `--keep-going`: a failed run lists all the errors of the
+  leg, not only the first.
 - The decision lives in one place, `scripts/release_plan.py` (with its cases in
   `scripts/test_release_plan.py`); the workflows only read the plan.
-- An empty `core_ref` means `main`. A new version of the engine passes the
-  branch of the core that follows it: the surface check judges the branding
-  that core declares.
+- An empty `core_ref` means `main`. A new version of the engine passes the branch
+  of the core that follows it: the surface check judges the branding that core
+  declares.
 
 ## The two rules that break the product if ignored
 
-1. **Every spoof goes through a pref** `zoom.stealth.*` or `stealthfox.*` (or
-   `STEALTHFOX_*` for the binary/Juggler contract). Never values hardwired in
-   C++ or in Python, and **never rename those prefs**: they are the contract
-   between the binary and the wrapper.
+1. **Every spoof comes from outside the engine**: a pref `zoom.stealth.*` or
+   `stealthfox.*`, or `STEALTHFOX_*` for the binary/Juggler contract. Never values
+   hardwired in C++ or in Python, and **never rename those prefs**: they are the
+   contract between the binary and the wrapper.
 2. **Look real, not "lose nothing".** A suppressed, blocked or empty signal is
    itself a clue and counts as a failure. Before writing "real browsers do
    this", test it on a retail Firefox of the same major version we declare.

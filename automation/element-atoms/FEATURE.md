@@ -22,6 +22,12 @@ table (`ATOMS`) to a module of ours.
 - `juggler/moz.build`: `"StealthAtoms.sys.mjs"` in the list of modules packaged under `modules/juggler`.
 - Alternative rejected: Juggler extracting the object from the text of the module. It is brittle if Mozilla regenerates the atoms.
 
+## Shape
+
+chosen: hooks=1 files=1 removed=0 conflicts=0; Juggler reads the table out of the text of the module: hooks=0 files=0 removed=0 conflicts=0; why the other shape saves the one line but depends on how the atoms are written in the text, which Mozilla regenerates, while the added line at the end of the module depends only on the name `ATOMS`.
+
+The numbers of the other shape hold by construction: it touches no Mozilla file. At a port the hook goes back to the last line of the module. It falls if `ATOMS` is renamed or if the module moves, and then the module fails to load.
+
 ## Our own files
 
 - `juggler/StealthAtoms.sys.mjs`: `stealthRegisterAtoms(table)` keeps the table that Marionette's module hands over, and `stealthAtomSources()` gives back the same object after making sure Marionette's module has been evaluated. Same table, same sandbox, same run.

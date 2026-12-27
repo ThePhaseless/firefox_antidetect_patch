@@ -1,0 +1,47 @@
+diff --git a/netwerk/base/moz.build b/netwerk/base/moz.build
+index dde0f0da60377e61b8987663f87304ebd63b4958..30bdf1cb421971840effd67c5844c5e865a2b86c 100644
+--- a/netwerk/base/moz.build
++++ b/netwerk/base/moz.build
+@@ -257,6 +257,7 @@ UNIFIED_SOURCES += [
+     "TLSServerSocket.cpp",
+     "TRRLoadInfo.cpp",
+ ]
++EXPORTS += ["StealthFileDriveURL.h"]  # STEALTH-HOOK(network/file-drive-url)
+ 
+ if CONFIG["FUZZING"]:
+     SOURCES += [
+diff --git a/netwerk/base/nsURLParsers.cpp b/netwerk/base/nsURLParsers.cpp
+index 954b77bc6524c62ece19bd1c4a50b402682845f4..8c3da86415454f5bc286c506fe8e101c2a4817a6 100644
+--- a/netwerk/base/nsURLParsers.cpp
++++ b/netwerk/base/nsURLParsers.cpp
+@@ -444,7 +444,7 @@ void nsNoAuthURLParser::ParseAfterScheme(const char* spec, int32_t specLen,
+   SET_RESULT(path, pos, specLen - pos);
+ }
+ 
+-#if defined(XP_WIN)
++#if defined(STEALTH_EVERY_SYSTEM)  // STEALTH-HOOK(network/file-drive-url)
+ NS_IMETHODIMP
+ nsNoAuthURLParser::ParseFilePath(const char* filepath, int32_t filepathLen,
+                                  uint32_t* directoryPos, int32_t* directoryLen,
+diff --git a/netwerk/base/nsURLParsers.h b/netwerk/base/nsURLParsers.h
+index 09ff1150e13f6d0bf34addabe91bb546826c1608..a76a5325c84688475fb14d101da295173c337409 100644
+--- a/netwerk/base/nsURLParsers.h
++++ b/netwerk/base/nsURLParsers.h
+@@ -7,6 +7,8 @@
+ 
+ #include "nsIURLParser.h"
+ 
++#include "StealthFileDriveURL.h"  // STEALTH-HOOK(network/file-drive-url)
++
+ // All-in-one output struct for nsBaseURLParser::ParseAll. Holds every position
+ // and length nsStandardURL needs from a single parse, with all positions
+ // expressed relative to the input spec (offsets pre-applied by ParseAll).
+@@ -80,7 +82,7 @@ class nsNoAuthURLParser final : public nsBaseURLParser {
+  public:
+   NS_DECL_THREADSAFE_ISUPPORTS
+ 
+-#if defined(XP_WIN)
++#if defined(STEALTH_EVERY_SYSTEM)  // STEALTH-HOOK(network/file-drive-url)
+   NS_IMETHOD ParseFilePath(const char*, int32_t, uint32_t*, int32_t*, uint32_t*,
+                            int32_t*, uint32_t*, int32_t*) override;
+ #endif

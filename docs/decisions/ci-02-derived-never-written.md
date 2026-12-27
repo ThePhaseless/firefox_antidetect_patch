@@ -6,7 +6,7 @@
 
 **Why.** A written reference goes stale: a tag typed as the baseline stays after a newer release is published, and the artifacts of a run expire. The latest published release and its seal are current at every run.
 
-**Files.** `platform/ci/src/scripts/ci/published_release.py`, the workflows under `platform/ci/src/.github/workflows/` (copied to `.github/workflows/` by `export`), `platform/ci/src/scripts/ci/node_bootstrap.sh` (the address of a release file from its tag and name), `platform/ci/src/scripts/ci/test_ab_package.py`.
+**Files.** `platform/ci/src/scripts/ci/published_release.py`, the workflows under `platform/ci/src/.github/workflows/` (copied to `.github/workflows/` by `export`), `platform/ci/src/scripts/ci/leg_toolchain.sh` (the address of a release file from its tag and name), `platform/ci/src/scripts/ci/test_ab_package.py`.
 
 **Don't.**
 - Write a release tag, a run id, an asset id or a core or wrapper version as a value in a workflow or a CI script. *Question:* does `test_no_workflow_or_script_writes_a_reference_that_changes` pass, with no tag, run id, asset id or version written in a workflow or CI script?

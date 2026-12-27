@@ -1,0 +1,86 @@
+diff --git a/dom/base/ScreenOrientation.cpp b/dom/base/ScreenOrientation.cpp
+index b3e8b28eb6aec41342c3a567b8a56ccc96ea4218..421f4db689c2de84c1795b52d3ef54ca5f051e87 100644
+--- a/dom/base/ScreenOrientation.cpp
++++ b/dom/base/ScreenOrientation.cpp
+@@ -19,6 +19,8 @@
+ #include "nsSandboxFlags.h"
+ #include "nsScreen.h"
+ 
++#include "StealthOrientationBranch.h"  // STEALTH-HOOK(fingerprint/screen-window/orientation)
++
+ using namespace mozilla;
+ using namespace mozilla::dom;
+ 
+@@ -548,7 +550,7 @@ already_AddRefed<Promise> ScreenOrientation::LockInternal(
+   // orientation, return a promise rejected with a "NotSupportedError"
+   // DOMException and abort these steps.
+ 
+-#if !defined(MOZ_WIDGET_ANDROID) && !defined(XP_WIN)
++#if STEALTH_ORIENTATION_LOCK_ENDS_IN_DOM  // STEALTH-HOOK(fingerprint/screen-window/orientation)
+   // User agent does not support locking the screen orientation.
+   p->MaybeReject(NS_ERROR_DOM_NOT_SUPPORTED_ERR);
+   return p.forget();
+diff --git a/hal/windows/WindowsScreenConfiguration.cpp b/hal/windows/WindowsScreenConfiguration.cpp
+index d7f17d73bfcfd675244b2d9dff7ac4c8de7ddac7..f7604a831d2dc15691d33a49295169bd5a9248eb 100644
+--- a/hal/windows/WindowsScreenConfiguration.cpp
++++ b/hal/windows/WindowsScreenConfiguration.cpp
+@@ -9,6 +9,8 @@
+ 
+ #include <windows.h>
+ 
++#include "StealthOrientationLock.h"  // STEALTH-HOOK(fingerprint/screen-window/orientation)
++
+ namespace mozilla {
+ namespace hal_impl {
+ 
+@@ -17,6 +19,7 @@ static decltype(SetDisplayAutoRotationPreferences)*
+ 
+ RefPtr<GenericNonExclusivePromise> LockScreenOrientation(
+     const hal::ScreenOrientation& aOrientation) {
++  if (StealthOrientationLockRefused()) return GenericNonExclusivePromise::CreateAndReject(NS_ERROR_DOM_NOT_SUPPORTED_ERR, __func__);  // STEALTH-HOOK(fingerprint/screen-window/orientation)
+   AR_STATE state;
+   if (!widget::WinUtils::GetAutoRotationState(&state)) {
+     return GenericNonExclusivePromise::CreateAndReject(
+diff --git a/widget/windows/WindowsUIUtils.cpp b/widget/windows/WindowsUIUtils.cpp
+index 50a8f8456e160a51279f4f6a65e4b1faf92773c0..480590172735748cb06d0973d8334ad5c6ebcd47 100644
+--- a/widget/windows/WindowsUIUtils.cpp
++++ b/widget/windows/WindowsUIUtils.cpp
+@@ -35,6 +35,8 @@
+ #include "nsWindowGfx.h"
+ #include "nsWindowsHelpers.h"
+ 
++#include "StealthTabletMode.h"  // STEALTH-HOOK(fingerprint/screen-window/orientation)
++
+ mozilla::LazyLogModule gTabletModeLog("TabletMode");
+ extern mozilla::LazyLogModule gWindowsLog;
+ 
+@@ -481,6 +483,7 @@ bool WindowsUIUtils::ComputeTransparencyEffects() {
+ }
+ 
+ void WindowsUIUtils::UpdateInWin10TabletMode() {
++  if (mozilla::widget::StealthTabletModeDeclared(sInTabletModeState)) return;  // STEALTH-HOOK(fingerprint/screen-window/orientation)
+   if (IsWin11OrLater()) {
+     // (In theory we should never get here under Win11; but it's conceivable
+     // that there are third-party applications that try to "assist" legacy Win10
+@@ -567,6 +570,7 @@ void WindowsUIUtils::UpdateInWin10TabletMode() {
+     0xb0, 0x9e, 0x08, 0xad, 0x63, 0x27, 0x2a, 0xa3);
+ 
+ void WindowsUIUtils::UpdateInWin11TabletMode(TabletModeUpdateReason aReason) {
++  if (mozilla::widget::StealthTabletModeDeclared(sInTabletModeState)) return;  // STEALTH-HOOK(fingerprint/screen-window/orientation)
+   // The OS-level getter itself is threadsafe, but we retain the main-thread
+   // restriction to parallel the Win10 getter's (presumed) restriction.
+   MOZ_DIAGNOSTIC_ASSERT(NS_IsMainThread());
+diff --git a/widget/windows/tests/gtest/moz.build b/widget/windows/tests/gtest/moz.build
+index 2b69e0580c811abc910fff782d6690780797ba18..9a3222d602b1310d5f906aab37bd67c0418885af 100644
+--- a/widget/windows/tests/gtest/moz.build
++++ b/widget/windows/tests/gtest/moz.build
+@@ -20,6 +20,9 @@ LOCAL_INCLUDES += [
+     "/widget/windows",
+ ]
+ 
++UNIFIED_SOURCES += ["TestStealthDeclaredDevice.cpp"]  # STEALTH-HOOK(fingerprint/screen-window/orientation)
++LOCAL_INCLUDES += ["/hal/windows"]  # STEALTH-HOOK(fingerprint/screen-window/orientation)
++
+ include("/ipc/chromium/chromium-config.mozbuild")
+ 
+ FINAL_LIBRARY = "xul-gtest"

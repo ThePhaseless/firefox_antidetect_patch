@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import backport_replay  # noqa: E402
 import engine  # noqa: E402
 
 FOLDER = "platform/backports/fontconfig-face-index"
@@ -185,6 +186,8 @@ def _synthetic_folder(tmp_path, monkeypatch):
     (d / STORED).write_bytes(diff)
     (d / "MANIFEST.json").write_text("{}", encoding="utf-8")
     (d / engine.BACKPORT).write_text(json.dumps(_record(diff=diff, path=SYNTH)), encoding="utf-8")
+    (tmp_path / "series" / "SERIES").write_text("", encoding="utf-8")
+    (tmp_path / "series" / "UPSTREAM.json").write_text(json.dumps({"mozilla_tag": "FIREFOX_159_0_RELEASE"}), encoding="utf-8")
     monkeypatch.setattr(engine, "ROOT", tmp_path / "series")
     return diff
 
@@ -211,3 +214,84 @@ def test_check_against_a_tag_that_holds_the_commit_is_red(tmp_path, monkeypatch,
     assert engine.check(newer, "T") == 1
     assert "already contains the backport" in capsys.readouterr().out
     assert engine.check(tmp_path / "base", "T") == 0
+
+
+def test_the_ci_step_of_the_backports_is_red_on_a_tag_that_holds_the_commit(tmp_path, monkeypatch, capsys):
+    """checks.yml runs `backport_replay.py check`; `check --against`, the other caller, needs a source that only a PC had."""
+    _synthetic_folder(tmp_path, monkeypatch)
+    newer = _tree(tmp_path, "newer", AFTER)
+    monkeypatch.setattr(backport_replay, "backport_folders", lambda: [])
+    assert backport_replay.main(["check", "--source", str(newer), "--tag", "T"]) == 1
+    assert "already contains the backport" in capsys.readouterr().out
+    assert backport_replay.main(["check", "--source", str(tmp_path / "base"), "--tag", "T"]) == 0
+    checks = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "checks.yml").read_text(encoding="utf-8")
+    assert "run: python .series/tools/backport_replay.py check --source source\n" in checks
+
+
+# A commit whose context the tag does not all have (`context` in BACKPORT.json): the line two above the change is named
+# otherwise upstream than in the tag. The proof is the replay of the stored diff on the tag's file.
+UP_BASE = b"// one\n// two\nint upstreamNeighbour;\nint keep;\nint a = 1;\nint after;\n// end\n"
+TAG_BASE = UP_BASE.replace(b"upstreamNeighbour", b"tagNeighbour")
+WHY = "int upstreamNeighbour is named tagNeighbour in the tag"
+
+
+def _context_folder(tmp_path, monkeypatch, tag=TAG_BASE, value=b"2", **record):
+    up = _tree(tmp_path, "up", UP_BASE)
+    (up / SYNTH).write_bytes(UP_BASE.replace(b"a = 1", b"a = 2"))
+    diff = _git(up, "diff", "--full-index")
+    base = _tree(tmp_path, "tag", tag)
+    (base / SYNTH).write_bytes(tag.replace(b"a = 1", b"a = " + value, 1))
+    ours = _git(base, "diff", "--full-index")
+    (base / SYNTH).write_bytes(tag)
+    d = tmp_path / "series" / FOLDER
+    d.mkdir(parents=True)
+    (d / "hooks.patch").write_bytes(ours)
+    (d / STORED).write_bytes(diff)
+    fields = {"context": 1, "context_reason": WHY}
+    fields.update(record)
+    (d / engine.BACKPORT).write_text(json.dumps(_record(diff=diff, path=SYNTH, **fields)), encoding="utf-8")
+    monkeypatch.setattr(engine, "ROOT", tmp_path / "series")
+    monkeypatch.setattr(engine, "existing_folders", lambda: [FOLDER])
+    static = engine.backport_problems(FOLDER, {SYNTH}, d / "hooks.patch")
+    return static, engine.backport_context_problems(base, "T")
+
+
+def test_the_check_of_the_rebuilds_job_replays_a_declared_context(tmp_path, monkeypatch, capsys):
+    _context_folder(tmp_path, monkeypatch, value=b"3")
+    monkeypatch.setattr(backport_replay, "backport_folders", lambda: [])
+    assert backport_replay.main(["check", "--source", str(tmp_path / "tag"), "--tag", "T"]) == 1
+    assert "does not give the file" in capsys.readouterr().out
+
+
+def test_a_declared_context_replays_the_commit_on_the_tag(tmp_path, monkeypatch):
+    assert _context_folder(tmp_path, monkeypatch) == ([], [])
+
+
+def test_without_the_declaration_the_other_context_is_refused(tmp_path, monkeypatch):
+    static, _ = _context_folder(tmp_path, monkeypatch, context=None, context_reason=None)
+    assert any("differently from commit" in p for p in static), static
+
+
+def test_a_replay_that_differs_from_hooks_patch_by_one_byte_is_refused(tmp_path, monkeypatch):
+    _, found = _context_folder(tmp_path, monkeypatch, value=b"3")
+    assert any("does not give the file" in p for p in found), found
+
+
+def test_a_declaration_where_the_full_context_applies_is_refused(tmp_path, monkeypatch):
+    _, found = _context_folder(tmp_path, monkeypatch, tag=UP_BASE)
+    assert any("applies with its full context" in p for p in found), found
+
+
+def test_a_hunk_that_fits_two_places_is_refused(tmp_path, monkeypatch):
+    _, found = _context_folder(tmp_path, monkeypatch, tag=TAG_BASE + TAG_BASE)
+    assert any("more than one place" in p for p in found), found
+
+
+def test_a_context_of_zero_is_refused(tmp_path, monkeypatch):
+    static, _ = _context_folder(tmp_path, monkeypatch, context=0)
+    assert any("context must be" in p for p in static), static
+
+
+def test_a_context_with_no_reason_is_refused(tmp_path, monkeypatch):
+    static, _ = _context_folder(tmp_path, monkeypatch, context_reason=None)
+    assert any("context must be" in p for p in static), static

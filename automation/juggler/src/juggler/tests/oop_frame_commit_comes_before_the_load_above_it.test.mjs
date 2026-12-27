@@ -2,13 +2,12 @@
 //
 // Measured on the engine (Windows, 3 runs of 20): right after `page.goto(..., wait_until="load")` the iframe of another
 // site was in `page.frames` with an EMPTY url, 3 times in 20. The embedder's process says `load` of the top once the
-// iframe has loaded; the commit of the iframe comes from the PARENT, which first asks the embedder the name of the
-// <iframe> (`frameName`, a round trip to the process that is busy saying `load`). The log of the parent, per run: the
-// relay of the iframe's document at t, the name asked at t..t+1, the `load` of the top told at t+4, the name answered
-// at t+5 (empty runs) or at t+1..t+3 (the others). So the `load` overtook the commit, and the client read the frames.
+// iframe has loaded; the commit of the iframe comes from the PARENT, which then asked the embedder the name of the
+// <iframe> and held the commit for the answer, so the `load` overtook it.
 //
-// The `DOMContentLoaded` and `load` of a frame wait behind the commits that wait for a name below it (the name gate, which
-// comes before the barrier gate: the `load` then waits for the processes below it, PageHandler._holdLoadBehindBarrier).
+// The name is now said by the embedder when the <iframe> attaches and whenever it changes (PageAgent._watchFrameName),
+// so the commit does not wait and the order is the order the events came in; the `load` of the top still waits for the
+// processes below it (PageHandler._holdLoadBehindBarrier).
 //
 // Run: node --test juggler/tests/*.test.mjs
 
@@ -52,16 +51,16 @@ function pageHandler() {
   // the page: a top, an iframe of another site below it, and an iframe of that one
   h._parentOfFrame = new Map([['subframe-2', 'mainframe-1'], ['subframe-3', 'subframe-2']]);
   h._frameEventsBeforeFrame = new Map(); h._contextFrame = new Map(); h._contextsOfFrame = new Map();
-  h._eventsAfterName = new Map(); h._heldBackFrames = new Map();
+  h.said = new Map(); h._heldBackFrames = new Map();
   h._pageNetwork = null; h._frameLifecycle = { reannounceBelow() {}, framesBelow: () => [] };
   h._frameNavigations = new FrameNavigations(h._onFrameNavigationEvent.bind(h));
   const names = [];
-  h._pageTarget = { frameIdToBrowsingContext: id => ({ id: Number(id.split('-')[1]) }) };
+  h._pageTarget = { nameSaidByTheEmbedder: id => h.said.get(id) || '', frameIdToBrowsingContext: id => ({ id: Number(id.split('-')[1]) }) };
   h._contentChannel = { frameRootOf: browsingContext => browsingContext.id };      // each is a root of its own process
-  // what the handler asks of the processes: the name of an <iframe> (`frameName`) and the barrier a `load` waits behind
+  // what the handler asks of the processes: the barrier a `load` waits behind, and nothing else
   const barriers = [];
   h._contentPage = { send: (method, params) => new Promise((resolve, reject) =>
-    (method === 'barrier' ? barriers : names).push({ frameId: params.childFrameId ?? params.frameId, resolve, reject })) };
+    (method === 'barrier' ? barriers : names).push({ frameId: params.frameId, resolve, reject })) };
   return { h, events, names, barriers };
 }
 
@@ -71,16 +70,13 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 const answerAll = barriers => { for (const barrier of barriers.splice(0)) barrier.resolve(undefined); };
 
-test('the load of the top comes after the commit of an iframe whose name is still asked', async () => {
+test('the load of the top comes after the commit of an iframe, which carries the name and waits for nothing', async () => {
   const { h, events, names, barriers } = pageHandler();
+  h.said.set(2, 'f');
   h._onNavigationCommitted({ frameId: 'subframe-2', navigationId: 'nav-2', url: 'http://b.test/mid', name: '' });
-  assert.equal(names.length, 1, 'the name of the iframe is asked of its embedder');
-  // the process of the top says `load` before it answers
+  assert.equal(names.length, 0, 'nothing is asked of the embedder');
   h._emitFrameKeyed('Page.eventFired', { frameId: 'mainframe-1', name: 'DOMContentLoaded' }, 'mainframe-1');
   h._emitFrameKeyed('Page.eventFired', { frameId: 'mainframe-1', name: 'load' }, 'mainframe-1');
-  assert.deepEqual(told(events), [], 'nothing of the top goes before the commit of the iframe');
-  names[0].resolve({ name: 'f' });
-  await settle();
   assert.deepEqual(told(events), ['commit subframe-2', 'DOMContentLoaded mainframe-1'], 'the load waits for the barrier, asked after the commit');
   answerAll(barriers);
   await settle();
@@ -89,12 +85,10 @@ test('the load of the top comes after the commit of an iframe whose name is stil
 });
 
 test('the load of the iframe comes after its own commit, and the load of the top after both, in the order they came', async () => {
-  const { h, events, names, barriers } = pageHandler();
+  const { h, events, barriers } = pageHandler();
   h._onNavigationCommitted({ frameId: 'subframe-2', navigationId: 'nav-2', url: 'http://b.test/mid', name: '' });
   h._emitFrameKeyed('Page.eventFired', { frameId: 'subframe-2', name: 'load' }, 'subframe-2');
   h._emitFrameKeyed('Page.eventFired', { frameId: 'mainframe-1', name: 'load' }, 'mainframe-1');
-  names[0].resolve({ name: 'f' });
-  await settle();
   // the commit drops the frames below the iframe (the client does): nothing is asked for its own load
   assert.deepEqual(told(events), ['commit subframe-2', 'load subframe-2']);
   answerAll(barriers);
@@ -102,22 +96,19 @@ test('the load of the iframe comes after its own commit, and the load of the top
   assert.deepEqual(told(events), ['commit subframe-2', 'load subframe-2', 'load mainframe-1']);
 });
 
-test('the load of the top waits for a commit two frames down: it does not pass the load of the frame between', async () => {
-  const { h, events, names, barriers } = pageHandler();
+test('the load of the top comes after a commit two frames down, and after the load of the frame between', async () => {
+  const { h, events, barriers } = pageHandler();
   h._onNavigationCommitted({ frameId: 'subframe-3', navigationId: 'nav-3', url: 'http://c.test/leaf', name: '' });
-  // the middle frame says its load (held behind the grandchild's commit), then the top says its own
   h._emitFrameKeyed('Page.eventFired', { frameId: 'subframe-2', name: 'load' }, 'subframe-2');
   h._emitFrameKeyed('Page.eventFired', { frameId: 'mainframe-1', name: 'load' }, 'mainframe-1');
-  assert.deepEqual(told(events), []);
-  names[0].resolve({ name: 'w' });
-  await settle();
+  assert.deepEqual(told(events), ['commit subframe-3'], 'both loads wait for the processes below them');
   answerAll(barriers);
   await settle();
   assert.deepEqual(told(events), ['commit subframe-3', 'load subframe-2', 'load mainframe-1']);
 });
 
-test('what is not the end of a load, and the events of a frame with nothing waiting below it, are not held', async () => {
-  const { h, events, names, barriers } = pageHandler();
+test('what is not the end of a load is not held', async () => {
+  const { h, events, barriers } = pageHandler();
   h._emitFrameKeyed('Page.eventFired', { frameId: 'mainframe-1', name: 'load' }, 'mainframe-1');
   assert.deepEqual(told(events), [], 'the barrier is asked');
   answerAll(barriers);
@@ -127,7 +118,5 @@ test('what is not the end of a load, and the events of a frame with nothing wait
   h._onNavigationCommitted({ frameId: 'subframe-3', navigationId: 'nav-3', url: 'http://c.test/leaf', name: '' });
   h._emitFrameKeyed('Page.eventFired', { frameId: 'mainframe-1', name: 'someOtherEvent' }, 'mainframe-1');
   h._emitFrameKeyed('Page.eventFired', { frameId: 'subframe-2', name: 'load' }, 'subframe-2');
-  assert.deepEqual(told(events), ['someOtherEvent mainframe-1'], 'only DOMContentLoaded and load are held');
-  names[0].resolve({ name: '' });
-  await settle();
+  assert.deepEqual(told(events), ['commit subframe-3', 'someOtherEvent mainframe-1'], 'only the load waits for its barrier');
 });

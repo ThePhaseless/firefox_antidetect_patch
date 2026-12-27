@@ -1,0 +1,39 @@
+[
+ {
+  "file": "dom/events/GlobalKeyListener.cpp",
+  "function": "GlobalKeyListener::WalkHandlersResult GlobalKeyListener::WalkHandlersAndExecute(",
+  "kind": "rewrite",
+  "form": "excepted",
+  "line": "#if defined(XP_WIN) || defined(MOZ_WIDGET_GTK)  // STEALTH-HOOK(fingerprint/input/edit-commands)",
+  "removed": "#ifdef XP_WIN",
+  "test": "wrapper:tests/test_the_editing_keys_move_as_on_retail_windows_e2e.py::test_the_editing_keys_move_the_caret_as_on_retail_windows",
+  "exception": "pm 23/12 (F138): GTK takes the Windows branch of the second shortcut lookup at build time, so one Mozilla preprocessor line gains MOZ_WIDGET_GTK and Mozilla's code for Windows runs unchanged, with nothing added inside it",
+  "reason_kind": "macro",
+  "pm": "approvato"
+ },
+ {
+  "file": "dom/events/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "include(\"StealthShortcutKeyDefinitions.mozbuild\")  # STEALTH-HOOK(fingerprint/input/edit-commands)",
+  "test": "wrapper:tests/test_the_editing_keys_move_as_on_retail_windows_e2e.py::test_the_editing_keys_move_the_caret_as_on_retail_windows"
+ },
+ {
+  "file": "widget/WidgetEventImpl.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthDeclarationGate.h\"  // STEALTH-HOOK(fingerprint/input/edit-commands)",
+  "test": "wrapper:tests/test_the_editing_keys_move_as_on_retail_windows_e2e.py::test_the_editing_keys_move_the_caret_as_on_retail_windows"
+ },
+ {
+  "file": "widget/WidgetEventImpl.cpp",
+  "function": "bool WidgetKeyboardEvent::InitEditCommandsFor(",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (gfx::StealthEngineActive()) return IsEditCommandsInitializedRef(aType) = true;  // STEALTH-HOOK(fingerprint/input/edit-commands)",
+  "test": "wrapper:tests/test_the_editing_keys_move_as_on_retail_windows_e2e.py::test_the_editing_keys_move_the_caret_as_on_retail_windows",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51450021810"
+ }
+]

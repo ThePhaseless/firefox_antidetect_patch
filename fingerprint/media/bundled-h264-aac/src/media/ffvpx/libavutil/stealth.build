@@ -1,0 +1,12 @@
+# -*- Mode: python; -*-
+# The H.264 and AAC decoders in ffvpx (fingerprint/media/bundled-h264-aac).
+
+if (CONFIG['OS_TARGET'] == 'Linux' and CONFIG['TARGET_CPU'] == 'x86_64'
+        and not CONFIG['MOZ_FFVPX_AUDIOONLY']):
+    SOURCES += [
+        'ambient_viewing_environment.c',
+        'md5.c',
+        'stereo3d.c',
+    ]
+    # The functions the two decoders take from libavutil, exported by StealthAvutil.symbols.
+    DEFINES['STEALTH_FFVPX_H264_AAC'] = True

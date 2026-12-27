@@ -89,6 +89,9 @@ class HybridXrayWrapper
   constexpr explicit HybridXrayWrapper(unsigned flags)
       : Base(flags, /* aHasPrototype = */ false) {}
 
+  // Every trap of Mozilla's XrayWrapper is overridden again, so its
+  // declarations are repeated here: C++ has no other way to override them.
+  // STEALTH-MIRROR(hybrid-xray-overrides) class XrayWrapper, XrayWrapper.h at FIREFOX_159_0_RELEASE
   virtual bool getOwnPropertyDescriptor(
       JSContext* cx, JS::Handle<JSObject*> wrapper, JS::Handle<jsid> id,
       JS::MutableHandle<mozilla::Maybe<JS::PropertyDescriptor>> desc)
@@ -176,43 +179,23 @@ bool StealthTargetIsHybrid(JSContext* aCx);
 bool StealthRealmWantsXrays(JS::Realm* aRealm, bool aWantXrays);
 
 // STEALTHFOX [B322]: a caller's object, read by the page it shares a
-// principal with. It goes BEFORE the web-object case in Rewrap, which would
-// otherwise take it: the two compartments are same-origin and neither
-// forces Xrays on the other, so that case hands the page a plain
-// transparent wrapper, an object of another realm. A page that does not
-// subsume the caller, or that wants Xrays (another sandbox), still gets
-// what Gecko's rules give it.
-//
-// The four values it is decided from are Rewrap's own locals, which a hook
-// cannot pass to a branch of the chain: StealthNoteCallerObject takes them
-// where Rewrap has computed them (an anchor, after `sameOrigin`, on the one
-// straight path every call takes before the chain) and decides then.
-//
-// The branch is not written into the chain. It would come between Mozilla's
-// cross-origin case and its web-object case, so the web-object case steps
-// aside for it: its first term goes through StealthNotCallerObject, which is
-// that term unless a decision is waiting (it only looks, it takes nothing),
-// and the regular case at the end of the chain, which is then the one reached,
-// hands the page the caller's wrapper through StealthSelectedWrapper, which
-// takes the decision (StealthCallerObjectApplies answers with it and clears it:
-// a read with no decision since the last read is false). What the regular case
-// computes before that (the flags, the Xray type, SelectWrapper's choice among
-// static wrappers) reads nothing of the page and has no effect, and the
-// wrapper it ends with is the one the branch gave. The decision is kept per
-// thread: Rewrap runs on the thread of the context, and nothing between the
-// anchor and the take (the conditions of the cases before it read the class of
-// `obj` and two flags) reaches another Rewrap.
-void StealthNoteCallerObject(JS::Realm* origin, JS::Realm* target,
-                             bool targetIsChrome, bool targetSubsumesOrigin);
-bool StealthNotCallerObject(bool aMozillaCondition);
-bool StealthCallerObjectApplies();
+// principal with. Rewrap's rules give it a plain transparent wrapper (the two
+// compartments are same-origin and neither forces Xrays on the other), an
+// object of another realm. This runs after the whole chain has chosen, where
+// origin, target and the choice are known, and replaces that one wrapper: every
+// other choice stays Gecko's (the cross-origin object wrapper, the security
+// wrappers, the Xrays), and so does a page that does not subsume the caller or
+// that wants Xrays (another sandbox).
+const js::Wrapper* StealthPageViewOfCaller(JS::Realm* aOrigin,
+                                           JS::Realm* aTarget,
+                                           bool aTargetIsChrome,
+                                           bool aTargetSubsumesOrigin,
+                                           const js::Wrapper* aWrapper);
 
-// The parts of the pair, for a test with no Realm: the decision as a function
-// of its five values, and the per-thread state it is kept in.
+// The decision as a function of its five values, for a test with no Realm.
 bool StealthCallerObjectDecision(bool aOriginHybrid, bool aTargetHybrid,
                                  bool aTargetWantsXrays, bool aTargetIsChrome,
                                  bool aTargetSubsumesOrigin);
-void StealthRecordCallerObject(bool aApplies);
 
 // The wrapper the page reads the caller's objects through (see the class
 // comment in StealthHybridXray.cpp).
@@ -235,9 +218,7 @@ const js::Wrapper* StealthHybridWrapper(xpc::XrayType xrayType);
 // reference with no Xray (both the transparent wrapper, as StealthHybridWrapper
 // gives for them). Every other choice (the waived Xray, the opaque filters of
 // the security wrappers) is Gecko's own answer, and so is every choice when the
-// realm is not a caller's world. Before all that, a decision that
-// StealthNoteCallerObject left waiting (see above) is taken here: the wrapper
-// is the one the page reads the caller's objects through.
+// realm is not a caller's world.
 const js::Wrapper* StealthSelectedWrapper(JSContext* aCx,
                                           const js::Wrapper* aMozillaWrapper);
 

@@ -16,6 +16,7 @@
 #include "StealthBundleFontList.h"
 #include "gfxFcPlatformFontList.h"
 #include "gfxFontUtils.h"
+#include "gfxPlatform.h"
 #include "mozilla/Preferences.h"
 #include "mozilla/RefPtr.h"
 #include "mozilla/StaticPrefs_zoom.h"
@@ -24,7 +25,6 @@
 #include "mozilla/gfx/StealthBundleFontFile.h"
 #include "mozilla/gfx/StealthRefuse.h"
 #include "mozilla/gfx/UnscaledFontFreeType.h"
-#include "nsGkAtoms.h"
 #include "nsString.h"
 #include "nsTArray.h"
 
@@ -38,6 +38,17 @@ namespace fontlist = mozilla::fontlist;
 // `friend struct StealthFcAccess;` (gfxFcPlatformFontList.h) so that this file
 // can reach gfxFontEntry::InitializeFrom, which is protected.
 struct StealthFcAccess {
+  // Mozilla asks the pattern of an installed font for FC_VARIABLE, which the
+  // pattern made from a FreeType face does not set: the face itself says it.
+  static void DeclareVariations(gfxFontconfigFontEntry* aEntry) {
+    if (gfxPlatform::HasVariationFontSupport() &&
+        (aEntry->GetFTFace()->GetFace()->face_flags &
+         FT_FACE_FLAG_MULTIPLE_MASTERS)) {
+      aEntry->mHasVariations =
+          gfxFontconfigFontEntry::HasVariationsState::Yes;
+    }
+  }
+
   static void InitializeFrom(gfxFontconfigFontEntry* aEntry,
                              fontlist::Face* aFace,
                              const fontlist::Family* aFamily) {
@@ -84,10 +95,8 @@ bool StealthDropPatternWithoutFamily(
   return !aFamily;
 }
 
-bool StealthSkipsSystemFontSetCore(bool aBundleOnly) { return aBundleOnly; }
-
 bool StealthSkipsSystemFontSet(const gfxPlatformFontList* aList) {
-  return StealthSkipsSystemFontSetCore(aList->StealthBundleOnly());
+  return true;
 }
 
 void StealthDeclareTextOptions(FcPattern* aPattern) {
@@ -188,22 +197,15 @@ bool StealthUpdateSystemFontOptions(gfxFcPlatformFontList* aList) {
 
 FontFamily StealthDefaultFontForPlatform(
     gfxFcPlatformFontList* aList,
-    FontVisibilityProvider* aFontVisibilityProvider, nsAtom* aLanguage) {
+    FontVisibilityProvider* aFontVisibilityProvider) {
   // Mozilla asks fontconfig for the first scalable font it suggests for the
-  // language, through a fake generic name; the answer is the host's. Here the
-  // family is the one the declaration names: the row "-moz-default" of the
-  // generics table, for the language group of the request.
-  nsAtom* lang = aLanguage ? aLanguage : nsGkAtoms::x_western;
-  const char* langGroup = gfxPlatformFontList::GetPrefLangName(
-      gfxPlatformFontList::GetFontPrefLangFor(lang));
-  nsAutoCString declared;
-  if (!StealthDeclaredGenericRow("-moz-default", langGroup, declared)) {
-    return FontFamily();
-  }
+  // language; the answer is the host's. Windows answers Arial for every
+  // language (gfxDWriteFontList::GetDefaultFontForPlatform), and the bundle
+  // has it.
   AutoTArray<FamilyAndGeneric, 1> families;
   if (!aList->FindAndAddFamilies(aFontVisibilityProvider,
                                  mozilla::StyleGenericFontFamily::None,
-                                 declared, &families,
+                                 "Arial"_ns, &families,
                                  gfxPlatformFontList::FindFamiliesFlags(0)) ||
       families.IsEmpty()) {
     return FontFamily();
@@ -230,8 +232,7 @@ already_AddRefed<UnscaledFont> StealthBundleUnscaledFont(const uint8_t* aData,
 }  // namespace mozilla::gfx
 
 bool StealthPopulateSharedList(gfxFcPlatformFontList* aList) {
-  return aList->StealthBundleOnly() &&
-         StealthPopulateSharedList(aList->SharedFontList());
+  return StealthPopulateSharedList(aList->SharedFontList());
 }
 
 bool StealthPopulateSharedList(fontlist::FontList* aList) {
@@ -243,6 +244,7 @@ bool StealthPopulateSharedList(fontlist::FontList* aList) {
     return false;
   }
   nsTArray<fontlist::Family::InitData> famData(bundle->Families().Clone());
+  StealthMarkBadUnderlineFamilies(famData);
   aList->SetFamilyNames(famData);
   for (uint32_t i = 0; i < aList->NumFamilies(); i++) {
     auto& fam = aList->Families()[i];
@@ -334,7 +336,11 @@ already_AddRefed<gfxFontEntry> StealthCreateBundleFontEntry(
   // Setting mShmemFace here was necessary for that second consequence and NOT
   // sufficient: ReadCMAP still refused to publish, because it asked
   // `!IsUserFont()` and every bundled face is built from file data. That half
-  // is fixed separately, in gfxFontEntry::ShouldPublishCharacterMap.
+  // is fixed separately, by StealthPublishCharacterMap.
   StealthFcAccess::InitializeFrom(fe.get(), aFace, aFamily);
+  // A face of the bundle is an installed font, as on Windows: the constructor's
+  // "data font" mark would give it what a web font gets.
+  fe->mIsDataUserFont = false;
+  StealthFcAccess::DeclareVariations(fe.get());
   return fe.forget();
 }

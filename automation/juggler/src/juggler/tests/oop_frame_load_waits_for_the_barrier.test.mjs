@@ -11,11 +11,11 @@
 //
 // The mechanism is PageHandler._emitFrameKeyed / _framesToAskBelow / _holdLoadBehindBarrier. Tests here:
 //   1  a relay the registry dropped does not hold the load       2  a held-back frame that is dropped does not hold it
-//   3  a name that is refused: the commit goes out with name '' and the load behind it
+//   3  a frame nobody named: the commit goes out at once with name '' and the load behind it
 //   4  one barrier per process; none when every frame below is in the top's process
 //   5  a refused barrier releases the load before what followed it
 //   6  a frame added after the load does not hold it             7  (a_detached_frame_says_the_network_ends_held_behind_its_load)
-//   8  the name gate, then the barrier gate, in either order     9  every order of the events ends every hold (no timers)
+//   8  the commit carries the name the embedder said, whether the load came before or after it     9  every order of the events ends every hold (no timers)
 //   +  a dialog open in the process below pauses its channel: the barrier waits for it, then the load is told once
 //
 // Run: node --test juggler/tests/*.test.mjs
@@ -62,6 +62,7 @@ const TOP = 'mainframe-1', F2 = 'subframe-2', F3 = 'subframe-3', F4 = 'subframe-
 function pageHandler({ rootOf = n => n } = {}) {
   const events = [];
   const h = Object.create(PageHandler.prototype);
+  h._repliesHeld = new Set();
   h._workersNotToldYet = new Map();
   h._workers = new Map();
   h._droppedFrameIds = new Set();
@@ -71,22 +72,22 @@ function pageHandler({ rootOf = n => n } = {}) {
   h._liveFrameIds = new Set([TOP, F2, F3, F4]);
   h._parentOfFrame = new Map([[F2, TOP], [F3, F2], [F4, TOP]]);
   h._frameEventsBeforeFrame = new Map(); h._contextFrame = new Map(); h._contextsOfFrame = new Map();
-  h._eventsAfterName = new Map(); h._heldBackFrames = new Map();
+  h.said = new Map(); h._heldBackFrames = new Map();
   h._pageNetwork = null; h._frameLifecycle = { reannounceBelow() {}, framesBelow: () => [] };
   h._frameNavigations = new FrameNavigations(h._onFrameNavigationEvent.bind(h));
-  h._pageTarget = { frameIdToBrowsingContext: id => ({ id: Number(id.split('-')[1]) }) };
+  h._pageTarget = { nameSaidByTheEmbedder: id => h.said.get(id) || '', frameIdToBrowsingContext: id => ({ id: Number(id.split('-')[1]) }) };
   h._contentChannel = { frameRootOf: browsingContext => rootOf(browsingContext.id) };
   const calls = [];
   h._contentPage = { send: (method, params) => new Promise((resolve, reject) => calls.push({ method, params, resolve, reject })) };
   const ofMethod = method => calls.filter(call => call.method === method);
-  return { h, events, calls, barriers: () => ofMethod('barrier'), names: () => ofMethod('frameName') };
+  return { h, events, calls, barriers: () => ofMethod('barrier') };
 }
 
 const told = events => events.map(([name, p]) =>
   name === 'Page.navigationCommitted' ? 'commit ' + p.frameId : name === 'Page.eventFired' ? p.name + ' ' + p.frameId : name);
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 const topLoad = h => h._emitFrameKeyed('Page.eventFired', { frameId: TOP, name: 'load' }, TOP);
-const answerAll = list => { for (const call of list) call.resolve(call.method === 'frameName' ? { name: 'n' } : undefined); };
+const answerAll = list => { for (const call of list) call.resolve(undefined); };
 
 test('1 a relay the registry dropped does not hold the load: one barrier, answered, the load is told once', async () => {
   const { h, events, barriers } = pageHandler({ rootOf: n => (n === 3 ? 2 : n) });
@@ -117,16 +118,14 @@ test('2 a frame held back that the lifecycle drops does not hold the load', asyn
   assert.equal(h._barrierQueues().size, 0);
 });
 
-test('3 a name that is refused: the commit goes out with name "" and the load behind it, once', async () => {
-  const { h, events, names, barriers } = pageHandler();
+test('3 a frame nobody named: the commit goes out at once with name "" and the load behind it, once', async () => {
+  const { h, events, calls, barriers } = pageHandler();
   h._onNavigationCommitted({ frameId: F2, navigationId: 'nav-2', url: 'http://b.test/mid', name: '' });
-  topLoad(h);
-  assert.equal(names().length, 1);
-  assert.deepEqual(told(events), []);
-  names()[0].reject(new Error('Failed to find frame with id = ' + F2));     // the actor of the embedder was destroyed (ContentMux.unbindRoot)
-  await flush();
-  assert.deepEqual(told(events), ['commit ' + F2], 'the commit has gone, the load asks its barrier now');
+  assert.deepEqual(told(events), ['commit ' + F2], 'nothing is asked for the name: the commit does not wait');
   assert.equal(events[0][1].name, '');
+  assert.equal(calls.length, 0);
+  topLoad(h);
+  assert.deepEqual(told(events), ['commit ' + F2], 'the load asks its barrier');
   answerAll(barriers());
   await flush();
   assert.deepEqual(told(events), ['commit ' + F2, 'load ' + TOP]);
@@ -148,7 +147,7 @@ test('4 one barrier per process below, and none when every frame below is in the
   assert.deepEqual(told(world.events), ['load ' + TOP], 'told in the same task');
   // a frame whose browsing context is gone is not asked
   world = pageHandler();
-  world.h._pageTarget = { frameIdToBrowsingContext: id => (id === F2 ? undefined : { id: Number(id.split('-')[1]) }) };
+  world.h._pageTarget = { nameSaidByTheEmbedder: id => world.h.said.get(id) || '', frameIdToBrowsingContext: id => (id === F2 ? undefined : { id: Number(id.split('-')[1]) }) };
   topLoad(world.h);
   assert.deepEqual(world.barriers().map(b => b.params.frameId), [F3, F4]);
   // a process that is not known yet keeps every one of its frames
@@ -182,35 +181,30 @@ test('6 a frame added after the load does not hold it', async () => {
   assert.deepEqual(told(events).filter(name => name.startsWith('load')), ['load ' + TOP]);
 });
 
-test('8 the name gate, then the barrier gate: the commit, then the load, once, whichever answers first', async () => {
-  for (const first of ['the name', 'the barrier']) {
-    const { h, events, names, barriers } = pageHandler();
-    if (first === 'the barrier') {
-      // the load went first: its barrier is asked; then F2's commit arrives and waits for its name
+test('8 the commit carries the name the embedder said, and the load comes after it, once, whether the load came first or not', async () => {
+  for (const first of ['the commit', 'the load']) {
+    const { h, events, barriers } = pageHandler();
+    h.said.set(2, 'n');                        // the embedder said it when the iframe attached
+    const commit = () => h._onNavigationCommitted({ frameId: F2, navigationId: 'nav-2', url: 'http://b.test/mid', name: '' });
+    if (first === 'the load') {
       topLoad(h);
-      h._onNavigationCommitted({ frameId: F2, navigationId: 'nav-2', url: 'http://b.test/mid', name: '' });
-      assert.equal(barriers().length, 3);
-      answerAll(barriers());
-      await flush();
-      assert.deepEqual(told(events), [], 'the load waits behind the commit that waits for its name');
-      answerAll(names());
+      commit();
+      assert.deepEqual(told(events), ['commit ' + F2], 'the commit does not wait, the load waits for its barriers');
     } else {
-      h._onNavigationCommitted({ frameId: F2, navigationId: 'nav-2', url: 'http://b.test/mid', name: '' });
+      commit();
       topLoad(h);
-      answerAll(names());
-      await flush();
-      assert.deepEqual(told(events), ['commit ' + F2], 'the name gate is first: the barrier is asked after the commit');
-      answerAll(barriers());
     }
+    answerAll(barriers());
     await flush();
     assert.deepEqual(told(events), ['commit ' + F2, 'load ' + TOP], 'after ' + first);
-    assert.equal(h._barrierQueues().size + h._eventsAfterName.size, 0);
+    assert.equal(events[0][1].name, 'n');
+    assert.equal(h._barrierQueues().size, 0);
   }
 });
 
 // ---- 9 every hold ends ----------------------------------------------------------------------
 
-const OPS = ['relay F2', 'top load', 'detach F2', 'drop F2', 'answer names', 'answer barriers', 'relay F3'];
+const OPS = ['relay F2', 'top load', 'detach F2', 'drop F2', 'name F2', 'answer barriers', 'relay F3'];
 
 function permutations(items) {
   if (items.length <= 1)
@@ -234,7 +228,7 @@ function run(order) {
     'top load': () => { topLoad(h); h._emitFrameKeyed('Runtime.console', { type: 'after the load' }, TOP); },
     'detach F2': () => h._onFrameDetached(F2),
     'drop F2': () => h._dropBufferedFrameEvents(F2),
-    'answer names': () => answerAll(calls.filter(c => c.method === 'frameName' && !done.has(c)).map(c => { done.add(c); return c; })),
+    'name F2': () => h.said.set(2, 'n'),
     'answer barriers': () => answerAll(calls.filter(c => c.method === 'barrier' && !done.has(c)).map(c => { done.add(c); return c; })),
     'relay F3': () => h._frameNavigations.onDocumentInserted(F3, 'http://c.test/leaf', '', 'nav-3'),
   };
@@ -259,7 +253,7 @@ test('9 every hold ends: all the orders of relay, load, detach, drop, answers (n
         break;
       for (const call of pending) {
         done.add(call);
-        call.reject(new Error('Failed to find frame with id = ' + (call.params.frameId ?? call.params.childFrameId)));
+        call.reject(new Error('Failed to find frame with id = ' + call.params.frameId));
       }
       await flush();
     }
@@ -269,7 +263,6 @@ test('9 every hold ends: all the orders of relay, load, detach, drop, answers (n
     const loads = toldNames.filter(name => name === 'load ' + TOP);
     assert.equal(loads.length, order.includes('top load') ? 1 : 0, 'the load is told once iff it was said: ' + label + ' -> ' + toldNames.join(', '));
     assert.equal(h._barrierQueues().size, 0, 'no load is held behind a barrier: ' + label);
-    assert.equal(h._eventsAfterName.size, 0, 'no event is held behind a name: ' + label);
     if (loads.length)
       assert.ok(toldNames.indexOf('load ' + TOP) < toldNames.indexOf('Runtime.console'), 'what the frame said after its load stays behind it: ' + label);
     assert.equal(toldNames.filter(name => name === 'Runtime.console').length, order.includes('top load') ? 1 : 0, label);
@@ -297,7 +290,7 @@ test('+ a dialog open in the process below pauses its channel: the barrier waits
   const bcTop = { id: 1, parent: null, currentWindowGlobal: { isProcessRoot: true } };
   const bcF2 = { id: 2, parent: bcTop, currentWindowGlobal: { isProcessRoot: true } };
   const bcs = new Map([[TOP, bcTop], [F2, bcF2]]);
-  const pageTarget = { linkedBrowser: () => ({ browsingContext: { id: 1 } }), frameIdToBrowsingContext: id => bcs.get(id) };
+  const pageTarget = { nameSaidByTheEmbedder: () => '', linkedBrowser: () => ({ browsingContext: { id: 1 } }), frameIdToBrowsingContext: id => bcs.get(id) };
   const mux = new ContentMux({ pageTarget, name: 'page', uid: 'parent', createChannel: (name, uid) => new SimpleChannel(name, uid) });
   const below = startContent('f2');
   mux.bindRoot(2, below.actor, { isMain: false });

@@ -41,6 +41,28 @@ failed on it.
    our files failed with "implicit instantiation of undefined template
    nsTSubstringSplitter<char>" on every platform.
 
+6. Every FFmpeg video context declares the depth of its pictures
+   (mStealthTimes.StealthDepth): InitCodecContext (software) and
+   InitHWCodecContext both call it, and a function that allocates a context
+   calls InitHWCodecContext before it opens it. The hardware paths run on no
+   CI runner, so no test there reads the line.
+
+7. The math of the parent process follows zoom.stealth.libraries.enabled:
+   Preferences::InitializeUserPrefs calls mozilla::StealthBindMath once the
+   user's prefs are read. A gtest cannot see it: gtests run before that call.
+
+8. No file of ours takes a font entry's mLock (UnitsPerEm, GetHarfBuzzShaper,
+   HasFontTable, StealthDesignFontAccess) while it holds the FreeType face:
+   Mozilla takes mLock first and the face after, and the two orders together
+   stopped a worker measuring text while the main thread laid out (F298).
+
+9. A StartupCache write keeps the priority of its thread: the default of
+   aUseLowPriorityIO in startupcache/StartupCache.h is false and no call in
+   startupcache/StartupCache.cpp asks for true. The write holds mTableLock from
+   its first entry to its last and the main thread takes it in GetBuffer(), so a
+   lowered write starves the main thread. No test can see the priority of the
+   writer from outside, so the declaration is checked here.
+
 These are text checks, not a compiler: they can miss, but what they report
 is wrong.
 
@@ -69,6 +91,22 @@ KEYWORDS = {"return", "case", "else", "new", "delete", "throw", "sizeof", "declt
 # itself (rule 5).
 OWN_INCLUDES = [(re.compile(r"\.Split\(|\b\w*CharSeparatedTokenizer\b"), "nsCharSeparatedTokenizer.h")]
 FLAG_SPACE = re.compile(r"STEALTH-FLAG-SPACE\(\s*([^,\s]+)\s*,\s*(\w+)\s*\)[^\n]*\n[^\n]*?(\w+)\s*=\s*1u?\s*<<\s*(\d+)")
+
+
+STARTUP_H, STARTUP_CPP = "startupcache/StartupCache.h", "startupcache/StartupCache.cpp"
+
+
+def startup_cache_problems(header, source):
+    """Rule 9 on the two files of the startup cache (raw text)."""
+    bad = []
+    if not re.search(r"\bMaybeWriteOffMainThread\(WriteType \w+,\s*bool aUseLowPriorityIO = false\);", strip(header)):
+        bad.append(f"{STARTUP_H}: the default of aUseLowPriorityIO is not false")
+    calls = [c.strip() for c in re.findall(r"(?<!::)\bMaybeWriteOffMainThread\(([^)]*)\)", strip(source))]
+    if len(calls) < 2:
+        bad.append(f"{STARTUP_CPP}: the calls of MaybeWriteOffMainThread are not found")
+    bad += [f"{STARTUP_CPP}: MaybeWriteOffMainThread({c}) asks for the lowered priority" for c in calls
+            if not re.fullmatch(r"WriteType::\w+(\s*,\s*false)?", c)]
+    return bad
 
 
 def git(*args):
@@ -196,6 +234,32 @@ def include_problems(rel, text):
                 r'^[ \t]*#[ \t]*include[ \t]+["<](?:[\w/]*/)?%s[">]' % re.escape(header), text, re.M)]
 
 
+FACE = re.compile(r"[{}]|\bUnlockFTFace\s*\(\s*\)\s*;\s*return\b[^;]*|\bUnlockFTFace\b|\b(?:LockFTFace|gfxFT2LockedFace)\b"
+                  r"|\b(?:UnitsPerEm|GetHarfBuzzShaper|HasFontTable)(?=\s*\()|\bStealthDesignFontAccess::\w+")
+
+
+def face_lock_problems(rel, text):
+    """Rule 8 on one file of ours (raw text): nothing that takes a font entry's mLock while the
+    FreeType face is held, because Mozilla takes mLock first and the face after (F298)."""
+    bad, depth, held = [], 0, None
+    for tok in FACE.findall(strip(text)):
+        if tok == "{":
+            depth += 1
+        elif tok == "}":
+            depth -= 1
+            if held is not None and depth < held:
+                held = None
+        elif tok == "UnlockFTFace":
+            held = None
+        elif tok.startswith("UnlockFTFace"):
+            continue  # an early exit: the face stays held in what follows it
+        elif tok in ("LockFTFace", "gfxFT2LockedFace"):
+            held = depth if held is None else min(held, depth)
+        elif held is not None:
+            bad.append(f"{rel}: {tok} while the FreeType face is held")
+    return sorted(set(bad))
+
+
 def flag_problems(rel, text, read):
     """Rule 4 on one file of ours (raw text); read(path) gives a Mozilla file."""
     bad = []
@@ -213,6 +277,38 @@ def flag_problems(rel, text, read):
         elif int(bit) in taken:
             bad.append(f"{rel}: {name} takes bit {bit}, as {', '.join(taken[int(bit)])} in {path}")
     return bad
+
+
+VIDEO_DECODER = "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp"
+PREFERENCES = "modules/libpref/Preferences.cpp"
+
+
+def bodies(text, prefix):
+    """{name: body} of the functions `<prefix><name>(` defined at column 0 (raw text)."""
+    return dict(re.findall(r"^(?:\S[^\n]*?)?%s(\w+)\((.*?)^\}" % re.escape(prefix), strip(text), re.M | re.S))
+
+
+def depth_problems(text):
+    """Rule 6 on FFmpegVideoDecoder.cpp (raw text)."""
+    found = bodies(text, "FFmpegVideoDecoder<LIBAV_VER>::")
+    bad = [f"{VIDEO_DECODER}: {name} does not call mStealthTimes.StealthDepth"
+           for name in ("InitCodecContext", "InitHWCodecContext")
+           if "mStealthTimes.StealthDepth(" not in found.get(name, "")]
+    allocating = {n: b for n, b in found.items() if "avcodec_alloc_context3" in b}
+    if not allocating:  # nothing read would pass vacuously
+        bad.append(f"{VIDEO_DECODER}: no function read that allocates a context")
+    for name, body in sorted(allocating.items()):
+        if not 0 <= body.find("InitHWCodecContext(") < body.find("avcodec_open2"):
+            bad.append(f"{VIDEO_DECODER}: {name} opens a context without InitHWCodecContext")
+    return bad
+
+
+def math_problems(text):
+    """Rule 7 on Preferences.cpp (raw text)."""
+    body = bodies(text, "Preferences::").get("InitializeUserPrefs", "")
+    if "mozilla::StealthBindMath()" in body:
+        return []
+    return [f"{PREFERENCES}: InitializeUserPrefs does not call mozilla::StealthBindMath"]
 
 
 def problems(names, headers):
@@ -253,9 +349,15 @@ def main(argv):
     for rel in files:
         bad += text_problems(rel, read(rel))
         bad += include_problems(rel, read(rel))
+        bad += face_lock_problems(rel, read(rel))
     marked = argv or [p for p in git("grep", "-lz", "STEALTH-FLAG-SPACE(", "--", "*.h", "*.cpp").split(chr(0)) if p]
     for rel in marked:
         bad += flag_problems(rel, read(rel), read)
+    for path, rule in ((VIDEO_DECODER, depth_problems), (PREFERENCES, math_problems)):
+        if not argv or path in argv:
+            bad += rule(read(path))
+    if not argv:
+        bad += startup_cache_problems(read(STARTUP_H), read(STARTUP_CPP))
     for line in bad:
         print(line)
     print(f"{len(files)} Stealth* sources, {len(names)} mozilla:: names, {len(headers)} headers read: {len(bad)} problems")
@@ -292,6 +394,38 @@ def self_test():
     assert include_problems("a.cpp", '#include "nsCharSeparatedTokenizer.h"\n' + split) == []
     assert include_problems("a.cpp", "// s.Split(',') would need it\nint x;\n") == [], "a comment uses nothing"
     assert include_problems("a.cpp", "nsCCharSeparatedTokenizer t(s, ',');\n")
+    held = "void F(Font& f) {\n  FT_Face face = f.LockFTFace();\n%s  f.UnlockFTFace();\n  f.UnitsPerEm();\n}\n"
+    assert face_lock_problems("a.h", held % "  Read(face);\n") == [], "taken after the unlock"
+    assert face_lock_problems("a.h", held % "  f.UnitsPerEm();\n") == ["a.h: UnitsPerEm while the FreeType face is held"]
+    assert face_lock_problems("a.h", held % "  if (!face) { f.UnlockFTFace(); return; }\n  f.HasFontTable(1);\n")
+    inside = "void F(Font& f) {\n  if (FT_Face face = f.LockFTFace()) {\n    f.UnlockFTFace();\n  }\n  f.GetHarfBuzzShaper();\n}\n"
+    assert face_lock_problems("a.h", inside) == []
+    scoped = "void F(Font& f) {\n  {\n    gfxFT2LockedFace face(&f);\n%s  }\n  f.GetHarfBuzzShaper();\n}\n"
+    assert face_lock_problems("a.h", scoped % "") == []
+    assert face_lock_problems("a.h", scoped % "    StealthDesignFontAccess::Advance(s, 1, a);\n")
+    pre = "void FFmpegVideoDecoder<LIBAV_VER>::"
+    depth = "  mStealthTimes.StealthDepth(&c->has_b_frames);\n"
+    sw = pre + "InitCodecContext() {\n" + depth + "}\n"
+    hw = pre + "InitHWCodecContext(ContextType aType) {\n  if (x) {\n  }\n" + depth + "}\n"
+    path = ("MediaResult FFmpegVideoDecoder<LIBAV_VER>::InitVAAPIDecoder() {\n  c = avcodec_alloc_context3(codec);\n"
+            "  InitHWCodecContext(ContextType::VAAPI);\n  avcodec_open2(c);\n}\n")
+    assert depth_problems(sw + hw + path) == [], depth_problems(sw + hw + path)
+    assert len(depth_problems(sw.replace(depth, "") + hw + path)) == 1, "software context without depth"
+    assert len(depth_problems(sw + hw.replace(depth, "  // StealthDepth\n") + path)) == 1, "hardware without depth"
+    assert depth_problems(sw + hw + path.replace("  InitHWCodecContext(ContextType::VAAPI);\n", ""))
+    assert depth_problems(sw + hw), "no allocation read"
+    init = "/* static */\nvoid Preferences::InitializeUserPrefs() {\n  Read();\n%s}\n"
+    assert math_problems(init % "  mozilla::StealthBindMath();\n") == []
+    assert math_problems(init % "  // mozilla::StealthBindMath();\n")
+    decl = "  void MaybeWriteOffMainThread(WriteType aWriteType,\n                               bool aUseLowPriorityIO = false);  // STEALTH-HOOK(x)\n"
+    calls = ("  MaybeWriteOffMainThread(WriteType::Scheduled);\n  MaybeWriteOffMainThread(WriteType::Shutdown,\n"
+             "                          /* aUseLowPriorityIO */ false);\nvoid StartupCache::MaybeWriteOffMainThread(WriteType a,\n bool b) {}\n")
+    assert startup_cache_problems(decl, calls) == [], startup_cache_problems(decl, calls)
+    stock = decl.replace("= false", "= true")
+    assert startup_cache_problems(stock, calls), "the line of the hook taken out: the tag's default"
+    assert startup_cache_problems("// " + decl.replace("\n", " "), calls), "the declaration commented out"
+    assert startup_cache_problems(decl, calls.replace("Scheduled)", "Scheduled, true)")), "a call asks for true"
+    assert startup_cache_problems(decl, ""), "nothing read is a problem"
     print("self-test ok")
 
 

@@ -111,7 +111,7 @@ ARGS_OUTPUT = "${{ steps.closed.outputs.closed_args }}"
 
 
 def workflow_cases() -> list:
-    """The workflows, read as data: each step that materializes the engine tree gets the closed directories (or none, or the node's) as the policy says."""
+    """The workflows, read as data: each step that materializes the engine tree gets the closed directories (or none) as the policy says."""
     import yaml
 
     out = []
@@ -126,7 +126,7 @@ def workflow_cases() -> list:
     for name, job, required in (("checks.yml", "rebuilds", False), ("checks.yml", "tree", False), ("release.yml", "plan", True), ("release.yml", "report", True),
                                  ("publish.yml", "publish", True), ("republish.yml", "plan", True)):
         found = steps(name, job)
-        # the materialize of this run's tree (`.series/tools/engine.py`); checks.yml:tree also materializes MAIN's tree with main's series (`.series-main`) to
+        # the materialize of this run's tree (`.series/tools/engine.py`); checks.yml:main-titles (which is not in this list) materializes MAIN's tree with main's series (`.series-main`) to
         # run main's test_ci.py for the floors, which reads no closed directory and is not this run's engine
         fetch, mat = at(found, "fetch_closed.py"), [i for i in at(found, "engine.py materialize") if ".series-main/" not in str(found[i].get("run", ""))]
         where = "%s:%s" % (name, job)
@@ -153,10 +153,14 @@ def workflow_cases() -> list:
                 len(mat) == 1 and "--closed" not in mat[0]["run"] and "--require-closed" not in mat[0]["run"]
                 and "fetch_closed" not in json.dumps(wf["cargo-tests.yml"]) and fetch_closed.KEY_ENV not in json.dumps(wf["cargo-tests.yml"])))
     build = steps("release.yml", "build")
-    mat = [st for st in build if "engine.py materialize" in str(st.get("run", ""))]
-    out.append(("release.yml: the build job (on the node) reads the closed directories the node was sent, requires them, and has no fetch and no key",
-                len(mat) == 1 and "latitude_node.py closed-args --series .series" in mat[0]["run"] and "--require-closed" in mat[0]["run"]
-                and "fetch_closed" not in json.dumps(build) and "secrets." not in json.dumps(build)))
+    fetch, mat = at(build, "fetch_closed.py"), at(build, "engine.py materialize")
+    ok = len(fetch) == 1 and len(mat) == 1 and fetch[0] < mat[0]
+    fetch_step, mat_step = (build[fetch[0]], build[mat[0]]) if ok else ({}, {})
+    out.append(("release.yml: the build job fetches the closed directories on its own runner, once, with the key only in that step's env and --require-key, and the materialize takes the fetch's closed_args and requires them",
+                ok and fetch_step.get("id") == "closed" and fetch_step.get("env") == {fetch_closed.KEY_ENV: KEY_MAPPED} and "--require-key" in fetch_step["run"]
+                and "--series .series" in fetch_step["run"] and mat_step.get("env", {}).get("CLOSED_ARGS") == ARGS_OUTPUT and "$CLOSED_ARGS" in mat_step["run"]
+                and "--require-closed" in mat_step["run"] and "secrets." not in json.dumps(mat_step)
+                and json.dumps(build).count("secrets.") == 1))
     return out
 
 
@@ -209,7 +213,7 @@ def cases() -> list:
         code, said, values, temp = run(base, series, "  \n", private)
         add("a blank key is no key", code == 0 and values == [""] and not (base / "closed-out").exists())
         code, said, values, temp = run(base, series, None, private, ("--require-key",))
-        add("--require-key: no key is red, in one line that names the variable, with no closed_args (the job that sends the files to a node)",
+        add("--require-key: no key is red, in one line that names the variable, with no closed_args (the build job, which needs the files)",
             code == 1 and len([l for l in said.splitlines() if l.strip()]) == 1 and fetch_closed.KEY_ENV in said and values == [] and not (base / "closed-out").exists())
 
         # a key: fetched at the pinned commit (the first, though the repository has a second), verified, and quiet
@@ -231,15 +235,6 @@ def cases() -> list:
             directory is not None and tree_sha256(tools, directory) == tree)
         add("fetch: the key file and the host file are removed at the end", leftovers(temp) == [])
 
-        # the arguments the build node's materialize takes: the directories the node was sent
-        import latitude_node
-        add("node: closed-args names every CLOSED.json's dest at the node's fixed path",
-            latitude_node.NODE_CLOSED == "/var/lib/ci-node/closed" and latitude_node.closed_args(series) == "--closed %s=/var/lib/ci-node/closed/%s" % (DEST, DEST))
-        empty = base / "empty-series"
-        shutil.copytree(series, empty)
-        (empty / "toy" / "folder" / "CLOSED.json").unlink()
-        add("node: a series with no CLOSED.json gives no --closed argument", latitude_node.closed_args(empty) == "")
-
         # the pin is not the files
         (base / "bad").mkdir()
         bad = make_series(base / "bad", tools, first, "0" * 64)
@@ -247,6 +242,20 @@ def cases() -> list:
         add("a directory that is not the pinned tree: red, the dest and the pinned hash said, no file named, no closed_args, the key file gone",
             code == 1 and DEST in said and "do not hash to the pinned tree_sha256" in said and not any(name in said for name in SECRET_FILES) and values == []
             and leftovers(temp) == [])
+        # the series and the closed files do not agree (tools/closed.py: caller_problems, name_problems)
+        (base / "unused").mkdir()
+        unused = make_series(base / "unused", tools, first, tree)
+        (unused / "toy" / "folder" / "FOLDER.json").write_text(json.dumps({"closed_callers": ["StealthNobodyCalls"]}), encoding="utf-8")
+        code, said, values, temp = run(base / "unused", unused, fake, private)
+        add("a closed_callers symbol the closed files do not use: red, the symbol said, no file named, no closed_args, the key file gone",
+            code == 1 and "StealthNobodyCalls" in said and not any(name in said for name in ("HiddenName", "OtherHidden")) and values == []
+            and leftovers(temp) == [])
+        (base / "named").mkdir()
+        named = make_series(base / "named", tools, first, tree)
+        (named / "toy" / "folder" / "FEATURE.md").write_text("see HiddenName.cpp\n", encoding="utf-8", newline="\n")
+        code, said, values, temp = run(base / "named", named, fake, private)
+        add("a series line that names a closed source file: red, the line said and not the name, no closed_args, the key file gone",
+            code == 1 and "toy/folder/FEATURE.md:1" in said and "HiddenName" not in said and values == [] and leftovers(temp) == [])
         # a commit the private repository does not have
         (base / "none").mkdir()
         none = make_series(base / "none", tools, "1" * 40, tree)

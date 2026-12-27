@@ -32,6 +32,12 @@ In `security/manager/ssl/nsCertOverrideService.cpp`, one line each:
   `#ifdef ENABLE_WEBDRIVER` block, before the Marionette and Remote Agent
   lookups: `if (StealthJugglerPipeConnected()) return true;`.
 
+## Shape
+
+chosen: hooks=2 files=1 removed=0 conflicts=0; a guard in each of the two setters of the override switch: hooks=3 files=1 removed=0 conflicts=0; why one guard in `IsDebugger()`, next to the ones of Marionette and of the Remote Agent, serves every setter that asks it, also one that a later tag adds.
+
+The numbers of the other shape are an estimate: one include and one guard for each of the two setters. At a port the guard stays the first statement inside the `ENABLE_WEBDRIVER` block of `IsDebugger()`. It falls if the setters stop asking `IsDebugger()`.
+
 ## Test
 
 `wrapper:tests/test_ignore_https_errors_e2e.py::test_ignore_https_errors_loads_a_self_signed_page`:

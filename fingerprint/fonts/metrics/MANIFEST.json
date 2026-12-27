@@ -6,7 +6,6 @@
   "gfx/thebes/gfxDWriteFonts.cpp",
   "gfx/thebes/gfxFT2FontBase.cpp",
   "gfx/thebes/gfxFont.cpp",
-  "gfx/thebes/gfxFont.h",
   "gfx/thebes/gfxHarfBuzzShaper.h",
   "gfx/thebes/moz.build"
  ],
@@ -29,14 +28,14 @@
  "sha256": {
   "gfx/2d/StealthGlyphCoverage.cpp": "1bb965705c8f199b62e0ea39d8a37c28226bb3142867aaf6b5f29330d2872fe0",
   "gfx/2d/StealthGlyphCoverage.h": "c3ca601c3832c0101ab76ba03900fcad6500ede5e5627a33c582a772ff91de10",
-  "gfx/tests/gtest/StealthFontMetricsTests.mozbuild": "f454fac82ac28c6d04cc6f4adb43f281d95c8da387e0f2b9e9491d57619ac0a4",
-  "gfx/tests/gtest/TestStealthBundledConsolas.h": "553064f4cda7dfc5e45dcdf69a2d1e8c3ba55ef5f419c33a84c069b62f2e8efa",
-  "gfx/tests/gtest/TestStealthFontMetrics.cpp": "08a9707151f134edb258ee3956673b48c7a0b2f0d1deedb5455b15e8ad05b14b",
-  "gfx/tests/gtest/TestStealthHBFace.cpp": "f9d954bc1e2677e27e4565e395a8e8a343f7995fa3c64aec99b6848d8a358782",
+  "gfx/tests/gtest/StealthFontMetricsTests.mozbuild": "a53a8fdcb1baf4ea8e7bcc3524569608bf855be9e22c512c4793ec6840df910e",
+  "gfx/tests/gtest/TestStealthBundledConsolas.h": "4eda7ad97cb09ce749c2d68bb295215d4f02c39d1ad6e1b7101ae1676b012c9e",
+  "gfx/tests/gtest/TestStealthFontMetrics.cpp": "38c7faf36378c7831dd074384987cc459988abc0982afc48fc88bfc4a816c2b2",
+  "gfx/tests/gtest/TestStealthHBFace.cpp": "56adb1de1a0176622191df626ca92e0231fb9e8df9534d3161331ab9e3b8b4d5",
   "gfx/tests/gtest/TestStealthTextQuality.cpp": "bef66b23e42b3950b5a6c09f06680cc4058622702a15e615aef3dbf3f5ba9193",
-  "gfx/thebes/StealthDesignFontAccess.h": "11b9bc9862316473152c030c464343feb8276ca2e05ac93554ec1b6c5603fffd",
-  "gfx/thebes/StealthDesignMetrics.cpp": "3602112c039ade0c3a6488511086534346da09be2bdd8262a6d512d1352df4a9",
-  "gfx/thebes/StealthDesignMetrics.h": "7abc8df9e0c663e6c6f1ebd878cc7e5fbbe0ee4d0a8e6280ae0b474c107f6b9a",
+  "gfx/thebes/StealthDesignFontAccess.h": "ef3704c12ddf1ae0725dafe1168e97628281d1d5a7a0ff1a519f0fef537ace6f",
+  "gfx/thebes/StealthDesignMetrics.cpp": "86218d26ae577e011c7d31f77a9854aa9d8e27eb411351ee4f768eacbafddd3d",
+  "gfx/thebes/StealthDesignMetrics.h": "b8afa954dee79c0f835d790dfc332ba8d26ae232e63a41a291dd080e5f87dba1",
   "gfx/thebes/StealthDesignMetrics.mozbuild": "7a0804fe71204592df10bbc159f979202588d8106ed7caf520dd009abceb2fee",
   "gfx/thebes/StealthHBFace.h": "220381bdbb934f12bc6f447237c4261d1303b7cedaef710322f6fc7ee72553b2",
   "gfx/thebes/StealthTextMeasuring.h": "9171831d4d8761a9e14c4374c3b21452ddb310653662c54f35c3f7d6a02a7c2d",
@@ -114,9 +113,9 @@
    "category": "spoof",
    "feature": "font-design-metrics",
    "prefs": [],
-   "added": 5,
+   "added": 6,
    "removed": 0,
-   "hunks": 4,
+   "hunks": 6,
    "inline_logic_lines": 0,
    "hookable": "movable",
    "anchor": "gfxFT2FontBase::GetFTGlyphExtents; gfxFT2FontBase::GetGlyphBounds",
@@ -143,23 +142,6 @@
      "notes"
     ],
     "why": "Found the canvas caller and that the insertion splits an upstream comment."
-   }
-  },
-  {
-   "file": "gfx/thebes/gfxFont.h",
-   "category": "spoof",
-   "feature": "font-metrics-declared",
-   "prefs": [],
-   "added": 2,
-   "removed": 0,
-   "hunks": 1,
-   "inline_logic_lines": 0,
-   "hookable": "already-hook",
-   "anchor": "gfxFont class, public: GetStealthHostIndepVMetrics declaration (next to the mVerticalMetrics accessor)",
-   "notes": "Declaration only; definition is in gfxFont.cpp. The comment says it exists to make canvas TextMetrics vertical fields host-independent.",
-   "verifier": {
-    "changed": [],
-    "why": "Checked category, feature, prefs, anchor, evidence and notes against the diff; no correction needed."
    }
   },
   {

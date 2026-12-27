@@ -1,0 +1,18 @@
+[
+ {
+  "file": "dom/fs/shared/FileSystemHelpers.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthFileSystemNames.h\"  // STEALTH-HOOK(fingerprint/js-surface/opfs-names)",
+  "test": "wrapper:tests/test_opfs_names_refuse_a_backslash_e2e.py::test_opfs_names_refuse_a_backslash"
+ },
+ {
+  "file": "dom/fs/shared/FileSystemHelpers.cpp",
+  "function": "bool IsValidName(const mozilla::dom::fs::Name& aName) {",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (StealthIsReservedName(aName)) return false;  // STEALTH-HOOK(fingerprint/js-surface/opfs-names)",
+  "test": "wrapper:tests/test_opfs_names_refuse_a_backslash_e2e.py::test_opfs_names_refuse_a_backslash"
+ }
+]

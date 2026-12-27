@@ -22,14 +22,14 @@
 
 namespace mozilla::widget {
 
-// STEALTH-MIRROR(headlessscreenhelper-ctor) HeadlessScreenHelper::HeadlessScreenHelper, HeadlessScreenHelper.cpp:30-39 at FIREFOX_159_0_RELEASE
+// STEALTH-MIRROR(headlessscreenhelper-ctor) HeadlessScreenHelper::HeadlessScreenHelper, HeadlessScreenHelper.cpp at FIREFOX_159_0_RELEASE
 // Mozilla's headless helper builds its one Screen from the widget's rectangle
 // (twice: screen and available), a colour depth of 24, no refresh rate, the
 // default scales, a DPI of 96 and no HDR. Ours builds it the same way from the
 // declared screen rectangle, the declared work area, the declared colour depth
 // and the declared CSS scale; the unit between a desktop and a device pixel (the
 // Screen's contents scale) is declared too: 1, what ScreenHelperWin gives at
-// every DPI (ScreenHelperWin.cpp:100, contentsScaleFactor(1.0)), never the
+// every DPI (ScreenHelperWin.cpp, contentsScaleFactor(1.0)), never the
 // host's first screen, which on a HiDPI GTK host is its own scale.
 // The screen answers only the declaration, or nothing: a half declared screen
 // (a scale or a depth that is not above zero) leaves Mozilla's, and the gate

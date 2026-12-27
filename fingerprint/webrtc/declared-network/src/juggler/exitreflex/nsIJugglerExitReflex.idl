@@ -1,0 +1,79 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include "nsISupports.idl"
+
+interface nsIProxyInfo;
+
+/**
+ * What Juggler asks of the engine when it decides the road of a launch or of a context. Parent process, main thread.
+ *
+ * The commands that decide an exit declare the road of the UDP of a PeerConnection
+ * (netwerk/socket/StealthPcUdpRoad.h): Juggler decides the road of a PeerConnection's UDP (direct, a SOCKS5 proxy, or none because the proxy carries no UDP) and the process that makes the ICE
+ * sockets has it before a PeerConnection is born. The kind is computed here, from the nsIProxyInfo the filter of Juggler gives a
+ * channel, by the rule of the PeerConnection's own lookup (PcUdpProxy::KindFor).
+ *
+ * Juggler's proxy records also ask one fact of the engine (nameGoesToTheProxy): whether the proxy of a record is told the name, which the
+ * engine decides by the one rule the connection of the browser follows (netwerk/base/StealthRoute.h, StealthRouteFor).
+ *
+ * And one test of the road when it is born (confirmTheDoHOfAContext): whether the DoH of the session answers through the proxy of the road,
+ * the confirmation Mozilla makes in mode 2. Juggler writes a DoH that did not answer in the entry of the road (the token doh-none), and
+ * the engine reads it there, from the one place that says how a destination is reached (StealthRouteFor).
+ */
+[scriptable, uuid(ac1c2191-74c1-4736-b035-bed7d70c3cea)]
+interface nsIJugglerExitReflex : nsISupports
+{
+  /**
+   * The road of the UDP of the launch (the proxy of the browser, or none): the road of every context that has none of its own.
+   * aProxy is what the filter gives a channel of the lookup of a PeerConnection's UDP (https://stun.invalid/) for this road, null when no
+   * record applies. Null is no proxy when the proxy type of the session is the engine's own (network.proxy.type 0); with another type it is
+   * a proxy that does not come as a record (the system's, a PAC, the manual or the WPAD of the preferences): nothing is declared and the
+   * PeerConnection asks for it. Resolves, with whether the process that makes the ICE sockets has it, when it has it (or when its answer
+   * is lost).
+   */
+  [implicit_jscontext]
+  Promise declareLaunchUdpRoad(in nsIProxyInfo aProxy);
+
+  /**
+   * The same for a browser context. aHasOwn false: the context has no proxy of its own and takes the road of the launch (aProxy is
+   * ignored).
+   */
+  [implicit_jscontext]
+  Promise declareContextUdpRoad(in unsigned long aUserContextId, in boolean aHasOwn, in nsIProxyInfo aProxy);
+
+  /**
+   * Whether the proxy of a record is told the name instead of an address: the answer of the rule of the connection (StealthRouteFor) for
+   * the road of the entry, for the DoH server when aTheDoHServer and for a name of a page otherwise. aEntry is ONE entry of the registry of
+   * the roads without its key, as Juggler writes it (tokens only, for example "socks5,name,v4"). A malformed entry, or one that is more
+   * than one entry, throws NS_ERROR_INVALID_ARG. An entry with no kind of proxy (the direct line) answers false. Parent process, main
+   * thread, synchronous.
+   */
+  boolean nameGoesToTheProxy(in ACString aEntry, in boolean aTheDoHServer);
+
+  /**
+   * Opens the connection to the DoH server of the browser context aUserContextId, which its first lookup would open, so that the first
+   * lookup finds it open or being opened (netwerk/dns/StealthTRRWarm.h, which holds the rules). Juggler asks when the road of the context
+   * is born: the command that gives the context a proxy, and the first page of a context that has none of its own under the proxy of the
+   * launch. Nothing is asked of the DNS and nothing waits: the call dispatches the work to the thread of the lookups and returns, and
+   * does nothing for the default context and for a context whose lookups do not go to the DoH of the session. Parent process, main thread.
+   */
+  void warmTheDoHOfAContext(in unsigned long aUserContextId);
+
+  /**
+   * Whether the DoH of the session answers through the proxy of the road of the browser context aUserContextId (0 is the road of the default
+   * context: its own entry `0` when it has a proxy, the entry `*` of the launch when it has none; N the road of the context N): the confirmation of Mozilla in mode 2, one NS query for
+   * network.trr.confirmationNS to the DoH server, sent through the connection the road opens for it (netwerk/dns/StealthTRRWarm.h, which
+   * holds the rules). Juggler asks after it has written the road of the context in network.trr.stealth.roads, when the road is born: the
+   * commands that give the browser or a context a proxy.
+   *
+   * The promise is resolved always and never rejected, with a boolean: true when the DoH answered, and also when there is nothing to
+   * confirm (no TRR service, oblivious HTTP, the lookups on the main thread, a context whose lookups do not go to the DoH of the session,
+   * a road with no proxy, network.trr.confirmationNS empty or "skip"); false when it did not answer: the time of
+   * network.trr.request_timeout_ms ran out, the handshake with the server failed, or the CONNECT of the proxy was refused on the second
+   * attempt too (one new attempt, the rule of every lookup of the session), or the HTTP answer was not a 200 with a DNS message. A DNS answer with any rcode (NXDOMAIN included) is an answer: true. The engine
+   * keeps no state of the answer: Juggler writes it in the road. Parent process, main thread.
+   */
+  [implicit_jscontext]
+  Promise confirmTheDoHOfAContext(in unsigned long aUserContextId);
+};

@@ -43,6 +43,7 @@ function pageHandler() {
   const { PageHandler } = load('protocol/PageHandler.js', scope, ['PageHandler']);
   const events = [];
   const h = Object.create(PageHandler.prototype);
+  h._repliesHeld = new Set();
   h._workersNotToldYet = new Map();
   h._workers = new Map();
   h._droppedFrameIds = new Set();
@@ -53,7 +54,7 @@ function pageHandler() {
   h._liveFrameIds = new Set();
   h._parentOfFrame = new Map();
   h._frameEventsBeforeFrame = new Map(); h._contextFrame = new Map(); h._contextsOfFrame = new Map();
-  h._eventsAfterName = new Map(); h._heldBackFrames = new Map();
+  h._heldBackFrames = new Map();
   h._pageNetwork = { onMainFrameNavigationCommitted() {} };
   h._frameLifecycle = { reannounceBelow() {}, framesBelow: () => [] };
   h._frameNavigations = new FrameNavigations(h._onFrameNavigationEvent.bind(h));
@@ -102,18 +103,29 @@ test('a repeated ready is repeated', () => {
   assert.deepEqual(names(events).filter(name => name === 'Page.ready'), ['Page.ready', 'Page.ready']);
 });
 
-test('the ready waits behind the events of its frame that wait behind a name, and goes with them', () => {
+// A `load` that waits for the processes below it: `child` is an iframe of `frameId`, in a process of its own.
+function holdTheLoadOf(h, frameId, child) {
+  h._parentOfFrame.set(child, frameId);
+  h._liveFrameIds.add(child);
+  h._pageTarget.frameIdToBrowsingContext = id => ({ id });
+  h._contentChannel = { frameRootOf: ({ id }) => id === child ? 3 : 2 };
+  const barriers = [];
+  h._contentPage = { send: () => new Promise(resolve => barriers.push(resolve)) };
+  h._emitFrameKeyed('Page.eventFired', { frameId, name: 'load' }, frameId);
+  return barriers;
+}
+
+test('the ready waits behind the events of its frame that wait behind a barrier, and goes with them', async () => {
   const { h, events } = pageHandler();
   h._onFrameAttached(main);
   events.length = 0;
-  const queue = [];
-  h._eventsAfterName.set('mainframe-1', queue);    // a commit of the frame waits for its name
-  h._emitFrameKeyed('Page.eventFired', { frameId: 'mainframe-1', name: 'load' }, 'mainframe-1');
+  const barriers = holdTheLoadOf(h, 'mainframe-1', 'subframe-2');
   h._onPageReady({ frameId: 'mainframe-1' });
   assert.deepEqual(events, [], 'nothing leaves, and the page is not ready yet');
   assert.equal(h._isPageReady, false);
-  h._eventsAfterName.delete('mainframe-1');
-  h._flushAfterName('mainframe-1', queue);
+  for (const resolve of barriers)
+    resolve(undefined);
+  await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(names(events), ['Page.eventFired', 'Page.ready', 'Page.dialogOpened']);
 });
 
@@ -148,7 +160,8 @@ test('the ready with no frame named leaves at once, as it did', () => {
   h._onPageReady({});
   assert.deepEqual(names(events), ['Page.ready', 'Page.dialogOpened']);
   const other = pageHandler();
-  other.h._eventsAfterName.set('subframe-2', [['Page.eventFired', { frameId: 'subframe-2', name: 'load' }]]);
+  holdTheLoadOf(other.h, 'subframe-2', 'subframe-3');
+  assert.deepEqual(other.events, [], 'the load of that frame is held');
   other.h._onPageReady(undefined);
-  assert.deepEqual(names(other.events), ['Page.ready', 'Page.dialogOpened'], 'an event of no frame is not held behind the name of another');
+  assert.deepEqual(names(other.events), ['Page.ready', 'Page.dialogOpened'], 'an event of no frame is not held behind the barrier of another');
 });

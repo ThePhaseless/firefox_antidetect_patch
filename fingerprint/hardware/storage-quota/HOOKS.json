@@ -1,27 +1,43 @@
 [
  {
-  "file": "dom/quota/OriginOperations.cpp",
+  "file": "dom/quota/ActorsParent.cpp",
   "function": "",
   "kind": "add",
   "form": "registration",
-  "line": "#include \"StealthQuotaEstimate.h\"  // STEALTH-HOOK(fingerprint/hardware/storage-quota)",
-  "test": "wrapper:tests/test_hardware_values_are_declared_e2e.py::test_the_storage_quota_is_the_declared_megabytes"
+  "line": "#include \"StealthDiskCapacity.h\"  // STEALTH-HOOK(fingerprint/hardware/storage-quota)",
+  "test": "gtest:StealthDiskCapacity.TheDeclaredSizeInBytes"
  },
  {
-  "file": "dom/quota/OriginOperations.cpp",
-  "function": "void EstimateOp::GetResponse(RequestResponse& aResponse) {",
-  "kind": "rewrite",
-  "form": "wrap-expression",
-  "line": "  estimateResponse.limit() = StealthEstimateLimit(mScope, mUsageAndLimit.second);  // STEALTH-HOOK(fingerprint/hardware/storage-quota)",
-  "removed": "  estimateResponse.limit() = mUsageAndLimit.second;",
-  "test": "wrapper:tests/test_hardware_values_are_declared_e2e.py::test_the_storage_quota_is_the_declared_megabytes"
+  "file": "dom/quota/ActorsParent.cpp",
+  "function": "Result<int64_t, nsresult> GetTemporaryStorageLimit(nsIFile& aStorageDir) {",
+  "kind": "add",
+  "form": "rewire",
+  "line": "  diskCapacity = StealthDiskCapacity(diskCapacity);  // STEALTH-HOOK(fingerprint/hardware/storage-quota)",
+  "test": "wrapper:tests/test_the_storage_quota_is_the_one_the_browser_enforces_e2e.py::test_the_quota_a_page_reads_is_the_one_a_write_meets",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51450021810"
+ },
+ {
+  "file": "dom/quota/ActorsParent.cpp",
+  "function": "nsresult QuotaManager::Observer::Initialize() {",
+  "kind": "add",
+  "form": "notice",
+  "line": "  StealthWatchDiskCapacity(&GetTemporaryStorageLimit);  // STEALTH-HOOK(fingerprint/hardware/storage-quota)",
+  "test": "wrapper:tests/test_the_storage_quota_is_the_one_the_browser_enforces_e2e.py::test_a_change_of_the_quota_in_the_persona_file_moves_the_limit_a_write_meets"
+ },
+ {
+  "file": "dom/quota/QuotaManager.h",
+  "function": "class QuotaManager final : public BackgroundThreadObject {",
+  "kind": "add",
+  "form": "member",
+  "line": "  friend struct StealthDiskCapacityWatch;  // STEALTH-HOOK(fingerprint/hardware/storage-quota)",
+  "test": "wrapper:tests/test_the_storage_quota_is_the_one_the_browser_enforces_e2e.py::test_a_change_of_the_quota_in_the_persona_file_moves_the_limit_a_write_meets"
  },
  {
   "file": "dom/quota/test/gtest/moz.build",
   "function": "UNIFIED_SOURCES = [",
   "kind": "add",
   "form": "registration",
-  "line": "UNIFIED_SOURCES += [\"TestStealthQuotaEstimate.cpp\"]  # STEALTH-HOOK(fingerprint/hardware/storage-quota)",
-  "test": "gtest:StealthQuotaEstimate.OriginScopeReportsThePrefInBytes"
+  "line": "UNIFIED_SOURCES += [\"TestStealthDiskCapacity.cpp\"]  # STEALTH-HOOK(fingerprint/hardware/storage-quota)",
+  "test": "gtest:StealthDiskCapacity.TheDeclaredSizeInBytes"
  }
 ]

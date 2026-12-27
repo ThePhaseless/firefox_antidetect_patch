@@ -1,0 +1,17 @@
+diff --git a/src/gallium/frontends/lavapipe/lvp_device.c b/src/gallium/frontends/lavapipe/lvp_device.c
+index d28c04a..178f450 100644
+--- a/src/gallium/frontends/lavapipe/lvp_device.c
++++ b/src/gallium/frontends/lavapipe/lvp_device.c
+@@ -1102,7 +1102,11 @@ lvp_get_properties(const struct lvp_physical_device *device, struct vk_propertie
+       .maxMultiviewViewCount = 6,
+       .maxMultiviewInstanceIndex = INT_MAX,
+       .protectedNoFault = false,
+-      .maxPerSetDescriptors = MAX_DESCRIPTORS,
++      /* Firefox's bundled lavapipe: wgpu turns this into WebGPU's
++       * maxBindingsPerBindGroup, which Direct3D 12 does not bound (u32::MAX).
++       * The binding numbers never reach a set layout: wgpu renumbers them
++       * densely, and the descriptor counts stay under the per-stage limits. */
++      .maxPerSetDescriptors = UINT32_MAX,
+       .maxMemoryAllocationSize = (1u << 31),
+ 
+       /* Vulkan 1.2 */

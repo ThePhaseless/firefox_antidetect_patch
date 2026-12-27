@@ -34,6 +34,8 @@ LEG_JOBS = "build-"
 #: The runs this replaces: what starts a candidate by itself, and a dispatch of a candidate (the title of a run by hand says its kind: release.yml's run-name).
 CANDIDATE_EVENTS = ("push", "schedule", "workflow_dispatch")
 CANDIDATE_TITLE = "candidate"
+#: GitHub's largest page: a page with fewer items is the last one.
+PAGE = 100
 
 
 def holds_compile(job: dict) -> bool:
@@ -75,12 +77,27 @@ def gh(*args, run=subprocess.run):
     return json.loads(done.stdout) if done.stdout.strip() else {}
 
 
+def pages_of(path_of, key: str, api=gh) -> list:
+    """Every item of a GitHub list: `path_of(page)` is the request for one page (per_page=PAGE, page=N), read until a page holds fewer than PAGE items. A list is
+    never read from its first page alone: a run has more jobs than a page (123, measured), and what is on page 2 is a job whose state decides."""
+    items, page = [], 1
+    while True:
+        found = api(path_of(page)).get(key, [])
+        items += found
+        if len(found) < PAGE:
+            return items
+        page += 1
+
+
 def going_runs(repository: str, api=gh) -> list:
     runs = []
     for status in ("in_progress", "queued"):
-        body = api("repos/%s/actions/workflows/release.yml/runs?status=%s&per_page=100" % (repository, status))
-        runs += body.get("workflow_runs", [])
+        runs += pages_of(lambda page: "repos/%s/actions/workflows/release.yml/runs?status=%s&per_page=%d&page=%d" % (repository, status, PAGE, page), "workflow_runs", api)
     return runs
+
+
+def jobs_of_run(repository: str, run, api=gh) -> list:
+    return pages_of(lambda page: "repos/%s/actions/runs/%s/jobs?per_page=%d&page=%d" % (repository, run, PAGE, page), "jobs", api)
 
 
 def main(argv=None, api=gh, cancel=None) -> int:
@@ -91,7 +108,7 @@ def main(argv=None, api=gh, cancel=None) -> int:
     cancel = cancel or (lambda run: api("-X", "POST", "repos/%s/actions/runs/%s/cancel" % (a.repository, run)))
     try:
         runs = going_runs(a.repository, api)
-        verdicts = decide(runs, lambda run: api("repos/%s/actions/runs/%s/jobs?per_page=100" % (a.repository, run)).get("jobs", []), int(a.run_id), a.ref)
+        verdicts = decide(runs, lambda run: jobs_of_run(a.repository, run, api), int(a.run_id), a.ref)
         for run, what, why in verdicts:
             print("run %s: %s: %s" % (run, what, why))
             if what == "cancel":

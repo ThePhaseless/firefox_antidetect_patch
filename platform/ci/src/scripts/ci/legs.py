@@ -1,4 +1,4 @@
-"""The two legs, as data: Linux and Windows, x86_64, both on the build node.
+"""The two legs, as data: Linux and Windows, x86_64, each on a managed Ubicloud runner of its own.
 
 linux-arm64 is gone from firefox-56 on: no arm64 archive is
 built or published. The seal still reads an arm64 name, for the old tags that have one.
@@ -23,6 +23,8 @@ VERSION_DISPLAY = ROOT / "browser" / "config" / "version_display.txt"
 @dataclass(frozen=True)
 class Leg:
     leg: str
+    # The managed runner the leg's job runs on: one VM per leg and one job per VM, sudo available, Ubuntu 24.04 (the suffix fixes the image, and the
+    # image is the one the py-deps wheelhouses are resolved on), 30 vCPU, 120 GB of RAM and 400 GB of disk (Ubicloud's premium runner type, read 2026-12-11).
     runner: str
     family: str          # linux | win: how the leg packages
     rust_target: str
@@ -34,9 +36,6 @@ class Leg:
     host: str = ""
     target: str = ""
     extra_pkgs: str = ""
-    # Compiled on a build node, and nowhere else (scripts/ci/latitude_node.py): such a
-    # leg names no runner, so there is nothing for it to run on without the node.
-    node: bool = False
 
     def asset(self, version: str) -> str:
         os_name, arch = self.leg.split("-", 1)
@@ -44,12 +43,17 @@ class Leg:
         return "firefox-%s-stealth-%s-%s.%s" % (version, os_name, arch, ext)
 
 
+# One runner type for both legs: they compile the same tree with the same toolchains and need the same machine. The premium family (AMD Ryzen 9 7950X3D, 120 GB of RAM):
+# config/github_runner_labels.yml of github.com/ubicloud/ubicloud, line 40, says 30 vCPU, storage_size_gib 400 and the image github-ubuntu-2404 for this label; `ubicloud-premium-30`
+# is an alias of it (line 30) that follows the default image, and the `-ubuntu-2404` suffix fixes it; the processor and the memory are on ubicloud.com/docs/about/pricing.md.
+RUNNER = "ubicloud-premium-30-ubuntu-2404"
+
 LEGS = (
-    Leg("linux-x86_64", "", "linux", "x86_64-unknown-linux-gnu",
-        host="x86_64-unknown-linux-gnu", node=True),
-    Leg("win-x86_64", "", "win", "x86_64-pc-windows-msvc",
+    Leg("linux-x86_64", RUNNER, "linux", "x86_64-unknown-linux-gnu",
+        host="x86_64-unknown-linux-gnu"),
+    Leg("win-x86_64", RUNNER, "win", "x86_64-pc-windows-msvc",
         host="x86_64-unknown-linux-gnu", target="x86_64-pc-windows-msvc",
-        extra_pkgs="msitools p7zip-full zip libc6-i386 lib32gcc-s1 lib32stdc++6", node=True),
+        extra_pkgs="msitools p7zip-full zip libc6-i386 lib32gcc-s1 lib32stdc++6"),
 )
 
 

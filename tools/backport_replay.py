@@ -24,6 +24,7 @@ working tree, so no line-ending conversion, and the source repository is not wri
 
     python tools/backport_replay.py report --source <repo> --tag <tag> --folder <folder>
     python tools/backport_replay.py check  --source <repo> [--tag <tag>] [--folder <folder>]   the folders against the replay
+        (without --folder: also every Mozilla-commit backport against the tag, red when the tag already holds it)
     python tools/backport_replay.py expect --source <repo> --tag <tag> --folder <folder> --out <dir>
     python tools/backport_replay.py record --source <repo> --tag <tag> --folder <folder>       vendored and contained_in
     python tools/backport_replay.py apply  --source <repo> --tag <tag> --folder <folder> --branch <branch>
@@ -82,6 +83,19 @@ EXPECT = ("run python tools/backport_replay.py expect --source <repo> --tag %s -
           "(the vendored part is produced by the replay, never edited or merged by hand)")
 
 
+def replay_paths(folder: Path) -> set:
+    """The files and crate directories of Firefox the replay of this folder reads, for a caller whose clone holds only what it asks for
+    (port-dry). A crate it touches is read whole: its checksum file names every file."""
+    paths = {LOCK, "gfx/wgpu_bindings/Cargo.toml"}
+    for entry in load_record(folder)["commits"]:
+        if entry["kind"] == "test":
+            continue
+        for path, _ in split_sections((Path(folder) / entry["file"]).read_bytes()):
+            if path != LOCK:
+                paths.add(VENDORED_DIR + path.partition("/")[0])
+    return paths
+
+
 def in_scope(path: str) -> bool:
     """The paths the replay owns in a folder's hooks.patch: vendored crates and the lock."""
     return path.startswith(VENDORED_DIR) or path == LOCK
@@ -101,6 +115,9 @@ class Scratch:
                                 check=True, capture_output=True).stdout.decode().strip()
         alt = self.dir / "objects" / "info" / "alternates"
         alt.write_bytes(((Path(common) / "objects").as_posix() + "\n").encode("utf-8"))
+        # a partial clone lacks the blobs of the files nobody reads: a tree is written without looking for them (port-dry)
+        partial = subprocess.run(["git", "-C", str(self.source), "config", "--get-regexp", r"^remote\..*\.promisor$"], capture_output=True).returncode == 0
+        self.write_tree = ("write-tree", "--missing-ok") if partial else ("write-tree",)
 
     def run(self, *args, input=None, check=True, source=False):
         env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_OPTIONAL_LOCKS="0")
@@ -536,7 +553,7 @@ def _replay(s: Scratch, tag: str, folder: Path, record: dict) -> Replay:
         revision, version = vendored_revision(s.blob(s.out("rev-parse", "%s:gfx/wgpu_bindings/Cargo.toml" % tag, source=True)).decode("utf-8")), None
     s.load_tree(rev_tree, VENDORED_DIR)
     s.run("update-index", "--add", "--cacheinfo", "100644,%s,%s" % (lock_oid, LOCK))
-    base = s.out("write-tree")
+    base = s.out(*s.write_tree)
     crates = {p[len(VENDORED_DIR):].split("/")[0] for p in s.entries(VENDORED_DIR)}
     listed = {}
 
@@ -628,7 +645,7 @@ def _replay(s: Scratch, tag: str, folder: Path, record: dict) -> Replay:
             result.fixes["glue"] = stop.failure.fix
             result.status = "conflict"
     # the checksum files of the touched crates
-    after = s.out("write-tree")
+    after = s.out(*s.write_tree)
     changes = _raw_diff(s, base, after)
     touched = sorted({p[len(VENDORED_DIR):].split("/")[0] for p in changes if p.startswith(VENDORED_DIR)})
     for crate in touched:
@@ -649,7 +666,7 @@ def _replay(s: Scratch, tag: str, folder: Path, record: dict) -> Replay:
             if p.startswith(prefix):
                 edits[p[len(prefix):]] = None if status == "D" else regen_checksums.sha256(s.blob(oid))
         s.set(path, regen_checksums.update(old, edits), before[path][0])
-    final = s.out("write-tree")
+    final = s.out(*s.write_tree)
     changes = _raw_diff(s, base, final)
     modified = sorted(p for p, (status, _m, _o) in changes.items() if status in ("M", "D"))
     sections = {}
@@ -923,7 +940,7 @@ def apply_to_commit(source: Path, tag: str, folder: Path, head: str, when: str |
             return done.stdout.decode().strip()
         parent = git("rev-parse", "%s^{commit}" % head)
         git("read-tree", parent)
-        final = s.out("write-tree")
+        final = s.out(*s.write_tree)
         replayed = _tree_entries(s, final, VENDORED_DIR)
         replayed.update(_tree_entries(s, final, LOCK))
         for path in sorted(paths):
@@ -934,7 +951,7 @@ def apply_to_commit(source: Path, tag: str, folder: Path, head: str, when: str |
             else:
                 git("update-index", "--force-remove", "--", path)
         message = "%s: the vendored part rebuilt by replaying its commits on %s" % (label(folder), tag)
-        return git("commit-tree", git("write-tree"), "-p", parent, "-m", message), result
+        return git("commit-tree", git(*s.write_tree), "-p", parent, "-m", message), result
 
 
 def apply_to_branch(source: Path, tag: str, folder: Path, branch: str) -> str:
@@ -960,6 +977,12 @@ def main(argv=None) -> int:
         if a.command == "check":
             folders = [a.folder] if a.folder else backport_folders()
             found = check_folders(a.source, tag, folders)
+            if not a.folder:
+                # The other kind of backport, a commit of Mozilla's own repository: red the day the tag already holds it.
+                # Imported here: engine.py imports this module at its top.
+                import engine
+                found += engine.backport_in_tag_problems(a.source, tag)
+                found += engine.backport_context_problems(a.source, tag)
             for p in found:
                 print(p)
             if not found:

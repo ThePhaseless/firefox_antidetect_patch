@@ -271,64 +271,6 @@ TEST(StealthStackFrames, AStackWithoutJugglersFramesIsMozillasOwn)
   EXPECT_EQ(stack.find("Async*"), std::string::npos) << stack;
 }
 
-namespace {
-
-// A stack captured by running aSource (a script of aFile), written in the V8 format as the reader a page is would get it.
-std::string CapturedStackInV8Format(StackFixture& aFixture, const char* aFile, const char16_t* aSource) {
-  JSContext* cx = aFixture.mCx;
-  JS::Rooted<JS::Value> result(cx);
-  EXPECT_TRUE(Run(cx, aFile, aSource, &result));
-  if (!result.isObject()) {
-    ADD_FAILURE() << "captureStack did not give a stack";
-    return std::string();
-  }
-  JS::Rooted<JSObject*> stack(cx, &result.toObject());
-  JS::Rooted<JSString*> str(cx);
-  JSPrincipals* principals = JS::GetRealmPrincipals(JS::GetCurrentRealmOrNull(cx));
-  EXPECT_TRUE(JS::BuildStackString(cx, principals, stack, &str, 0, js::StackFormat::V8));
-  JS::UniqueChars utf8 = str ? JS_EncodeStringToUTF8(cx, str) : JS::UniqueChars();
-  return utf8 ? std::string(utf8.get()) : std::string();
-}
-
-}  // namespace
-
-// V8 format marks the last frame by the absence of a next one, and the frames before it end with a newline. When the frames of
-// Juggler end the stack, the walk that skipped them itself met the first of them as the next frame of the last frame shown, so
-// that frame kept its newline: the string ends with one. The control is the same stack with the top level in a page file: the
-// last frame is the page's top level, and the string has no newline at its end. The stack with Juggler's tail is the control
-// less the last frame, as the walk gave it, newline included.
-TEST(StealthStackFrames, TheV8FormatKeepsTheNewlineOfTheLastShownFrameWhenJugglersFramesEndTheStack)
-{
-  StackFixture f;
-  f.Define(kPageFile, u"function captureV() { return captureStack(); }");
-  const std::string withJugglersTail = CapturedStackInV8Format(f, kJugglerFile2, u"captureV()");
-  const std::string control = CapturedStackInV8Format(f, kRunFile, u"captureV()");
-
-  ASSERT_FALSE(control.empty());
-  EXPECT_NE(control.back(), '\n') << control;
-  EXPECT_NE(control.find("captureV"), std::string::npos) << control;
-  EXPECT_NE(control.find("page_run.js"), std::string::npos) << control;
-  const size_t firstLineEnd = control.find('\n');
-  ASSERT_NE(firstLineEnd, std::string::npos) << control;
-  EXPECT_EQ(withJugglersTail, control.substr(0, firstLineEnd + 1));
-  EXPECT_EQ(withJugglersTail.find("juggler"), std::string::npos) << withJugglersTail;
-}
-
-// With a page frame after Juggler's, the last frame is the page's and has no newline, as with no Juggler frame at all.
-TEST(StealthStackFrames, TheV8FormatEndsWithoutANewlineWhenAPageFrameFollowsJugglersFrames)
-{
-  StackFixture f;
-  f.Define(kJugglerFile2, u"function jugRelayV(fn) { return fn(); }");
-  f.Define(kPageFile, u"function captureW() { return captureStack(); }");
-  const std::string through = CapturedStackInV8Format(f, kRunFile, u"jugRelayV(captureW)");
-  f.Define(kPageFile3, u"function pageRelayW(fn) { return fn(); }");
-  const std::string control = CapturedStackInV8Format(f, kRunFile, u"pageRelayW(captureW)");
-  ASSERT_FALSE(through.empty());
-  EXPECT_NE(through.back(), '\n') << through;
-  EXPECT_EQ(through.find("jugRelayV"), std::string::npos) << through;
-  EXPECT_NE(control.find("pageRelayW"), std::string::npos) << control;
-}
-
 // The stack principal (feature fingerprint/js-surface/stack-frames). The world Juggler evaluates a page's script in is a
 // sandbox made with `hybridXrays`: it has the page's principal, so its frames, tagged with it, were read by a page function
 // that the world called (in `new Error().stack`, and its function in `.caller`). A realm made with `hybridXrays` has a stack

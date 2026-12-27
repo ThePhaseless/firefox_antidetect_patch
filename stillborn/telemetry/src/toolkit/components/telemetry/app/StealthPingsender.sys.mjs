@@ -56,7 +56,7 @@ export function useCallbacksFrom(fn) {
  * @param {object} request the ServiceRequest, after `open()`.
  * @param {string} endpoint the URL the ping is sent to.
  */
-export function attachRoute(request, endpoint) {
+export function stealthAttachRoute(request, endpoint) {
   if (callbacksFrom) {
     attachCallbacks(request, callbacksFrom(new URL(endpoint).hostname));
   }

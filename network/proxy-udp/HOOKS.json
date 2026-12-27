@@ -30,7 +30,7 @@
   "kind": "add",
   "form": "anchor",
   "line": "  if (StealthSwapTcpLookupChannel(this, channel, &rv)) return rv;  // STEALTH-HOOK(network/proxy-udp)",
-  "test": "node:juggler/tests/a_tcp_socket_of_a_peer_connection_is_refused_when_its_proxy_lookup_fails.test.mjs#the channel of the proxy lookup that the swap drops is never opened, and both lookups swap through one function",
+  "test": "gtest:StealthTcpProxyRoad.TheProxyLookupOfTheSocketIsTheOneOfItsContext",
   "anchor": "the check of Mozilla's `rv = NS_NewChannel(getter_AddRefs(channel), mURI, ...)`: `if (NS_WARN_IF(NS_FAILED(rv))) { return rv; }`",
   "why": "the guard swaps the channel Mozilla just created for the one built from the proxy config's load info, and returns its failure; `channel` and `rv` are Mozilla's locals and the swap needs both; Mozilla's NS_NewChannel and AsyncResolve stay as on the base, with their own flags"
  },
@@ -142,19 +142,21 @@
   "file": "dom/media/webrtc/transport/nr_socket_prsock.cpp",
   "function": "int NrSocketBase::CreateSocket(",
   "kind": "rewrite",
-  "form": "wrap-expression",
-  "line": "    *sock = StealthNrSocketOf(config, new NrSocket());  // STEALTH-HOOK(network/proxy-udp)",
+  "form": "wrap-call",
+  "line": "    *sock = new StealthNrSocket(config);  // STEALTH-HOOK(network/proxy-udp)",
   "removed": "    *sock = new NrSocket();",
-  "test": "gtest:StealthUdpProxyBirth.TheLayerIsOnEverySocketOfAPeerConnectionWithAProxyAnswer"
+  "test": "wrapper:tests/test_webrtc_realness.py::test_a_gateway_with_coherent_udp_gives_the_page_a_srflx_born_through_its_relay",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51557135973"
  },
  {
   "file": "dom/media/webrtc/transport/nr_socket_prsock.cpp",
   "function": "int NrSocketBase::CreateSocket(",
   "kind": "rewrite",
-  "form": "wrap-expression",
-  "line": "      *sock = StealthNrSocketOf(config, new NrSocket());  // STEALTH-HOOK(network/proxy-udp)",
+  "form": "wrap-call",
+  "line": "      *sock = new StealthNrSocket(config);  // STEALTH-HOOK(network/proxy-udp)",
   "removed": "      *sock = new NrSocket();",
-  "test": "gtest:StealthUdpProxyBirth.TheLayerIsOnEverySocketOfAPeerConnectionWithAProxyAnswer"
+  "test": "wrapper:tests/test_webrtc_realness.py::test_a_gateway_with_coherent_udp_gives_the_page_a_srflx_born_through_its_relay",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51557135973"
  },
  {
   "file": "dom/media/webrtc/transport/nr_socket_prsock.cpp",
@@ -175,12 +177,20 @@
   "test": "gtest:StealthUdpProxyBirth.TheLayerIsOnEverySocketOfAPeerConnectionWithAProxyAnswer"
  },
  {
-  "file": "dom/media/webrtc/transport/nr_socket_prsock.h",
-  "function": "class NrSocket : public NrSocketBase, public nsASocketHandler {",
+  "file": "dom/media/webrtc/transport/nricectx.cpp",
+  "function": "OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.",
   "kind": "add",
-  "form": "member",
-  "line": "  friend struct StealthNrSocketAccess;  // STEALTH-HOOK(network/proxy-udp)",
-  "test": "gtest:StealthUdpProxyBirth.TheLayerIsOnEverySocketOfAPeerConnectionWithAProxyAnswer"
+  "form": "registration",
+  "line": "#include \"StealthIceGatherWait.h\"  // STEALTH-HOOK(network/proxy-udp)",
+  "test": "wrapper:tests/test_declared_host_network_e2e.py::test_a_declared_ipv6_gives_two_host_names_ranked_127_and_126"
+ },
+ {
+  "file": "dom/media/webrtc/transport/nricectx.cpp",
+  "function": "nsresult NrIceCtx::StartGathering(bool default_route_only,",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (StealthIceGatherWaitsForProxy(this, default_route_only, obfuscate_host_addresses)) return NS_OK;  // STEALTH-HOOK(network/proxy-udp)",
+  "test": "wrapper:tests/test_declared_host_network_e2e.py::test_a_declared_ipv6_gives_two_host_names_ranked_127_and_126"
  },
  {
   "file": "netwerk/base/nsIProxyInfo.idl",
@@ -207,14 +217,6 @@
   "form": "member",
   "line": "    [noscript] void setSocksProxy(in nsIProxyInfo aProxyInfo);  // STEALTH-HOOK(network/proxy-udp)",
   "test": "gtest:StealthHttp3Socks.SocksProxyOfUdpSocketFailed"
- },
- {
-  "file": "netwerk/base/nsProxyInfo.h",
-  "function": "class nsProxyInfo final : public nsIProxyInfo {",
-  "kind": "add",
-  "form": "member",
-  "line": "  bool IsSOCKS5();  // STEALTH-HOOK(network/proxy-udp)",
-  "test": "gtest:StealthNsProxyInfoKinds.IsSOCKS5IsTrueForSocksAndSocks5Only"
  },
  {
   "file": "netwerk/base/nsUDPSocket.cpp",
@@ -260,11 +262,24 @@
   "kind": "add",
   "form": "member",
   "line": "  nsCOMPtr<nsIProxyInfo> mSocksProxy;  // STEALTH-HOOK(network/proxy-udp)",
-  "test": "gtest:StealthHttp3Socks.SocksProxyOfUdpSocketFailed",
-  "quiet_anchor_why": {
-   "kind": "deferred",
-   "quieter": "netwerk/base/nsUDPSocket.h:uint64_t mByteReadCount{0};"
-  }
+  "test": "gtest:StealthHttp3Socks.SocksProxyOfUdpSocketFailed"
+ },
+ {
+  "file": "netwerk/dns/TRRServiceBase.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthHttp3Socks.h\"  // STEALTH-HOOK(network/proxy-udp)",
+  "test": "gtest:StealthConnectTarget.TheDoHServerHasHttp3BehindASocks5RoadThatCarriesUdpOnly"
+ },
+ {
+  "file": "netwerk/dns/TRRServiceBase.cpp",
+  "function": "already_AddRefed<nsHttpConnectionInfo> TRRServiceBase::CreateConnInfoHelper(",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  bool http3Allowed = StealthRoadCarriesHttp3Of(aProxyInfo, proxyInfo ? proxyInfo->IsDirect() : true);  // STEALTH-HOOK(network/proxy-udp)",
+  "removed": "  bool http3Allowed = proxyInfo ? proxyInfo->IsDirect() : true;",
+  "test": "gtest:StealthConnectTarget.TheDoHServerHasHttp3BehindASocks5RoadThatCarriesUdpOnly"
  },
  {
   "file": "netwerk/ipc/PSocketProcess.ipdl",
@@ -281,6 +296,14 @@
   "form": "registration",
   "line": "  async StealthWarmSocksUdp(nsCString aHost, int32_t aPort, nsCString aUser, nsCString aPass);  // STEALTH-HOOK(network/proxy-udp)",
   "test": "wrapper:tests/test_webrtc_realness.py::test_two_contexts_with_two_proxies_each_gets_the_srflx_of_its_own"
+ },
+ {
+  "file": "netwerk/ipc/PSocketProcess.ipdl",
+  "function": "child:",
+  "kind": "add",
+  "form": "registration",
+  "line": "  async StealthDeclareUdpRoad(bool aForContext, uint32_t aUserContextId, uint8_t aState, uint8_t aKind, nsCString aHost, int32_t aPort, nsCString aUser, nsCString aPass) returns (bool aKept);  // STEALTH-HOOK(network/proxy-udp)",
+  "test": "wrapper:tests/test_declared_host_network_e2e.py::test_a_declared_ipv6_gives_two_host_names_ranked_127_and_126"
  },
  {
   "file": "netwerk/ipc/ProxyConfigLookup.cpp",
@@ -333,6 +356,14 @@
   "form": "member",
   "line": "  mozilla::ipc::IPCResult RecvStealthWarmSocksUdp(const nsACString& aHost, const int32_t& aPort, const nsACString& aUser, const nsACString& aPass);  // STEALTH-HOOK(network/proxy-udp)",
   "test": "wrapper:tests/test_webrtc_realness.py::test_two_contexts_with_two_proxies_each_gets_the_srflx_of_its_own"
+ },
+ {
+  "file": "netwerk/ipc/SocketProcessChild.h",
+  "function": "class SocketProcessChild final : public PSocketProcessChild {",
+  "kind": "add",
+  "form": "member",
+  "line": "  mozilla::ipc::IPCResult RecvStealthDeclareUdpRoad(const bool& aForContext, const uint32_t& aUserContextId, const uint8_t& aState, const uint8_t& aKind, const nsACString& aHost, const int32_t& aPort, const nsACString& aUser, const nsACString& aPass, StealthDeclareUdpRoadResolver&& aResolve);  // STEALTH-HOOK(network/proxy-udp)",
+  "test": "wrapper:tests/test_declared_host_network_e2e.py::test_a_declared_ipv6_gives_two_host_names_ranked_127_and_126"
  },
  {
   "file": "netwerk/ipc/SocketProcessParent.cpp",
@@ -436,15 +467,11 @@
  },
  {
   "file": "netwerk/protocol/http/HttpBaseChannel.cpp",
-  "function": "",
+  "function": "using mozilla::dom::RequestMode;",
   "kind": "add",
   "form": "registration",
   "line": "#include \"StealthHttp3Socks.h\"  // STEALTH-HOOK(network/proxy-udp)",
-  "test": "gtest:StealthHttp3Socks.SocksProxyIsHttp3Capable",
-  "quiet_anchor_why": {
-   "kind": "deferred",
-   "quieter": "netwerk/protocol/http/HttpBaseChannel.cpp:(\"%s: %p \" msg, __func__, this, ##__VA_ARGS__))"
-  }
+  "test": "gtest:StealthHttp3Socks.SocksProxyIsHttp3Capable"
  },
  {
   "file": "netwerk/protocol/http/HttpBaseChannel.cpp",
@@ -472,10 +499,28 @@
   "function": "nsresult HttpConnectionUDP::InitCommon(nsIUDPSocket* aSocket,",
   "kind": "add",
   "form": "anchor",
-  "line": "  if (StealthSocksProxyOfUdpSocketFailed(mConnInfo, mSocket, isInTunnel)) return NS_ERROR_FAILURE;  // STEALTH-HOOK(network/proxy-udp)",
-  "test": "gtest:StealthHttp3Socks.SocksProxyOfUdpSocketFailed",
-  "anchor": "the `if (mConnInfo && mConnInfo->GetIsTrrServiceChannel()) {...}` block of HttpConnectionUDP::InitCommon",
-  "why": "SetSocksProxy must come after the TRR flag is set and before InitWithAddress; the position is the one that keeps the error path the same"
+  "line": "  if (StealthSocksProxyOfUdpSocketFailed(mConnInfo, mSocket, isInTunnel)) return StealthUdpRefusal(mConnInfo, NS_ERROR_FAILURE, mErrorBeforeConnect, mSocket);  // STEALTH-HOOK(network/proxy-udp)",
+  "test": "gtest:StealthDeclaredNetwork.ASocksRoadWithNoHttp3LeavesNothingOfTheAttempt",
+  "anchor": "mSocket->MarkAsTRRServiceChannel();",
+  "why": "the proxy is set on the socket after InitCommon creates it and before it is bound: InitCommon has no function of Mozilla between the two to guard or wrap",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51547633250"
+ },
+ {
+  "file": "netwerk/protocol/http/TRRServiceChannel.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthHttp3Socks.h\"  // STEALTH-HOOK(network/proxy-udp)",
+  "test": "gtest:StealthHttp3Socks.TheDoHChannelIsNotBlockedFromHttp3BehindARoadThatCarriesIt"
+ },
+ {
+  "file": "netwerk/protocol/http/TRRServiceChannel.cpp",
+  "function": "nsresult TRRServiceChannel::SetupTransaction() {",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "  if (!Http3Allowed() || StealthRoadBlocksHttp3(mConnectionInfo->ProxyInfo(), useNonDirectProxy)) {  // STEALTH-HOOK(network/proxy-udp)",
+  "removed": "  if (!Http3Allowed() || useNonDirectProxy) {",
+  "test": "gtest:StealthHttp3Socks.TheDoHChannelIsNotBlockedFromHttp3BehindARoadThatCarriesIt"
  },
  {
   "file": "netwerk/protocol/http/moz.build",
@@ -490,7 +535,7 @@
   "function": "include(\"/ipc/chromium/chromium-config.mozbuild\")",
   "kind": "add",
   "form": "registration",
-  "line": "EXPORTS += [\"nsSOCKSUDPIOLayer.h\", \"StealthPcUdpProxy.h\"]  # STEALTH-HOOK(network/proxy-udp)",
+  "line": "EXPORTS += [\"nsSOCKSUDPIOLayer.h\", \"StealthPcUdpProxy.h\", \"StealthPcUdpRoad.h\"]  # STEALTH-HOOK(network/proxy-udp)",
   "test": "gtest:StealthNsProxyInfoKinds.IsSOCKS5IsTrueForSocksAndSocks5Only"
  },
  {
@@ -498,7 +543,7 @@
   "function": "UNIFIED_SOURCES += [",
   "kind": "add",
   "form": "registration",
-  "line": "UNIFIED_SOURCES += [\"nsSOCKSUDPIOLayer.cpp\", \"StealthPcUdpProxy.cpp\"]  # STEALTH-HOOK(network/proxy-udp)",
+  "line": "UNIFIED_SOURCES += [\"nsSOCKSUDPIOLayer.cpp\", \"StealthPcUdpProxy.cpp\", \"StealthPcUdpRoad.cpp\"]  # STEALTH-HOOK(network/proxy-udp)",
   "test": "gtest:StealthNsProxyInfoKinds.IsSOCKS5IsTrueForSocksAndSocks5Only"
  },
  {
@@ -514,10 +559,22 @@
   "function": "nsresult nsSOCKSIOLayerAddToSocket(int32_t family, const char* host,",
   "kind": "add",
   "form": "anchor",
-  "line": "  if (socksVersion == 5) mozilla::net::nsSOCKSUDPIOLayerWarm(proxy);  // STEALTH-HOOK(network/proxy-udp)",
+  "line": "  mozilla::net::nsSOCKSUDPIOLayerWarm(proxy, socksVersion);  // STEALTH-HOOK(network/proxy-udp)",
   "test": "gtest:StealthSessionUdpProxy.TheLayerConnectsToTheProxyOfThePeerConnection",
   "anchor": "infoObject->Init(socksVersion, family, proxy, host, flags, tlsFlags);",
-  "why": "the warm-up needs the SOCKS version and the proxy address of the layer being built, and must run before `layer->secret` is set; the pm confirmed the line as on the base (nsSOCKSIOLayer.cpp 1440)"
+  "why": "the warm-up needs the SOCKS version and the proxy address of the layer being built, and must run before `layer->secret` is set"
+ },
+ {
+  "file": "netwerk/test/gtest/moz.build",
+  "function": "SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "include(\"stealth.build\")  # STEALTH-HOOK(network/proxy-udp)",
+  "test": "gtest:StealthHttp3Socks.SocksProxyOfUdpSocketFailed",
+  "quiet_anchor_why": {
+   "kind": "only-place",
+   "why": "A moz.build registration goes directly after the closing `]` of the SOURCES list it registers in, and that list is the churning one: Mozilla edits that list and the lines around it in releases. A line before the list would run before the list exists, and a line further down would sit in a conditional block of another platform."
+  }
  },
  {
   "file": "toolkit/xre/moz.build",

@@ -31,9 +31,9 @@
   "kind": "add",
   "form": "anchor",
   "line": "  if (StealthPrefAllowedInContent(aPref->Name())) return false;  // STEALTH-HOOK(platform/prefs)",
-  "test": "gtest:StealthPrefSanitize.ThePrefixIsAllowedInContent",
+  "test": "gtest:StealthPrefSanitize.PreferencesSendsOurStringPrefToContentUnsanitized",
   "anchor": "MOZ_DIAGNOSTIC_ASSERT(XRE_IsParentProcess());",
-  "why": "ShouldSanitizePreference starts with a diagnostic assert that must keep running for every name (G28: no difference in any case, including diagnostic builds), so the guard sits right after it instead of at the head."
+  "why": "ThePrefixIsAllowedInContent calls only our function; the new test serialises through Preferences.cpp"
  },
  {
   "file": "modules/libpref/greprefs.js",
@@ -44,65 +44,11 @@
   "test": "py:modules/libpref/test/test_stealth_prefs_final_values.py::test_our_defaults_reach_the_load_order_through_greprefs"
  },
  {
-  "file": "modules/libpref/init/all.js",
-  "function": "pref(\"font.size.monospace.x-math\", 13);",
-  "kind": "rewrite",
-  "form": "declared-value",
-  "line": "  pref(\"font.size.monospace.ar\", 13);  // STEALTH-HOOK(platform/prefs)",
-  "removed": "  pref(\"font.size.monospace.ar\", 12);",
-  "test": "py:modules/libpref/test/test_stealth_prefs_final_values.py::test_monospace_sizes_are_13_on_linux_and_windows"
- },
- {
-  "file": "modules/libpref/init/all.js",
-  "function": "pref(\"font.size.monospace.x-math\", 13);",
-  "kind": "rewrite",
-  "form": "declared-value",
-  "line": "  pref(\"font.size.monospace.el\", 13);  // STEALTH-HOOK(platform/prefs)",
-  "removed": "  pref(\"font.size.monospace.el\", 12);",
-  "test": "py:modules/libpref/test/test_stealth_prefs_final_values.py::test_monospace_sizes_are_13_on_linux_and_windows"
- },
- {
-  "file": "modules/libpref/init/all.js",
-  "function": "pref(\"font.size.monospace.x-math\", 13);",
-  "kind": "rewrite",
-  "form": "declared-value",
-  "line": "  pref(\"font.size.monospace.he\", 13);  // STEALTH-HOOK(platform/prefs)",
-  "removed": "  pref(\"font.size.monospace.he\", 12);",
-  "test": "py:modules/libpref/test/test_stealth_prefs_final_values.py::test_monospace_sizes_are_13_on_linux_and_windows"
- },
- {
-  "file": "modules/libpref/init/all.js",
-  "function": "pref(\"font.size.monospace.x-math\", 13);",
-  "kind": "rewrite",
-  "form": "declared-value",
-  "line": "  pref(\"font.size.monospace.x-cyrillic\", 13);  // STEALTH-HOOK(platform/prefs)",
-  "removed": "  pref(\"font.size.monospace.x-cyrillic\", 12);",
-  "test": "py:modules/libpref/test/test_stealth_prefs_final_values.py::test_monospace_sizes_are_13_on_linux_and_windows"
- },
- {
-  "file": "modules/libpref/init/all.js",
-  "function": "pref(\"font.size.monospace.x-math\", 13);",
-  "kind": "rewrite",
-  "form": "declared-value",
-  "line": "  pref(\"font.size.monospace.x-unicode\", 13);  // STEALTH-HOOK(platform/prefs)",
-  "removed": "  pref(\"font.size.monospace.x-unicode\", 12);",
-  "test": "py:modules/libpref/test/test_stealth_prefs_final_values.py::test_monospace_sizes_are_13_on_linux_and_windows"
- },
- {
-  "file": "modules/libpref/init/all.js",
-  "function": "pref(\"font.size.monospace.x-math\", 13);",
-  "kind": "rewrite",
-  "form": "declared-value",
-  "line": "  pref(\"font.size.monospace.x-western\", 13);  // STEALTH-HOOK(platform/prefs)",
-  "removed": "  pref(\"font.size.monospace.x-western\", 12);",
-  "test": "py:modules/libpref/test/test_stealth_prefs_final_values.py::test_monospace_sizes_are_13_on_linux_and_windows"
- },
- {
   "file": "modules/libpref/moz.build",
   "function": "pref_groups = [",
   "kind": "add",
   "form": "registration",
-  "line": "pref_groups += [\"juggler\"]  # STEALTH-HOOK(platform/prefs)",
+  "line": "pref_groups += [\"juggler\", \"stealthfox\"]  # STEALTH-HOOK(platform/prefs)",
   "test": "py:modules/libpref/test/test_stealth_prefs_final_values.py::test_the_generator_gets_our_pref_list_and_groups"
  },
  {
@@ -110,7 +56,7 @@
   "function": "UNIFIED_SOURCES += [",
   "kind": "add",
   "form": "registration",
-  "line": "UNIFIED_SOURCES += [\"StealthPrefSanitize.cpp\"]  # STEALTH-HOOK(platform/prefs)",
+  "line": "SOURCES += [\"StealthPrefSanitize.cpp\"]  # STEALTH-HOOK(platform/prefs)",
   "test": "gtest:StealthPrefSanitize.ThePrefixIsAllowedInContent"
  },
  {

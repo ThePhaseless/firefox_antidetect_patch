@@ -1,34 +1,50 @@
-diff --git a/intl/locale/LocaleService.cpp b/intl/locale/LocaleService.cpp
-index 49a16861cc18b88fdcd67260c62d0e4bed2be43b..501de6487882a6f7d199fe46dbbd914124afe93f 100644
---- a/intl/locale/LocaleService.cpp
-+++ b/intl/locale/LocaleService.cpp
-@@ -32,6 +32,8 @@
- #  include "mozilla/WidgetUtilsGtk.h"
+diff --git a/docshell/base/BrowsingContext.cpp b/docshell/base/BrowsingContext.cpp
+index 0986f712c9246d9dee01a95237eb1b69e4b8349e..20769912e336d5a519c0898ebe8d0a237bf4fe14 100644
+--- a/docshell/base/BrowsingContext.cpp
++++ b/docshell/base/BrowsingContext.cpp
+@@ -3613,6 +3613,7 @@ void BrowsingContext::DidSet(FieldIndex<IDX_LanguageOverride>,
+       }
+     }
+   });
++  StealthAnnounceLanguageOfTheContext(this, aOldValue, languageOverride);  // STEALTH-HOOK(fingerprint/locale-time/language)
+ }
+ 
+ void BrowsingContext::DidSet(FieldIndex<IDX_MediumOverride>,
+diff --git a/dom/base/nsGlobalWindowInner.cpp b/dom/base/nsGlobalWindowInner.cpp
+index 095b2f6fd4796bcdf8165f3368bd03198c713d1f..38f1dcf80143cf9ab3a30e1d596bfc1fc23e51b3 100644
+--- a/dom/base/nsGlobalWindowInner.cpp
++++ b/dom/base/nsGlobalWindowInner.cpp
+@@ -325,6 +325,7 @@
+ #include "xpcprivate.h"
+ #include "xpcpublic.h"
+ 
++#include "mozilla/dom/StealthSessionDeclaration.h"  // STEALTH-HOOK(fingerprint/locale-time/language)
+ #ifdef MOZ_WEBSPEECH
+ #  include "mozilla/dom/SpeechSynthesis.h"
  #endif
+@@ -5603,7 +5604,7 @@ nsresult nsGlobalWindowInner::Observe(nsISupports* aSubject, const char* aTopic,
+     }
  
-+#include "mozilla/intl/StealthSessionPrefs.h"  // STEALTH-HOOK(fingerprint/locale-time/language)
-+
- #define INTL_SYSTEM_LOCALES_CHANGED "intl:system-locales-changed"
- 
- #define ACCEPT_LANGUAGES_PREF "intl.accept_languages"
-@@ -499,6 +501,7 @@ LocaleService::GetRegionalPrefsLocales(nsTArray<nsCString>& aRetVal) {
-   // If the user specified that they want to use OS Regional Preferences
-   // locales, try to retrieve them and use.
-   if (useOSLocales) {
-+    if (StealthDeclaredRegionalPrefsLocales(aRetVal)) return NS_OK;  // STEALTH-HOOK(fingerprint/locale-time/language)
-     if (NS_SUCCEEDED(
-             OSPreferences::GetInstance()->GetRegionalPrefsLocales(aRetVal))) {
+     // The event has to be dispatched only to the current inner window.
+-    if (!IsCurrentInnerWindow()) {
++    if (StealthPrefLanguageEventIsTheFields(this, !IsCurrentInnerWindow())) {  // STEALTH-HOOK(fingerprint/locale-time/language)
        return NS_OK;
-@@ -519,6 +522,7 @@ LocaleService::GetRegionalPrefsLocales(nsTArray<nsCString>& aRetVal) {
-   AutoTArray<nsCString, 10> regionalPrefsLocales;
-   LocaleService::GetInstance()->GetAppLocaleAsBCP47(appLocale);
+     }
  
-+  if (!StealthDeclaredRegionalPrefsLocales(regionalPrefsLocales))  // STEALTH-HOOK(fingerprint/locale-time/language)
-   if (NS_FAILED(OSPreferences::GetInstance()->GetRegionalPrefsLocales(
-           regionalPrefsLocales))) {
-     GetAppLocalesAsBCP47(aRetVal);
+diff --git a/intl/locale/OSPreferences.cpp b/intl/locale/OSPreferences.cpp
+index b185d97c87a71fec3d9736d429d9bd1c2d73760e..454dee6bd05290b25c5d1032858e1e543301b7cc 100644
+--- a/intl/locale/OSPreferences.cpp
++++ b/intl/locale/OSPreferences.cpp
+@@ -443,6 +443,7 @@ OSPreferences::GetSystemLocale(nsACString& aRetVal) {
+ 
+ NS_IMETHODIMP
+ OSPreferences::GetRegionalPrefsLocales(nsTArray<nsCString>& aRetVal) {
++  if (StealthDeclaredRegionalPrefsLocales(aRetVal)) return NS_OK;  // STEALTH-HOOK(fingerprint/locale-time/language)
+   if (!mRegionalPrefsLocales.IsEmpty()) {
+     aRetVal = mRegionalPrefsLocales.Clone();
+     return NS_OK;
 diff --git a/intl/locale/nsLanguageAtomService.cpp b/intl/locale/nsLanguageAtomService.cpp
-index 1761b528e4acb2eecf440a65f67d17175266eeb3..f6f90a549b9e6f5bb7f086b60c3c2ee73dc489a3 100644
+index 1761b528e4acb2eecf440a65f67d17175266eeb3..acc8b1c04a797099ffc7814f6a62c3b4dd7a0285 100644
 --- a/intl/locale/nsLanguageAtomService.cpp
 +++ b/intl/locale/nsLanguageAtomService.cpp
 @@ -15,6 +15,8 @@
@@ -48,14 +64,6 @@ index 1761b528e4acb2eecf440a65f67d17175266eeb3..f6f90a549b9e6f5bb7f086b60c3c2ee7
    {
      AutoReadLock lock(mLock);
      if (mLocaleLanguage) {
-@@ -114,6 +117,7 @@ nsAtom* nsLanguageAtomService::GetLocaleLanguage() {
- 
-   AutoWriteLock lock(mLock);
-   if (!mLocaleLanguage) {
-+    if ((mLocaleLanguage = intl::SessionLocaleLanguage())) return mLocaleLanguage;  // STEALTH-HOOK(fingerprint/locale-time/language)
-     AutoTArray<nsCString, 10> regionalPrefsLocales;
-     // XXX Are the OSPreferences calls here safe to call from any thread?
-     // In practice GetLocaleLanguage will be called early on the main thread
 diff --git a/intl/locale/tests/gtest/moz.build b/intl/locale/tests/gtest/moz.build
 index 65c43ebab8704671225f9a29f9b12f6445450b4e..7d33342db9d1806eea737680d87b490491446fa9 100644
 --- a/intl/locale/tests/gtest/moz.build

@@ -1,6 +1,6 @@
 """Rule T34: every test file is in a suite of a round (a test that no round runs is deleted).
 
-A round is a run of CI before a merge or a release: series.yml and release.yml both call checks.yml, the export gate runs before an export, gate.yml
+A round is a run of CI before a merge or a release: series.yml and release.yml both call checks.yml, gate.yml
 calls xpcshell.yml on the packaged binary. This file derives, from the files that run the tests, the set of test files a round runs, and is red on a test
 file of the series outside that set. The sources of the set (all read as code: the `run:` steps of the workflows, never a comment):
 
@@ -9,7 +9,6 @@ file of the series outside that set. The sources of the set (all read as code: t
   * `for f in <glob>` over a glob in a `run:` step (checks.yml `tree`: `juggler/tests/*.test.mjs`), the files of the glob in every `<folder>/src`;
   * a `py_junit.py list` step: the pytest files of ours that scripts/ci/py_junit.py lists (the files the series adds, with something to collect);
   * scripts/ci/test_ci.py, when a step runs it: the modules whose `.cases()` it calls;
-  * tools/export_gate.py: its CI_SCRIPT_MODULES, its `*.test.mjs` glob and its `test_stealth_*.py` glob of the engine tree;
   * a step `xpcshell_run.py run --list <file>` (xpcshell.yml): the files of that list.
 
 A file in none of them is red unless tools/unrun-tests.json lists it with a why. That list only shrinks: a row main lacks is red, and so is a row whose
@@ -125,21 +124,6 @@ def cases_called(root, test_ci):
     return sorted(imported & called)
 
 
-def export_gate_sets(root):
-    """What tools/export_gate.py runs: (CI_SCRIPT_MODULES, the glob of the engine tree's node tests, the glob of its python tests)."""
-    path = Path(root) / "tools" / "export_gate.py"
-    if not path.is_file():
-        return [], None, None
-    text = path.read_text(encoding="utf-8")
-    modules = []
-    for node in ast.walk(ast.parse(text)):
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "CI_SCRIPT_MODULES" for t in node.targets):
-            modules = list(ast.literal_eval(node.value))
-    node_glob = re.search(r'tree\s*/\s*"juggler"\s*/\s*"tests"\s*/\s*"(\*\.test\.mjs)"', text)
-    py_glob = re.search(r'tree\s*/\s*"modules"\s*/\s*"libpref"\s*/\s*"test"\s*/\s*"(test_stealth_\*\.py)"', text)
-    return modules, ("juggler/tests/" + node_glob.group(1)) if node_glob else None, ("modules/libpref/test/" + py_glob.group(1)) if py_glob else None
-
-
 def run_set(root, runs=None):
     """-> {series path: how a round runs it} for every test file a round runs. `runs`: the steps to read instead of the workflows' (a test of the rule)."""
     root = Path(root)
@@ -182,14 +166,6 @@ def run_set(root, runs=None):
             for name in cases_called(root, path):
                 for found in [p for p in every if p.rsplit("/", 1)[-1] == name + ".py" and p.rsplit("/", 1)[0] == path.rsplit("/", 1)[0]]:
                     ran.setdefault(found, "its cases() are called by %s" % path)
-    modules, node_glob, py_glob = export_gate_sets(root)
-    for name in modules:
-        for path in at_tree(root, "scripts/ci/%s.py" % name):
-            ran.setdefault(path, "CI_SCRIPT_MODULES of tools/export_gate.py")
-    for pattern in (node_glob, py_glob):
-        for src in src_folders(root) if pattern else []:
-            for path in sorted(src.glob(pattern)):
-                ran.setdefault(path.relative_to(root).as_posix(), "the %s glob of tools/export_gate.py" % pattern)
     return ran
 
 
@@ -257,13 +233,11 @@ def test_the_set_is_not_empty_and_has_each_kind_of_round():
     how = " | ".join(ran.values())
     for part in ("pytest tools/tests", "the glob juggler/tests/*.test.mjs", "py_junit.py", "named by", "xpcshell_tests.json", "cases() are called"):
         assert part in how, "no test file is run by `%s`: the derivation of the set reads nothing there" % part
-    modules, node_glob, py_glob = export_gate_sets(ROOT)
-    assert modules and node_glob and py_glob, "tools/export_gate.py: its CI_SCRIPT_MODULES or one of its globs is not read: %s" % ((modules, node_glob, py_glob),)
 
 
 @pytest.mark.parametrize("dropped, victim", [
-    (r"pytest[^\n]*\btools/tests\b(?!/)", "tools/tests/test_export_gate.py"),
-    (r"scripts/ci/test_ci\.py", "platform/ci/src/scripts/ci/test_latitude_node.py"),
+    (r"pytest[^\n]*\btools/tests\b(?!/)", "tools/tests/test_front_door.py"),
+    (r"scripts/ci/test_ci\.py", "platform/ci/src/scripts/ci/test_leg_scripts.py"),
     (r"xpcshell_run\.py run", "platform/launch-counter/src/browser/components/tests/unit/test_stealth_launch_counter.js"),
     (r"py_junit\.py list", "platform/ci/src/scripts/test_gen_bundle_font_manifest.py"),
 ])
@@ -352,14 +326,6 @@ def test_a_module_test_ci_hands_to_its_guard_is_run_and_one_only_named_is_red(tm
              "platform/ci/src/scripts/ci/test_in.py": "", "platform/ci/src/scripts/ci/test_named.py": "", "platform/ci/src/scripts/ci/test_other.py": ""}
     root = make(tmp_path, files, ["python3 scripts/ci/test_ci.py"])
     assert unrun(root) == ["platform/ci/src/scripts/ci/test_named.py", "platform/ci/src/scripts/ci/test_other.py"]
-
-
-def test_the_export_gate_runs_its_modules_and_globs(tmp_path):
-    gate = ('CI_SCRIPT_MODULES = ("test_one",)\nnode = tree / "juggler" / "tests" / "*.test.mjs"\n'
-            'py = tree / "modules" / "libpref" / "test" / "test_stealth_*.py"\n')
-    files = {"tools/export_gate.py": gate, "platform/ci/src/scripts/ci/test_one.py": "", "platform/ci/src/scripts/ci/test_two.py": "",
-             "a/b/src/juggler/tests/n.test.mjs": "", "a/b/src/modules/libpref/test/test_stealth_p.py": "", "a/b/src/modules/libpref/test/test_other.py": ""}
-    assert unrun(make(tmp_path, files)) == ["a/b/src/modules/libpref/test/test_other.py", "platform/ci/src/scripts/ci/test_two.py"]
 
 
 def test_a_planted_test_file_no_round_runs_is_red_with_the_four_parts(tmp_path):

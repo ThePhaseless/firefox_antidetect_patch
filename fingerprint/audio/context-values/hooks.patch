@@ -1,29 +1,54 @@
-diff --git a/dom/media/webaudio/AudioContext.cpp b/dom/media/webaudio/AudioContext.cpp
-index 6e7f17e7c3a42a75b7e7d50758db1a0b99ab9c8f..a6c5e9662540f39bc419d1a95a212eb2ca836714 100644
---- a/dom/media/webaudio/AudioContext.cpp
-+++ b/dom/media/webaudio/AudioContext.cpp
-@@ -82,6 +82,8 @@
- #include "nsPrintfCString.h"
- #include "nsRFPService.h"
+diff --git a/dom/media/CubebUtils.cpp b/dom/media/CubebUtils.cpp
+index 72551b795af37c5a0a89fff1a579efe2a519e1e6..989b4ebf9e17cb532b2e6003782a5dc9a6c87045 100644
+--- a/dom/media/CubebUtils.cpp
++++ b/dom/media/CubebUtils.cpp
+@@ -52,6 +52,7 @@
+ #  include "MockCubeb.h"
+ #endif
+ 
++#include "StealthAudioContextValues.h"  // STEALTH-HOOK(fingerprint/audio/context-values)
+ #define AUDIOIPC_STACK_SIZE_DEFAULT (64 * 4096)
+ 
+ #define PREF_VOLUME_SCALE "media.volume_scale"
+@@ -915,6 +916,7 @@ already_AddRefed<SharedThreadPool> GetCubebOperationThread() {
+ }
+ 
+ uint32_t MaxNumberOfChannels() {
++  if (uint32_t stealth; StealthAudioMaxChannelCount(&stealth)) return stealth;  // STEALTH-HOOK(fingerprint/audio/context-values)
+   RefPtr<CubebHandle> handle = GetCubeb();
+   uint32_t maxNumberOfChannels;
+   if (handle && cubeb_get_max_channel_count(handle->Context(),
+diff --git a/dom/media/GraphDriver.cpp b/dom/media/GraphDriver.cpp
+index c482001bcfd01857f5170e4f7f88fc0bc00a7d44..201fed622e4dad72562c9c23c85f78dc0444c92a 100644
+--- a/dom/media/GraphDriver.cpp
++++ b/dom/media/GraphDriver.cpp
+@@ -29,6 +29,8 @@
+ #  include "nsCocoaFeatures.h"
+ #endif
  
 +#include "StealthAudioContextValues.h"  // STEALTH-HOOK(fingerprint/audio/context-values)
 +
- extern mozilla::LazyLogModule gAutoplayPermissionLog;
- 
- #define AUTOPLAY_LOG(msg, ...) \
-@@ -559,6 +561,7 @@ double AudioContext::OutputLatency() {
-   if (mIsShutDown) {
-     return 0.0;
+ extern mozilla::LazyLogModule gMediaTrackGraphLog;
+ #ifdef LOG
+ #  undef LOG
+@@ -1263,6 +1265,7 @@ TimeDuration AudioCallbackDriver::AudioOutputLatency() {
+   uint32_t latencyFrames;
+   auto streamLocked = mAudioStream.Lock();
+   int rv = cubeb_stream_get_latency(streamLocked.ref(), &latencyFrames);
++  if (TimeDuration stealth; StealthAudioOutputLatency(IsStarted(), rv, mAudioStreamState, mFallbackDriverState, &stealth)) return stealth;  // STEALTH-HOOK(fingerprint/audio/context-values)
+   if (rv || mSampleRate == 0) {
+     return TimeDuration::FromSeconds(0.0);
    }
-+  if (double stealth; StealthAudioOutputLatency(&stealth)) return stealth;  // STEALTH-HOOK(fingerprint/audio/context-values)
-   // When reduceFingerprinting is enabled, return a latency figure that is
-   // fixed, but plausible for the platform.
-   double latency_s = 0.0;
-@@ -714,6 +717,7 @@ void AudioContext::UnregisterActiveNode(AudioNode* aNode) {
- }
+diff --git a/dom/media/gtest/moz.build b/dom/media/gtest/moz.build
+index 392fef3d32dd2835fc68c1411910feeec77e2ab5..156f7a5b161eb1fae0cb2564cfcb1d10b2eb657b 100644
+--- a/dom/media/gtest/moz.build
++++ b/dom/media/gtest/moz.build
+@@ -101,6 +101,8 @@ UNIFIED_SOURCES += [
+     "TestYUVBufferGenerator.cpp",
+     "YUVBufferGenerator.cpp",
+ ]
++SOURCES += ["TestStealthAudioContextValues.cpp"]  # STEALTH-HOOK(fingerprint/audio/context-values)
++SOURCES += ["TestStealthAudioOutputLatency.cpp"]  # STEALTH-HOOK(fingerprint/audio/context-values)
  
- uint32_t AudioContext::MaxChannelCount() const {
-+  if (uint32_t stealth; StealthAudioMaxChannelCount(&stealth)) return stealth;  // STEALTH-HOOK(fingerprint/audio/context-values)
-   if (mShouldResistFingerprinting) {
-     return 2;
-   }
+ if CONFIG["MOZ_WEBRTC"]:
+     LOCAL_INCLUDES += [

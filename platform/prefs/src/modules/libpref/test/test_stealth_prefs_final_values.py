@@ -38,7 +38,7 @@ MONOSPACE = [
     for s in ("ar", "el", "he", "x-cyrillic", "x-unicode", "x-western")
 ]
 
-PREF = re.compile(r'^\s*(?:pref|sticky_pref)\(\s*"([^"]+)"\s*,\s*([^)]*?)\s*\)\s*;')
+PREF = re.compile(r'^\s*(?:pref|sticky_pref)\(\s*"([^"]+)"\s*,\s*(.*?)\s*\)\s*;')
 DEFINED = re.compile(r"defined\(\s*(\w+)\s*\)")
 NOT_EQUAL = re.compile(r"(\w+)\s*!=\s*(\w+)")
 
@@ -53,7 +53,8 @@ def evaluate(expr, defines):
 
 
 def declarations(text, defines):
-    """Yield (name, raw value) of the pref() lines that survive the #if blocks."""
+    """Yield (name, raw value) of the pref() lines that survive the #if blocks,
+    those of the files a live #include names among them."""
     stack = []  # per block: [active before, a branch already taken, this branch live]
     for line in text.splitlines():
         s = line.strip()
@@ -80,6 +81,10 @@ def declarations(text, defines):
                 f[1] = True
             elif d.split()[:1] == ["endif"]:
                 stack.pop()
+            elif d.startswith("include ") and outer:
+                # Only all.js includes, and only files beside it.
+                included = read("modules/libpref/init/" + d[8:].strip())
+                yield from declarations(included, defines)
             continue
         if all(f[2] for f in stack):
             m = PREF.match(line)
@@ -173,6 +178,22 @@ def test_monospace_sizes_are_13_on_linux_and_windows():
         values = final_values(tree_texts(), defines)
         for name in MONOSPACE:
             assert values[name] == "13", "%s is %s" % (name, values[name])
+
+
+FONT_FAMILIES = ("font.name.", "font.name-list.", "font.default.", "font.size.",
+                 "font.minimum-size.")
+
+
+def test_linux_has_the_font_prefs_of_windows():
+    linux = final_values(tree_texts(), LINUX)
+    windows = final_values(tree_texts(), WINDOWS)
+    keys = {k for k in set(linux) | set(windows) if k.startswith(FONT_FAMILIES)}
+    assert len(keys) > 300, len(keys)
+    # A key Windows does not set may only name no family.
+    wrong = {k: (linux.get(k), windows.get(k)) for k in keys
+             if linux.get(k) != windows.get(k)
+             and not (k not in windows and linux[k] == '""')}
+    assert not wrong, "%d differ, first: %s" % (len(wrong), sorted(wrong.items())[:5])
 
 
 def test_our_defaults_reach_the_load_order_through_greprefs():

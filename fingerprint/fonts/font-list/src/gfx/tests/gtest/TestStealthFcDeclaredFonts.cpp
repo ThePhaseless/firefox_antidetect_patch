@@ -8,8 +8,7 @@
 //  - the subpixel order and the antialias of the text come from the declared
 //    pixel geometry, not from GDK or Xft;
 //  - font-family: system-ui is the declared ui.font.menu family, and
-//    -moz-default is the declared row of the generics table, not what
-//    fontconfig suggests;
+//    the default font is Arial, as on Windows, not what fontconfig suggests;
 //  - the descriptor a screenshot sends for a bundle font makes that very file,
 //    with no fontconfig lookup.
 // Each case runs on the empty fontconfig configuration with no application
@@ -35,7 +34,6 @@
 #include "mozilla/gfx/StealthBundleFontFile.h"
 #include "mozilla/gfx/UnscaledFontFreeType.h"
 #include "nsGkAtoms.h"
-#include "nsPrintfCString.h"
 #include "nsString.h"
 #include "nsTArray.h"
 
@@ -48,7 +46,6 @@ namespace {
 const char kPixelStructure[] =
     "gfx.font_rendering.cleartype_params.pixel_structure";
 const char kAntialias[] = "zoom.stealth.text.freetype_antialias";
-const char kGenerics[] = "zoom.stealth.fonts.generics";
 const char kMenuFont[] = "ui.font.menu";
 
 // The fontconfig application fonts, gone for the length of a case and back
@@ -139,7 +136,7 @@ class StealthFcDeclaredOptions : public ::testing::Test {
     ASSERT_TRUE(mList);
     nsCString tried;
     mData = StealthLoadBundledConsolas(tried);
-    ASSERT_TRUE(mData) << "the bundled consola7_00.ttf could not be read; "
+    ASSERT_TRUE(mData) << "the bundled consola.ttf could not be read; "
                           "looked at:"
                        << tried.get();
     Preferences::SetInt(kAntialias, 1);
@@ -274,7 +271,7 @@ TEST_F(StealthFcDeclaredOptions, TheFontListBuildReadsTheDeclaration)
 }
 
 // ---------------------------------------------------------------------------
-// system-ui and -moz-default come from the declaration.
+// system-ui comes from the declaration, the default font is Arial.
 
 class StealthFcDeclaredFamilies : public ::testing::Test {
  protected:
@@ -299,7 +296,6 @@ class StealthFcDeclaredFamilies : public ::testing::Test {
   }
 
   void TearDown() override {
-    Preferences::ClearUser(kGenerics);
     Preferences::ClearUser(kMenuFont);
     mozilla::LookAndFeel::Refresh();
     if (mList) {
@@ -355,40 +351,11 @@ TEST_F(StealthFcDeclaredFamilies, SystemUiIsTheDeclaredMenuFontAndNothingElse)
   EXPECT_FALSE(a[0].Equals(b[0]));
 }
 
-TEST_F(StealthFcDeclaredFamilies, MozDefaultIsTheDeclaredRow)
+TEST_F(StealthFcDeclaredFamilies, DefaultFontIsArialAsOnWindows)
 {
   gfxFontStyle fontStyle;
-
-  Preferences::SetCString(kGenerics,
-                          nsPrintfCString("-moz-default||%s", mA.get()));
-  FontFamily a = mList->GetDefaultFont(nullptr, &fontStyle);
-  EXPECT_TRUE(FamilyName(a).Equals(mA)) << FamilyName(a).get();
-
-  Preferences::SetCString(kGenerics,
-                          nsPrintfCString("-moz-default||%s", mB.get()));
-  FontFamily b = mList->GetDefaultFont(nullptr, &fontStyle);
-  // Negative control: the other declaration gives the other family.
-  EXPECT_TRUE(FamilyName(b).Equals(mB)) << FamilyName(b).get();
-  EXPECT_FALSE(FamilyName(a).Equals(FamilyName(b)));
-
-  // An exact langgroup row wins over the default row, whatever their order.
-  Preferences::SetCString(
-      kGenerics,
-      nsPrintfCString("-moz-default||%s\n-moz-default|x-western|%s", mA.get(),
-                      mB.get()));
-  FontFamily western = mList->GetDefaultFont(nullptr, &fontStyle);
-  EXPECT_TRUE(FamilyName(western).Equals(mB)) << FamilyName(western).get();
-}
-
-TEST_F(StealthFcDeclaredFamilies, MozDefaultWithNoRowIsMozillasLastResort)
-{
-  gfxFontStyle fontStyle;
-  Preferences::SetCString(kGenerics, "serif||Declared"_ns);
-  FontFamily none = mList->GetDefaultFont(nullptr, &fontStyle);
-  // Not a host font: the first family of the list.
-  const nsCString first =
-      FamilyName(FontFamily(mList->SharedFontList()->Families()));
-  EXPECT_TRUE(FamilyName(none).Equals(first)) << FamilyName(none).get();
+  FontFamily def = mList->GetDefaultFont(nullptr, &fontStyle);
+  EXPECT_TRUE(FamilyName(def).EqualsLiteral("Arial")) << FamilyName(def).get();
 }
 
 // ---------------------------------------------------------------------------

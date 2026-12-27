@@ -1,8 +1,8 @@
 # stillborn/security-state
 
 Category: build, stillborn
-Prefs: zoom.stealth.securitystate.generate, zoom.stealth.intermediates.file, zoom.stealth.onecrl.file, zoom.stealth.crlite.file (read only in the generate mode)
-Test: security/manager/ssl/stealth/test/run_stealth_security_state_gate.py (cases generate, ready, ready_settles, empty, generate_without_delta, generate_fails, quit_refused, run_and_quit, marker, result_not_writable, profile_not_writable, no_import, never_asked, category, poller; `$FF_EXE -xpcshell`, a step of the gate job of gate.yml on linux-x86_64 and win-x86_64); security/manager/ssl/stealth/test/run_stealth_generate_launch_gate.py (the real launch in the generate mode, the next step of the same job); juggler/tests/the_client_gets_nothing_before_cert_storage_has_read_the_security_state.test.mjs (node, in the candidate's node step); scripts/ci/test_gate_security_state.py (the jobs of gate.yml set the security state from the wrapper's pin; run by scripts/ci/test_ci.py); the wrapper's suite wrapper.e2e.securitystate (tests/test_security_state_engine_e2e.py, job wrapper-e2e of gate.yml, both legs)
+Prefs: zoom.stealth.securitystate.generate, zoom.stealth.securitystate.generated_at, zoom.stealth.intermediates.file, zoom.stealth.onecrl.file, zoom.stealth.crlite.file (read only in the generate mode)
+Test: security/manager/ssl/stealth/test/run_stealth_security_state_gate.py (cases generate, ready, ready_settles, empty, generate_without_delta, generate_fails, quit_refused, run_and_quit, marker, result_not_writable, profile_not_writable, no_import, never_asked, category, poller; `$FF_EXE -xpcshell`, a step of the gate job of gate.yml on linux-x86_64 and win-x86_64); security/manager/ssl/stealth/test/run_stealth_generate_launch_gate.py (the real launch in the generate mode, the next step of the same job); juggler/tests/the_client_gets_nothing_before_cert_storage_has_read_the_security_state.test.mjs (node, in the candidate's node step); juggler/tests/the_security_state_is_handed_back_to_remote_settings_after_seven_days.test.mjs (node, the real module on stubs with a clock of the test); security/manager/ssl/stealth/test/test_stealth_generate_no_glean_init.js (xpcshell, listed in scripts/ci/xpcshell_tests.json); scripts/ci/test_gate_security_state.py (the jobs of gate.yml set the security state from the wrapper's pin; run by scripts/ci/test_ci.py); the wrapper's suite wrapper.e2e.securitystate (tests/test_security_state_engine_e2e.py, job wrapper-e2e of gate.yml, both legs)
 
 ## What it does
 
@@ -11,15 +11,24 @@ Remote Settings bucket `security-state`: the intermediate certificates
 (`intermediates`), the CRLite filters (`cert-revocations`: one full filter and its
 deltas) and the revocations of intermediates and roots (`onecrl`). A page tells the
 states apart: a chain that only a preloaded intermediate completes, a certificate
-revoked in a CRLite filter, an intermediate OneCRL lists. The engine never syncs
-them from the network; the core fetches the data, the engine turns them into
+revoked in a CRLite filter, an intermediate OneCRL lists. The engine does not sync
+them from the network while the core's data are fresh; the core fetches the data, the engine turns them into
 cert_storage's own files once, and the core copies those files into every profile.
 
-- Hook 1, `RemoteSecuritySettings.sys.mjs`: `init()` returns first thing, always
-  (`StealthSecurityState.ownsSync()`). None of the three clients is created, so
-  Remote Settings registers no client, no sync observer and no poll-end observer for
-  the bucket, and the poller skips its collections (`_client()` returns null).
-  BrowserGlue still calls `init()` at browser-idle-startup.
+- Hook 1, `RemoteSecuritySettings.sys.mjs`: `init()` returns first thing while
+  `StealthSecurityState.ownsSync()` is true, so none of the three clients is
+  created: Remote Settings registers no client, no sync observer and no poll-end
+  observer for the bucket, and the poller skips its collections (`_client()`
+  returns null). BrowserGlue still calls `init()` at browser-idle-startup.
+  `ownsSync()` follows the age of the data the core declares in
+  `zoom.stealth.securitystate.generated_at` (cert_storage trusts CRLite filters
+  for ten days): absent, the module owns the sync for the whole session; 0 (the
+  core put nothing), false at once and Mozilla's code runs as for a new profile;
+  N, true until the clock passes N + 7 days, then the sync goes back to Remote
+  Settings once, for the rest of the session (the intermediates bundle first,
+  then `RemoteSecuritySettings.init()`, after the end of a poll). The clock is
+  read at each poll of Remote Settings, never on a timer of ours. Always true in
+  the generate mode.
 - Hook 2, `security/manager/ssl/moz.build`: `DIRS += ["stealth"]`. The directory
   registers a component under `profile-after-change` (`components.conf`,
   `@mozilla.org/psm/stealth-security-state;1`, parent process only) and installs
@@ -69,7 +78,8 @@ navigation sees the full filter and every delta.
 ## Where it sits
 
 `stillborn/`: the engine kills at birth a download that would change the browser
-installed; the same content is declared by the core.
+installed while the data the core declares are fresh, and gives the sync back
+to Remote Settings when they are older than seven days.
 
 ## Test
 
@@ -97,13 +107,14 @@ drive are never created.
 
 ## Hooks in Mozilla files
 
-- `security/manager/ssl/RemoteSecuritySettings.sys.mjs` (guard, first statement of `RemoteSecuritySettings.init()`): `if (ChromeUtils.importESModule("resource://gre/modules/psm/StealthSecurityState.sys.mjs").StealthSecurityState.ownsSync()) return this;`. `ownsSync()` is always true, so none of the three clients of the bucket security-state is created and no client, sync observer or poll-end observer is registered; it runs before the `_initialized` check. The module is imported in line because the `lazy` list at the top of Mozilla's file cannot take a line of ours. `ownsSync` keeps its name (G41; the contract tool flags it as C10).
+- `security/manager/ssl/RemoteSecuritySettings.sys.mjs` (guard, first statement of `RemoteSecuritySettings.init()`): `if (ChromeUtils.importESModule("resource://gre/modules/psm/StealthSecurityState.sys.mjs").StealthSecurityState.ownsSync()) return this;`. While `ownsSync()` is true (see above) none of the three clients of the bucket security-state is created and no client, sync observer or poll-end observer is registered; it runs before the `_initialized` check. The module is imported in line because the `lazy` list at the top of Mozilla's file cannot take a line of ours. `ownsSync` keeps its name although the contract tool flags it (rule C10).
 - `security/manager/ssl/moz.build` (registration, after the DIRS list): `DIRS += ["stealth"]`. The directory registers the profile-after-change component and installs the module; without it the gate cases `never_asked` and `generate` fail.
 
 The only entry that makes a client of the bucket is `init()`: `juggler/tests/the_client_gets_nothing_before_cert_storage_has_read_the_security_state.test.mjs` asserts that each of Mozilla's three constructions (`RemoteSettings("onecrl"`, `new IntermediatePreloads(`, `new CRLiteFilters(`) exists once, inside `init()` and below the guard, and that the file makes no other `RemoteSettings` client; a client that Mozilla adds outside `init()` makes it red. The behaviour is proved by the `poller` case of `run_stealth_security_state_gate.py`: `init()` leaves the three clients null and a poll of a fake server that lists them asks for none (without the guard the clients are created and the case is red).
 
 ## Our own files
 
+- `juggler/tests/the_security_state_is_handed_back_to_remote_settings_after_seven_days.test.mjs`
 - `security/manager/ssl/stealth/StealthSecurityState.sys.mjs`
 - `security/manager/ssl/stealth/components.conf`
 - `security/manager/ssl/stealth/moz.build`
@@ -111,3 +122,12 @@ The only entry that makes a client of the bucket is `init()`: `juggler/tests/the
 - `security/manager/ssl/stealth/test/run_stealth_generate_launch_gate.py`
 - `security/manager/ssl/stealth/test/run_stealth_security_state_gate.py`
 - `security/manager/ssl/stealth/test/stealth_security_state_case.js`
+- `security/manager/ssl/stealth/test/test_stealth_generate_no_glean_init.js`
+- `security/manager/ssl/stealth/test/xpcshell-stealth.toml`
+
+## Shape
+
+chosen: hooks=2 files=2 removed=0 conflicts=0; wrap RemoteSecuritySettings.init at run time from our component: hooks=1 files=1 removed=0 conflicts=0; why a rename at the port would give no conflict.
+
+The other shape would replace init of RemoteSecuritySettings from the profile-after-change component and leave security/manager/ssl/RemoteSecuritySettings.sys.mjs as Mozilla has it.
+If Mozilla renamed init or its object, the wrap would take nothing and the sync would run again.

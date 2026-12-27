@@ -7,19 +7,45 @@
 #define mozilla_StealthJugglerEventId_h
 
 #include <stdint.h>
+#include <utility>
 
 #include "mozilla/MouseEvents.h"  // WidgetMouseEventBase
 
 namespace mozilla {
 
 /**
+ * Stealthfox [B217]: the id of the one event the mouse door is about to hand to
+ * nsContentUtils::SynthesizeMouseEvent. The door opens the scope around that
+ * call; the hook takes the id (once: an event synthesized from inside the
+ * dispatch gets none). The main thread only.
+ */
+class StealthJugglerIdScope {
+ public:
+  explicit StealthJugglerIdScope(uint32_t aId) : mPrevious(Current()) {
+    Current() = aId;
+  }
+  ~StealthJugglerIdScope() { Current() = mPrevious; }
+  StealthJugglerIdScope(const StealthJugglerIdScope&) = delete;
+  StealthJugglerIdScope& operator=(const StealthJugglerIdScope&) = delete;
+
+  static uint32_t Take() { return std::exchange(Current(), 0); }
+
+ private:
+  static uint32_t& Current() {
+    static uint32_t sId = 0;
+    return sId;
+  }
+  const uint32_t mPrevious;
+};
+
+/**
  * Stealthfox [B217]: the id travels on the event, see widget/MouseEvents.h
  * (WidgetMouseEventBase::mJugglerEventId) and automation/input/FEATURE.md.
- * Copies the Juggler event id of a synthesized mouse event's data onto the
- * event (0 for every event that did not come from Juggler).
+ * Puts the id the door declared onto the event (0 for every event that did not
+ * come from Juggler).
  */
-inline void StealthSetJugglerId(WidgetMouseEventBase& aEvent, uint32_t aId) {
-  aEvent.mJugglerEventId = aId;
+inline void StealthSetJugglerId(WidgetMouseEventBase& aEvent) {
+  aEvent.mJugglerEventId = StealthJugglerIdScope::Take();
 }
 
 /**

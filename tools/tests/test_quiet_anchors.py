@@ -38,7 +38,7 @@ PATCH = """diff --git a/a.cpp b/a.cpp
  }
 """
 ONLY = {"kind": "only-place", "why": "the one statement every caller reaches"}
-DEFERRED = {"kind": "deferred", "quieter": "a.cpp:int a = 1;"}
+DEFERRED = {"kind": "deferred", "quieter": "a.cpp:int b = 2;"}
 
 
 def build(tmp_path, churn_n=2, reason=None, patch=PATCH, base=TAG, tag=TAG, churn_file=True, churn_text=None):
@@ -124,7 +124,7 @@ def test_deferred_is_red_when_the_base_changed(tmp_path):
     (v,) = c18(tmp_path)
     message = str(hc.violation_failure(v))
     assert "deferred" in message and "FIREFOX_160_0_RELEASE" in message and TAG in message
-    assert "a.cpp:int a = 1;" in message and "only-place" in message and "docs/decisions/port-07-quiet-anchors.md" in message
+    assert "a.cpp:int b = 2;" in message and "only-place" in message and "docs/decisions/port-07-quiet-anchors.md" in message
 
 
 def test_only_place_survives_a_new_base(tmp_path):
@@ -132,9 +132,20 @@ def test_only_place_survives_a_new_base(tmp_path):
     assert c18(tmp_path) == []
 
 
-def test_a_deferred_hook_that_became_quiet_is_not_red_at_the_new_base(tmp_path):
-    build(tmp_path, churn_n=0, reason=DEFERRED, base="FIREFOX_160_0_RELEASE")      # it moved: its hunk is quiet now
-    assert c18(tmp_path) == []
+@pytest.mark.parametrize("reason", [ONLY, DEFERRED], ids=["only-place", "deferred"])
+def test_a_reason_left_on_a_hook_that_became_quiet_is_red(tmp_path, reason):
+    # the hook moved and the export kept the hand field: its hunk is below the band, so the field says nothing true
+    build(tmp_path, churn_n=BAND - 1, reason=reason)
+    (v,) = c18(tmp_path)
+    message = str(hc.violation_failure(v))
+    assert v.rule == "C18" and "below BAND_MIN_CHURN" in message and "delete the `quiet_anchor_why`" in message
+
+
+def test_a_deferred_hook_already_beside_the_anchor_it_names_is_red(tmp_path):
+    build(tmp_path, churn_n=BAND, reason={"kind": "deferred", "quieter": "a.cpp:int a = 1;"})   # the line under the hook
+    (v,) = c18(tmp_path)
+    message = str(hc.violation_failure(v))
+    assert v.rule == "C18" and "already beside" in message and "a.cpp:int a = 1;" in message
 
 
 # --------------------------------------------------------------------------- no churn
@@ -234,7 +245,6 @@ def test_check_runs_c18(monkeypatch):
     assert not any("C18" in str(p) for p in found)
 
 
-@pytest.mark.restates_churn
 def test_every_hook_of_the_series_has_its_churn():
     """The committed churn.json is for this series: no hook of it is `a new or moved hook` (the reasons are another matter)."""
     missing = [v for v in hc.churn_violations(engine.ROOT) if "has no churn" in v.detail]

@@ -87,8 +87,8 @@ TEST(StealthOwnBinaries, TheSignatureLookupIsMadeOnlyForAModuleThatIsNotOurOwn)
 
   // The control: a module of the system, the lookup is made, once, and its answer is the one returned.
   mozilla::UniquePtr<wchar_t[]> answer =
-      mozilla::StealthSignatureLookupUnlessOwn(u"C:\Windows\System32\ntdll.dll"_ns, &services)
-          ->GetBinaryOrgName(L"C:\Windows\System32\ntdll.dll", &nested, 0);
+      mozilla::StealthSignatureLookupUnlessOwn(u"C:\\Windows\\System32\\ntdll.dll"_ns, &services)
+          ->GetBinaryOrgName(L"C:\\Windows\\System32\\ntdll.dll", &nested, 0);
   EXPECT_EQ(services.lookups, 1);
   ASSERT_TRUE(answer);
   EXPECT_STREQ(answer.get(), L"Org");
@@ -101,12 +101,12 @@ TEST(StealthOwnBinaries, TheSignatureLookupIsMadeOnlyForAModuleThatIsNotOurOwn)
     GTEST_SKIP() << "the test process has no version resource of its own";
   }
   services.lookups = 0;
-  const uint32_t skips = mozilla::StealthOwnBinarySkips();
+  const uint32_t skips = mozilla::StealthOwnBinarySkipsForTests();
   answer = mozilla::StealthSignatureLookupUnlessOwn(exe, &services)->GetBinaryOrgName(exePath, &nested, 0);
   EXPECT_EQ(services.lookups, 0);
   EXPECT_FALSE(answer);
   EXPECT_FALSE(nested);
-  EXPECT_EQ(mozilla::StealthOwnBinarySkips(), skips + 1);
+  EXPECT_EQ(mozilla::StealthOwnBinarySkipsForTests(), skips + 1);
 }
 
 namespace {
@@ -157,18 +157,18 @@ TEST(StealthOwnBinaries, ModuleRecordSkipsTheSignatureLookupOfTheRunningExecutab
   // The control: a module of the system. Its signature is looked up, so our counter does not move.
   const nsString ntdllNt = NtPathOfModule(::GetModuleHandleW(L"ntdll.dll"));
   ASSERT_FALSE(ntdllNt.IsEmpty());
-  const uint32_t beforeControl = mozilla::StealthOwnBinarySkips();
+  const uint32_t beforeControl = mozilla::StealthOwnBinarySkipsForTests();
   {
     RefPtr<mozilla::ModuleRecord> control = new mozilla::ModuleRecord(ntdllNt);
     EXPECT_NE(control->mResolvedDosName.get(), nullptr);
   }
-  EXPECT_EQ(mozilla::StealthOwnBinarySkips(), beforeControl);
+  EXPECT_EQ(mozilla::StealthOwnBinarySkipsForTests(), beforeControl);
 
   // The running executable: the lookup is skipped, once.
-  const uint32_t before = mozilla::StealthOwnBinarySkips();
+  const uint32_t before = mozilla::StealthOwnBinarySkipsForTests();
   RefPtr<mozilla::ModuleRecord> own = new mozilla::ModuleRecord(exeNt);
   ASSERT_NE(own->mResolvedDosName.get(), nullptr);
-  EXPECT_EQ(mozilla::StealthOwnBinarySkips(), before + 1);
+  EXPECT_EQ(mozilla::StealthOwnBinarySkipsForTests(), before + 1);
   if (own->mVendorInfo.isSome()) {
     EXPECT_TRUE(own->mVendorInfo->mSource == mozilla::VendorInfo::Source::VersionInfo)
         << "the vendor of a module whose signature was not looked up came from a signature";

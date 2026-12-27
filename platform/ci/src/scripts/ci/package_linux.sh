@@ -17,6 +17,9 @@ rm -rf "$STAGING"; mkdir -p "$STAGING" out
 cp -aL "$DIST/." "$STAGING/"                      # -L: dereference ALL symlinks into real files
 N=$(find "$STAGING" -type l | wc -l)
 [ "$N" -eq 0 ] || { echo "ERROR: $N symlinks remain after cp -aL"; exit 1; }
+# The LGPL notice of ffvpx, which carries the H.264 and AAC decoders (F118): a file of the
+# package that no page reads, copied here so no line of Mozilla's package manifest changes.
+cp media/ffvpx/LICENSE.ffvpx.txt "$STAGING/LICENSE.ffvpx.txt"
 # WebGPU's Vulkan driver (scripts/ci/lavapipe_build.py), next to libxul where
 # the engine looks for it. Required: without it WebGPU answers null, never with a
 # host driver.

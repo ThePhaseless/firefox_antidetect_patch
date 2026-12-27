@@ -7,6 +7,8 @@
         prints save=true|false for $GITHUB_OUTPUT, and how many objects it counted
     cache_rules.py heat --leg L --stats sccache-stats.txt
         for the step summary: whether this build was cold or warm, from its hits
+    cache_rules.py still-copy --from D --to S
+        before the save: a copy of the folder sccache writes to, which nothing writes to, for actions/cache to archive
     cache_rules.py trim --run R --attempt A --ref refs/heads/main
         after this run's saves: this ref's older entries of the legs it saved
     cache_rules.py guard
@@ -18,6 +20,12 @@ of objects and the next run loses seconds without them, so it does not save. Two
 witnesses, and either saves: sccache's count, and what is on disk that the restore did
 not bring, because a server that restarted counts from zero (run 40593659072). And never
 an entry that holds next to nothing, on any leg: the next run restores only the newest.
+
+Still copy: sccache goes on writing to its folder while the build compiles (and sets the times of a file on every hit). In run 49106034642, on both legs, tar read a
+file that changed ("file changed as we read it") and exited 1, the action only warned ("Failed to save") and the entry was not saved, so the next run started cold. The copy is made of real files (a hard link shares the
+inode and its times, and tar fails again), with their times kept (sccache orders its files by them). A file that vanishes while it is copied is counted and left
+out. It does not start unless the disk has twice the folder's size and a margin free (the copy, and the archive that actions/cache writes beside it before it uploads it). Any other error is said
+with ::error:: (where, what) and the exit code is 1, so the save does not start; a copy that failed half way is removed, never left for the save to archive.
 
 Trim: the repository's caches are over their quota (504 of 500 GB) and GitHub evicts
 by itself, without knowing which entries matter. Every entry this removes is proved
@@ -34,8 +42,10 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -49,7 +59,7 @@ import legs  # noqa: E402
 # It was 300 when a node uploaded at about 5 MB/s, and a set that misses on every run
 # and stays below it is never saved, so every run compiles it again: the Windows leg
 # compiled the same 284 objects, mostly Rust, on every run from 2026-11-03 to 11-04
-# (Rust hits 76.5%), the Linux leg the same 60. A Latitude node uploads a 2.1 GB entry
+# (Rust hits 76.5%), the Linux leg the same 60. A leg's runner uploads a 2.1 GB entry
 # in 12 s (about 300 MB/s, run 41819266470), while its link goes on.
 NEW_OBJECTS_WORTH_SAVING = 1
 NEW_BYTES_WORTH_SAVING = 2**30
@@ -150,6 +160,104 @@ def to_delete(caches, ref, leg, run, attempt, prefix="sccache-", keep=KEEP_NEWES
     return [c["id"] for c in older]
 
 
+class StillCopyError(Exception):
+    """A copy that cannot be made whole, with where and what."""
+
+
+# Free space the copy needs besides twice the folder (the copy, and the archive that actions/cache writes beside it before the upload, at most as big as the copy):
+# 16 GB, the whole use of the worse leg. Run 49106034642, memwatch.log of both legs, free GB: Windows 304 at the start of the build, 296 when the save began, 289 at
+# the end of the job; Linux 313, 304, 297. After the save the rest of the job used 7 GB on both; the whole build with the rest of the job used 15 on Windows and 16 on
+# Linux, more than twice what is left to do after the save. The cache was 2 GiB.
+STILL_COPY_MARGIN_BYTES = 16 * 2**30
+
+
+def folder_bytes(folder: Path) -> int:
+    """The sum of the sizes of the files under `folder`; a file that is gone while it is measured is left out."""
+    total = 0
+    for here, _, names in os.walk(folder):
+        for name in names:
+            try:
+                total += os.lstat(os.path.join(here, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def free_bytes(path: Path) -> int:
+    """The free bytes of the disk that `path` is, or would be, on: asked of its first ancestor that exists."""
+    while not path.is_dir():
+        path = path.parent
+    return shutil.disk_usage(path).free
+
+
+def still_copy(src: Path, dst: Path, copy=shutil.copy2) -> tuple:
+    """Copy the folder `src` to `dst` (emptied first) as real files with their times; -> (files, bytes, vanished). A file or folder that is gone from `src` by the time it is
+    copied is counted in `vanished` and left out; every other OSError raises StillCopyError("<where>: <what>"). Below
+    twice the size of `src` plus STILL_COPY_MARGIN_BYTES free on the disk of `dst`, nothing is written. A copy that fails after it began is removed, and the error says it when it cannot be."""
+    if not src.is_dir():
+        raise StillCopyError("%s: not a folder, nothing to copy" % src)
+    try:
+        if dst.is_symlink() or dst.is_file():
+            dst.unlink()
+        elif dst.exists():
+            shutil.rmtree(dst)
+    except OSError as exc:
+        raise StillCopyError("%s: cannot be emptied: %s" % (dst, exc)) from exc
+    size = folder_bytes(src)
+    try:
+        available = free_bytes(dst)
+    except OSError as exc:
+        raise StillCopyError("%s: the free space of its disk cannot be read: %s" % (dst, exc)) from exc
+    needed = 2 * size + STILL_COPY_MARGIN_BYTES
+    if available < needed:
+        raise StillCopyError("%s: %.1f GiB free, %.1f GiB needed (twice the %.1f GiB of %s, for the copy and its archive, and %.1f GiB of margin); nothing is written. "
+                             "To fix: delete what the leg no longer needs on that disk before this step, or give the leg a runner with a bigger disk (RUNNER, scripts/ci/legs.py)"
+                             % (dst, available / 2**30, needed / 2**30, size / 2**30, src, STILL_COPY_MARGIN_BYTES / 2**30))
+    try:
+        dst.mkdir(parents=True)
+    except OSError as exc:
+        raise StillCopyError("%s: cannot be created: %s" % (dst, exc)) from exc
+    totals = {"files": 0, "bytes": 0, "vanished": 0}
+
+    def walk(source: Path, target: Path) -> None:
+        try:
+            with os.scandir(source) as listing:
+                entries = list(listing)
+        except FileNotFoundError:
+            totals["vanished"] += 1
+            return
+        except OSError as exc:
+            raise StillCopyError("%s: cannot be listed: %s" % (source, exc)) from exc
+        for entry in entries:
+            here, there = Path(entry.path), target / entry.name
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    there.mkdir()
+                    walk(here, there)
+                elif entry.is_symlink():
+                    os.symlink(os.readlink(here), there)
+                    totals["files"] += 1
+                else:
+                    copy(here, there, follow_symlinks=False)
+                    totals["files"] += 1
+                    totals["bytes"] += there.stat().st_size
+            except OSError as exc:
+                if not os.path.lexists(here):
+                    totals["vanished"] += 1
+                    continue
+                raise StillCopyError("%s: cannot be copied to %s: %s" % (here, there, exc)) from exc
+
+    try:
+        walk(src, dst)
+    except StillCopyError as failed:
+        try:
+            shutil.rmtree(dst)
+        except OSError as exc:
+            raise StillCopyError("%s; and %s cannot be removed either, so it holds a copy that is not whole: %s" % (failed, dst, exc)) from failed
+        raise
+    return totals["files"], totals["bytes"], totals["vanished"]
+
+
 def sha256_of(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -235,7 +343,19 @@ def main(argv=None) -> int:
     t.add_argument("--attempt", required=True)
     t.add_argument("--ref", required=True)
     sub.add_parser("guard")
+    s = sub.add_parser("still-copy")
+    s.add_argument("--from", dest="src", type=Path, required=True)
+    s.add_argument("--to", dest="dst", type=Path, required=True)
     a = ap.parse_args(argv)
+    if a.cmd == "still-copy":
+        began = time.monotonic()
+        try:
+            files, size, vanished = still_copy(a.src, a.dst)
+        except StillCopyError as exc:
+            print("::error::compile cache: the still copy failed at %s, so this leg's entry is not saved and the next run compiles cold; free the disk or fix the permission and re-run the leg" % exc)
+            return 1
+        print("compile cache: still copy of %s: %d files, %d bytes, %.1f s, %d vanished while copying" % (a.src, files, size, time.monotonic() - began, vanished))
+        return 0
     if a.cmd == "guard":
         try:
             sysroot = subprocess.run(["rustc", "--print", "sysroot"], capture_output=True, text=True).stdout.strip()

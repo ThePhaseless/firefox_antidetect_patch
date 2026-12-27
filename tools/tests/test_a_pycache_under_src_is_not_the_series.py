@@ -1,7 +1,7 @@
 """`tools/engine.py check` judges the series, not what git ignores: the byte-code pytest writes under a folder of ours.
 
-The export gate runs the ci scripts' tests of `platform/ci/src/scripts/ci/`, and pytest leaves a `__pycache__` next to them. It is git-ignored (the series has
-`__pycache__/` in .gitignore), but `problems()` listed every file under `<folder>/src/`, so the gate's own check then failed with "it is not in the MANIFEST of
+A run of the ci scripts' tests of `platform/ci/src/scripts/ci/` makes pytest leave a `__pycache__` next to them. It is git-ignored (the series has
+`__pycache__/` in .gitignore), but `problems()` listed every file under `<folder>/src/`, so `check` then failed with "it is not in the MANIFEST of
 its folder" for a file nobody tracks. `src_files` leaves out what `git check-ignore` reports; a tracked file is always judged, and outside a git work tree
 nothing is left out.
 
@@ -18,7 +18,7 @@ TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 import engine  # noqa: E402
 
-CACHE = engine.ROOT / "platform" / "ci" / "src" / "scripts" / "ci" / "__pycache__"
+CACHE = Path("platform") / "ci" / "src" / "scripts" / "ci" / "__pycache__"
 
 
 def _git(cwd, *args):
@@ -27,18 +27,15 @@ def _git(cwd, *args):
     return subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True).stdout
 
 
-def test_a_pycache_in_a_folder_of_ours_is_not_a_problem_of_the_series():
-    """The real tree: a byte-code file where pytest leaves it. With the old listing this is `it is not in the MANIFEST of its folder`."""
-    made_dir = not CACHE.exists()
-    CACHE.mkdir(parents=True, exist_ok=True)
-    leftover = CACHE / "gate_legs.cpython-test.pyc"
-    leftover.write_bytes(b"\0byte-code")
-    try:
-        assert not [p for p in engine.problems() if "__pycache__" in str(p)], "a git-ignored __pycache__ made the check fail"
-    finally:
-        leftover.unlink()
-        if made_dir:
-            CACHE.rmdir()
+def test_a_pycache_in_a_folder_of_ours_is_not_a_problem_of_the_series(series, monkeypatch):
+    """The series itself, in a copy (the `series` fixture): a byte-code file where pytest leaves it, in a `__pycache__` the copy makes new (a folder made in the
+    copy is not a link to one of the real tree, which a test run writes byte-code in). With the old listing this is `it is not in the MANIFEST of its folder`."""
+    cache = series / CACHE
+    assert not cache.exists()                       # the copy leaves every __pycache__ out, so the file below is written in a folder of the copy
+    cache.mkdir(parents=True)
+    (cache / "gate_legs.cpython-test.pyc").write_bytes(b"\0byte-code")
+    monkeypatch.setattr(engine, "ROOT", series)
+    assert not [p for p in engine.problems() if "__pycache__" in str(p)], "a git-ignored __pycache__ made the check fail"
 
 
 @pytest.fixture

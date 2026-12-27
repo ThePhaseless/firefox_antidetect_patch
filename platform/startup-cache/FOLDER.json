@@ -1,5 +1,6 @@
 {
  "relation": "defect",
- "upstream": "not-filed",
+ "upstream": "https://bugzilla.mozilla.org/show_bug.cgi?id=2095840",
+ "fixed_in": "FIREFOX_162_0_1_RELEASE",
  "cost": "cpu"
 }

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-// The declared Windows frame as a pure margin (gfx/thebes/StealthDeclarationGate)
+// The declared Windows frame as a pure margin (gfx/thebes/StealthWindowArithmetic)
 // and the client area it leaves (widget/StealthDeclaredFrame), which the
 // windows and the gtk widgets read. The expected frame is the one measured on
 // retail Firefox 159.0 on Windows 11 build 26100 at the four persona scales

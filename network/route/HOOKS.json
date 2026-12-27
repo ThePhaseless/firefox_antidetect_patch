@@ -1,0 +1,10 @@
+[
+ {
+  "file": "netwerk/base/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"StealthRoute.cpp\"]  # STEALTH-HOOK(network/route)",
+  "test": "gtest:StealthRoute.ANamesOnlyRoadSendsTheNameAfterOurLookup"
+ }
+]

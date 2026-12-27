@@ -6,6 +6,8 @@
   "js/xpconnect/tests/unit/head.js": "bb488bec7a7dc6b8062f271e4f32d7a44cf312c958a8131c3079456d0b1ff06c",
   "js/xpconnect/tests/unit/xpcshell.toml": "ad644ed97a28c7b0c4aa1324e10d832fced8f6cef675ddbd716f3157ce2c3438",
   "netwerk/test/httpserver/httpd.sys.mjs": "410c595cbdbd1c45b26988500bcd92ffd9ff0622157e9ee34b87f4d6813ad8e3",
+  "netwerk/test/unit/client-cert.p12": "1857cfb83d94f6ea030a185f504ac2a6da05fa15ad29e0d0519ddde0eb6fa2dc",
+  "netwerk/test/unit/head_channels.js": "14a03d74b906d23ae671e48cc1e9caa1f2959083ac25da63c4d346b3c5b55df1",
   "testing/modules/AppData.sys.mjs": "60c334c25dcbfebb3910897b12c7bee537c193b9d6051d85601750d959bdb7bf",
   "testing/modules/AppInfo.sys.mjs": "f32e53c6c553fc667aaf133584352df9b392f715fad71e092ad33dcaa9da05e0",
   "testing/modules/Assert.sys.mjs": "d3f362af4e30dc7c7c2714d9478d52fb807ae480e2a1da611ddfa71bf4f75adc",

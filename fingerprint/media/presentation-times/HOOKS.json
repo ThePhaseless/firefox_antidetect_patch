@@ -1,0 +1,106 @@
+[
+ {
+  "file": "dom/media/gtest/moz.build",
+  "function": "SOURCES += [\"TestStealthAudioContextValues.cpp\"]  # STEALTH-HOOK(fingerprint/aud",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"TestStealthPresentationTimes.cpp\"]  # STEALTH-HOOK(fingerprint/media/presentation-times)",
+  "test": "gtest:StealthPresentationTimes.HoldsBackAsManyPicturesAsWindows"
+ },
+ {
+  "file": "dom/media/moz.build",
+  "function": "EXPORTS += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "EXPORTS += [\"StealthPresentationTimes.h\"]  # STEALTH-HOOK(fingerprint/media/presentation-times)",
+  "test": "gtest:StealthPresentationTimes.HoldsBackAsManyPicturesAsWindows"
+ },
+ {
+  "file": "dom/media/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "UNIFIED_SOURCES += [\"StealthPresentationTimes.cpp\"]  # STEALTH-HOOK(fingerprint/media/presentation-times)",
+  "test": "gtest:StealthPresentationTimes.HoldsBackAsManyPicturesAsWindows"
+ },
+ {
+  "file": "dom/media/platforms/ffmpeg/FFmpegDecoderModule.h",
+  "function": "class FFmpegDecoderModule : public PlatformDecoderModule {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    decoder->mStealthTimes.StealthKeep(aParams, V);  // STEALTH-HOOK(fingerprint/media/presentation-times)",
+  "test": "wrapper:tests/test_webcodecs_h264_times_are_those_of_windows_e2e.py::test_the_times_of_decoded_h264_frames_are_those_of_retail_on_windows",
+  "anchor": "CreateVideoDecoder, after the decoder is made and before it is returned",
+  "why": "the decoder is a local of CreateVideoDecoder: it gets the params between its construction and the return, and Mozilla has no call at that point to wrap"
+ },
+ {
+  "file": "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp",
+  "function": "void FFmpegVideoDecoder<LIBAV_VER>::InitCodecContext() {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  mStealthTimes.StealthDepth(&mCodecContext->has_b_frames);  // STEALTH-HOOK(fingerprint/media/presentation-times)",
+  "test": "static:build/stealth_check_sources.py",
+  "anchor": "the codec context is set up and not yet opened: FFmpeg reads has_b_frames at avcodec_open2",
+  "why": "has_b_frames is set between the creation of the codec context and avcodec_open2, which reads it; the hardware path does not run in CI"
+ },
+ {
+  "file": "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp",
+  "function": "void FFmpegVideoDecoder<LIBAV_VER>::InitHWCodecContext(ContextType aType) {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  mStealthTimes.StealthDepth(&mCodecContext->has_b_frames);  // STEALTH-HOOK(fingerprint/media/presentation-times)",
+  "test": "static:build/stealth_check_sources.py",
+  "anchor": "the codec context is set up and not yet opened: FFmpeg reads has_b_frames at avcodec_open2",
+  "why": "has_b_frames is set between the creation of the codec context and avcodec_open2, which reads it; the hardware path does not run in CI"
+ },
+ {
+  "file": "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp",
+  "function": "MediaResult FFmpegVideoDecoder<LIBAV_VER>::DoDecode(",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  mStealthTimes.StealthPacket(packet->pts, aData, aSize, aSample);  // STEALTH-HOOK(fingerprint/media/presentation-times)",
+  "test": "wrapper:tests/test_webcodecs_h264_times_are_those_of_windows_e2e.py::test_the_times_of_decoded_h264_frames_are_those_of_retail_on_windows",
+  "anchor": "DoDecode, once the packet is filled",
+  "why": "needs packet->pts and the sample, both locals of DoDecode, after the packet is filled and before it is sent"
+ },
+ {
+  "file": "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp",
+  "function": "MediaResult FFmpegVideoDecoder<LIBAV_VER>::DoDecode(",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    mStealthTimes.StealthPicture(&mFrame->pts, mCodecContext->has_b_frames, IsKeyFrame(mFrame));  // STEALTH-HOOK(fingerprint/media/presentation-times)",
+  "test": "wrapper:tests/test_webcodecs_h264_times_are_those_of_windows_e2e.py::test_the_times_of_decoded_h264_frames_are_those_of_retail_on_windows",
+  "anchor": "DoDecode, once avcodec_receive_frame has given the picture",
+  "why": "rewrites mFrame->pts after avcodec_receive_frame and before Mozilla reads it for the output picture"
+ },
+ {
+  "file": "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.cpp",
+  "function": "FFmpegVideoDecoder<LIBAV_VER>::ProcessFlush() {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  mStealthTimes.StealthClear();  // STEALTH-HOOK(fingerprint/media/presentation-times)",
+  "test": "gtest:StealthPresentationTimes.AFlushOfTheDecoderForgetsTheHeldTimes",
+  "anchor": "ProcessFlush, with the pictures of the decoder dropped",
+  "why": "ProcessFlush is where the pictures of the decoder are dropped, so the times held for them are dropped with them"
+ },
+ {
+  "file": "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.h",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthPresentationTimes.h\"  // STEALTH-HOOK(fingerprint/media/presentation-times)",
+  "test": "wrapper:tests/test_webcodecs_h264_times_are_those_of_windows_e2e.py::test_the_times_of_decoded_h264_frames_are_those_of_retail_on_windows",
+  "quiet_anchor_why": {
+   "kind": "only-place",
+   "why": "The class holds our member by value, so its type must be complete in this header: the include sits with the header's includes, the only place for it."
+  }
+ },
+ {
+  "file": "dom/media/platforms/ffmpeg/FFmpegVideoDecoder.h",
+  "function": "class FFmpegVideoDecoder<LIBAV_VER>",
+  "kind": "add",
+  "form": "member",
+  "line": "  StealthPresentationTimes mStealthTimes;  // STEALTH-HOOK(fingerprint/media/presentation-times)",
+  "test": "wrapper:tests/test_webcodecs_h264_times_are_those_of_windows_e2e.py::test_the_times_of_decoded_h264_frames_are_those_of_retail_on_windows"
+ }
+]

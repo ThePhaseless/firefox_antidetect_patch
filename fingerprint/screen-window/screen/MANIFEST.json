@@ -1,61 +1,67 @@
 {
  "modified": [
-  "toolkit/xre/nsAppRunner.cpp",
-  "widget/gtk/ScreenHelperGTK.cpp",
+  "gfx/thebes/SoftwareVsyncSource.cpp",
+  "widget/ScreenManager.cpp",
   "widget/moz.build",
-  "widget/tests/gtest/moz.build",
-  "widget/windows/ScreenHelperWin.cpp"
+  "widget/tests/gtest/moz.build"
  ],
  "added": {
+  "gfx/thebes/StealthDeclaredScreenValues.cpp": "100644",
+  "gfx/thebes/StealthDeclaredScreenValues.h": "100644",
+  "gfx/thebes/StealthVsyncGrid.h": "100644",
+  "gfx/thebes/StealthWholeMillisecondDelay.h": "100644",
   "widget/StealthDeclaredScreen.cpp": "100644",
   "widget/StealthDeclaredScreen.h": "100644",
-  "widget/tests/gtest/TestStealthDeclaredScreen.cpp": "100644"
+  "widget/tests/gtest/StealthScreenGtests.mozbuild": "100644",
+  "widget/tests/gtest/TestStealthDeclaredScreen.cpp": "100644",
+  "widget/tests/gtest/TestStealthVsyncGrid.cpp": "100644",
+  "widget/tests/gtest/TestStealthWholeMillisecondDelay.cpp": "100644"
  },
  "sha256": {
-  "widget/StealthDeclaredScreen.cpp": "0c640d990ee71232019ed77ad837a523c0e931d7cebca81890bf852f309cfa80",
-  "widget/StealthDeclaredScreen.h": "8d25e053e6f8ebe23ded660154b42fddc07d37c64110d912ba7565b65f6e578a",
-  "widget/tests/gtest/TestStealthDeclaredScreen.cpp": "e3a163b8ca3bd01ca946ed8c20f75cccd937a53c667c353b8f1899a9525f774d"
+  "gfx/thebes/StealthDeclaredScreenValues.cpp": "18deadc4c6fe9208a8657ca67025dbfb9b3e41e2a6e4faae00c3093a806b18c8",
+  "gfx/thebes/StealthDeclaredScreenValues.h": "a48b47d6587c1a24a1ad4015fad889d97b184f6371a779ee7f8db2b185371555",
+  "gfx/thebes/StealthVsyncGrid.h": "741ae266f359e109a4c688a56cb84738e85a4be4375c16ed5402aad7099ee843",
+  "gfx/thebes/StealthWholeMillisecondDelay.h": "ebdf78efc26b826d8719aa689f35be065b12b8063f500a9a4fe87a8f71cd7db8",
+  "widget/StealthDeclaredScreen.cpp": "a6f32ed598987842a050ac1f48161b74ba7b684fd3207239bb284c1150440159",
+  "widget/StealthDeclaredScreen.h": "4067ab908ef9459c59cd6484ad79cbdbad80946b737ffb2c90b74dc0387daac6",
+  "widget/tests/gtest/StealthScreenGtests.mozbuild": "ed3223d798066177907a5669964b5a64de86d95088e264f252a64dae01f5278b",
+  "widget/tests/gtest/TestStealthDeclaredScreen.cpp": "b7312128d2b44241611b11045da31716e5b2d043c66db4b048c1948f7abdf587",
+  "widget/tests/gtest/TestStealthVsyncGrid.cpp": "0c1aea87b182b681f3f0fc264ded4a9f15fe690c752b1f25dfafab77e70bdf33",
+  "widget/tests/gtest/TestStealthWholeMillisecondDelay.cpp": "01a77345b40118115feddbf89bb43a4e3339765e05aee561e9d9312fe896b0c7"
  },
  "inventory": [
   {
-   "file": "toolkit/xre/nsAppRunner.cpp",
-   "category": "other",
+   "file": "gfx/thebes/SoftwareVsyncSource.cpp",
+   "category": "spoof",
    "feature": "screen-metrics",
    "prefs": [],
-   "added": 4,
+   "added": 3,
+   "removed": 0,
+   "hunks": 3,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "SoftwareVsyncSource::ScheduleNextVsync, before PostDelayedTask",
+   "notes": "The software vsync wakes on or after its grid point: the delay is rounded up to the millisecond the message loop takes, not down (F102).",
+   "verifier": {
+    "changed": [],
+    "why": "Written with the hook, 2026-12-24."
+   }
+  },
+  {
+   "file": "widget/ScreenManager.cpp",
+   "category": "spoof",
+   "feature": "screen-metrics",
+   "prefs": [],
+   "added": 2,
    "removed": 0,
    "hunks": 2,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
-   "anchor": "mDirProvider.InitializeUserPrefs();",
-   "notes": "Right after the user prefs are read (and our mark that they were), the headless screen is rebuilt from the declared screen, before any window, content process or gfx platform reads it; plus its include.",
-   "verifier": {
-    "changed": [
-     "notes"
-    ],
-    "why": "Written from the diff against the tag."
-   }
-  },
-  {
-   "file": "widget/gtk/ScreenHelperGTK.cpp",
-   "category": "spoof",
-   "feature": "screen-metrics",
-   "prefs": [
-    "zoom.stealth.screen.device_width",
-    "zoom.stealth.screen.device_height",
-    "zoom.stealth.screen.color_depth",
-    "layout.css.devPixelsPerPx"
-   ],
-   "added": 4,
-   "removed": 2,
-   "hunks": 3,
-   "inline_logic_lines": 0,
-   "hookable": "already-hook",
-   "anchor": "ScreenGetterGtk refresh (async finish) and the constructor, the ScreenManager::Refresh calls",
-   "notes": "The screens Mozilla builds from the GDK monitors are the declared screen (StealthDeclaredScreens); Mozilla's own list when the engine is off.",
+   "anchor": "ScreenManager::Refresh, after the shutdown check and before the log line",
+   "notes": "Every platform helper's screen list goes through StealthDeclaredScreens, so the declared screen is born once, here.",
    "verifier": {
     "changed": [],
-    "why": "Written with the hook, 2026-12-01."
+    "why": "Written with the hook, 2026-12-24."
    }
   },
   {
@@ -95,28 +101,6 @@
      "notes"
     ],
     "why": "Written from the diff against the tag."
-   }
-  },
-  {
-   "file": "widget/windows/ScreenHelperWin.cpp",
-   "category": "spoof",
-   "feature": "screen-metrics",
-   "prefs": [
-    "zoom.stealth.screen.device_width",
-    "zoom.stealth.screen.device_height",
-    "zoom.stealth.screen.color_depth",
-    "layout.css.devPixelsPerPx"
-   ],
-   "added": 3,
-   "removed": 1,
-   "hunks": 2,
-   "inline_logic_lines": 0,
-   "hookable": "already-hook",
-   "anchor": "ScreenHelperWin::RefreshScreens, the ScreenManager::Refresh call",
-   "notes": "The screens Mozilla builds from the host monitors are the declared screen (StealthDeclaredScreens): rect, work area, CSS scale and depth from the declaration; Mozilla's own list when the engine is off.",
-   "verifier": {
-    "changed": [],
-    "why": "Written with the hook, 2026-12-01."
    }
   }
  ]

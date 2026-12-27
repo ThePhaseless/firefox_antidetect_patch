@@ -42,3 +42,25 @@ index 0b4ba7625b6c4d878ade61be1c2f986809969189..e5b45d05897453736c62caf558062e14
    }
  }
  
+diff --git a/dom/serializers/nsXMLContentSerializer.cpp b/dom/serializers/nsXMLContentSerializer.cpp
+index 24b6c8d2e0c5b05a4f6ad07c46ec5eeafe933517..483cff9c140f158c6b4b98ccda64cc2ae10f5fe9 100644
+--- a/dom/serializers/nsXMLContentSerializer.cpp
++++ b/dom/serializers/nsXMLContentSerializer.cpp
+@@ -34,6 +34,8 @@
+ #include "nsString.h"
+ #include "nsUnicharUtils.h"
+ 
++#include "StealthXMLLineBreak.h"  // STEALTH-HOOK(fingerprint/js-surface/line-endings)
++
+ using namespace mozilla;
+ using namespace mozilla::dom;
+ 
+@@ -102,7 +104,7 @@ nsXMLContentSerializer::Init(uint32_t aFlags, uint32_t aWrapColumn,
+   } else if (mFlags & nsIDocumentEncoder::OutputLFLineBreak) {  // Unix/DOM
+     mLineBreak.Assign('\n');
+   } else {
+-    mLineBreak.AssignLiteral(NS_LINEBREAK);  // Platform/default
++    mLineBreak.AssignLiteral(STEALTH_NATIVE_LINEBREAK);  // STEALTH-HOOK(fingerprint/js-surface/line-endings)
+   }
+ 
+   mDoRaw = !!(mFlags & nsIDocumentEncoder::OutputRaw);

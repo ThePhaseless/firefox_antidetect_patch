@@ -47,9 +47,6 @@ export function initialize(browsingContext, docShell) {
         top.setGeolocationServiceOverride();
       }
     },
-    bypassCSP: (bypassCSP) => {
-      data.frameTree.setDocShellSettings({ bypassCSP: !!bypassCSP });
-    },
 
     // No `locale` and no `timezoneId` here: the context's language list and
     // zone are the BrowsingContext's LanguageOverride and TimezoneOverride

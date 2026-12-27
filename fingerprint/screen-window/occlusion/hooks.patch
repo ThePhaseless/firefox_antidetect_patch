@@ -1,5 +1,5 @@
 diff --git a/widget/gtk/nsWindow.cpp b/widget/gtk/nsWindow.cpp
-index b86320b9dd8344e8aa1a1a2830bd8f08fc5ffe0b..d1595750cfb58430b17fbb74b512ca1bdb32cfe1 100644
+index c6ce494e644ae71e296944b529ed35c897253c96..1864d5c7f607048e94a31a58029ddf2d415b0d3b 100644
 --- a/widget/gtk/nsWindow.cpp
 +++ b/widget/gtk/nsWindow.cpp
 @@ -115,6 +115,7 @@
@@ -9,13 +9,12 @@ index b86320b9dd8344e8aa1a1a2830bd8f08fc5ffe0b..d1595750cfb58430b17fbb74b512ca1b
 +#include "StealthOcclusion.h"  // STEALTH-HOOK(fingerprint/screen-window/occlusion)
  #include "StealthFrameGtk.h"  // STEALTH-HOOK(fingerprint/screen-window/geometry)
  #include "StealthHostPointerGtk.h"  // STEALTH-HOOK(fingerprint/input/host-pointer)
- 
-@@ -3556,7 +3557,7 @@ void nsWindow::DispatchPanGesture(PanGestureInput& aPanInput) {
+ #include "StealthWindowFocusGtk.h"  // STEALTH-HOOK(fingerprint/screen-window/focus)
+@@ -3561,6 +3562,7 @@ void nsWindow::DispatchPanGesture(PanGestureInput& aPanInput) {
  
  void nsWindow::OnVisibilityNotifyEvent(GdkVisibilityState aState) {
    LOG("nsWindow::OnVisibilityNotifyEvent [%p] state 0x%x\n", this, aState);
--  auto state = aState == GDK_VISIBILITY_FULLY_OBSCURED
-+  auto state = StealthOcclusionTracked(aState == GDK_VISIBILITY_FULLY_OBSCURED)  // STEALTH-HOOK(fingerprint/screen-window/occlusion)
++  aState = StealthOcclusionState(aState);  // STEALTH-HOOK(fingerprint/screen-window/occlusion)
+   auto state = aState == GDK_VISIBILITY_FULLY_OBSCURED
                     ? OcclusionState::OCCLUDED
                     : OcclusionState::UNKNOWN;
-   NotifyOcclusionState(state);

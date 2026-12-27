@@ -24,7 +24,6 @@
 #include "nsCharSeparatedTokenizer.h"
 #include "nsReadableUtils.h"
 #include "nsString.h"
-#include "SupportedFeatures.h"
 #include "SupportedLimits.h"
 #include "mozilla/gfx/gfxVars.h"
 
@@ -111,9 +110,38 @@ static nsAutoCString DeclaredLimits() {
 // ours first is the whole hook. The checks make it fail closed: a host loader
 // mapped before ours, a missing file, or a name that leads elsewhere all
 // leave WebGPU without an adapter rather than with the host's.
-bool StealthWebGPUPreloadBundledVulkan() {
+//
+// Startup maps nothing (StealthWebGPUPlatformInit only decides whether the
+// driver can be used); the first WebGPU server maps it, right before wgpu
+// opens the loader's name. Servers may be made on more than one thread, hence
+// the lock around the mapped library.
 #if defined(XP_LINUX) && !defined(ANDROID)
-  static void* sOurs = nullptr;
+static StaticMutex sBundledVulkanLock MOZ_UNANNOTATED;
+static void* sOurs = nullptr;
+
+// Next to the executable: the install dir, where libxul is too, and dist/bin
+// for the gtests (whose libxul is in dist/bin/gtest). Empty when it cannot be
+// told.
+static std::string BundledVulkanPath() {
+  char exe[4096];
+  const ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+  if (len <= 0) {
+    return std::string();
+  }
+  std::string path(exe, size_t(len));
+  const auto slash = path.rfind('/');
+  if (slash == std::string::npos) {
+    return std::string();
+  }
+  path.replace(slash, std::string::npos, "/lavapipe/libvulkan_lvp.so");
+  return path;
+}
+
+// Whether the driver can be used, decided without mapping anything: false when
+// the host's loader is mapped (and ours is not), or when the file is missing or
+// unreadable.
+static bool BundledVulkanUsable() {
+  StaticMutexAutoLock lock(sBundledVulkanLock);
   if (sOurs) {
     return true;
   }
@@ -121,19 +149,25 @@ bool StealthWebGPUPreloadBundledVulkan() {
     dlclose(host);
     return false;
   }
-  // Next to the executable: the install dir, where libxul is too, and dist/bin
-  // for the gtests (whose libxul is in dist/bin/gtest).
-  char exe[4096];
-  const ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
-  if (len <= 0) {
+  const std::string path = BundledVulkanPath();
+  return !path.empty() && access(path.c_str(), R_OK) == 0;
+}
+#endif
+
+bool StealthWebGPUPreloadBundledVulkan() {
+#if defined(XP_LINUX) && !defined(ANDROID)
+  StaticMutexAutoLock lock(sBundledVulkanLock);
+  if (sOurs) {
+    return true;
+  }
+  if (void* host = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_NOLOAD)) {
+    dlclose(host);
     return false;
   }
-  std::string path(exe, size_t(len));
-  const auto slash = path.rfind('/');
-  if (slash == std::string::npos) {
+  const std::string path = BundledVulkanPath();
+  if (path.empty()) {
     return false;
   }
-  path.replace(slash, std::string::npos, "/lavapipe/libvulkan_lvp.so");
   void* ours = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
   if (!ours) {
     return false;
@@ -153,7 +187,7 @@ bool StealthWebGPUPreloadBundledVulkan() {
 
 void StealthWebGPUPlatformInit() {
 #if defined(XP_LINUX) && !defined(ANDROID)
-  if (gfx::StealthEngineActive() && !StealthWebGPUPreloadBundledVulkan()) {
+  if (gfx::StealthEngineActive() && !BundledVulkanUsable()) {
     gfx::gfxVars::SetAllowWebGPU(false);
   }
 #endif
@@ -233,20 +267,27 @@ bool StealthParseWebGPULimits(const nsACString& aSpec, StealthLimitKey aKey,
   return seen > 0 && undeclared.IsEmpty();
 }
 
+void StealthRefuseWebGPUFeature() {
+  StealthRefuse(
+      "stealth: zoom.stealth.webgpu.features names a feature this Firefox "
+      "does not have. Engine rule 7: refused rather than answered from the "
+      "host's adapter.");
+}
+
+nsTArray<dom::GPUFeatureName> StealthDeclaredWebGPUFeatures() {
+  const nsAutoCString featureSpec = DeclaredFeatures();
+  auto features = StealthParseWebGPUFeatures(featureSpec);
+  if (!features) {
+    StealthRefuseWebGPUFeature();
+  }
+  return features.extract();
+}
+
 bool StealthWebGPUDeclareAdapter(Adapter* aAdapter, const Instance* aInstance,
-                                 RawId aId, RefPtr<SupportedFeatures>& aFeatures,
-                                 ffi::WGPULimits& aLimits,
+                                 RawId aId, ffi::WGPULimits& aLimits,
                                  StealthLimitKey aKey) {
   if (!StealthEngineActive()) {
     return false;
-  }
-  const nsAutoCString featureSpec = DeclaredFeatures();
-  const auto features = StealthParseWebGPUFeatures(featureSpec);
-  if (!features) {
-    StealthRefuse(
-        "stealth: zoom.stealth.webgpu.features names a feature this Firefox "
-        "does not have. Engine rule 7: refused rather than answered from the "
-        "host's adapter.");
   }
   ffi::WGPULimits limits = aLimits;
   const nsAutoCString limitSpec = DeclaredLimits();
@@ -257,12 +298,6 @@ bool StealthWebGPUDeclareAdapter(Adapter* aAdapter, const Instance* aInstance,
         "answered from the host's adapter.");
   }
 
-  RefPtr<SupportedFeatures> declared = new SupportedFeatures(aAdapter);
-  IgnoredErrorResult ignored;
-  for (const auto feature : *features) {
-    declared->Add(feature, ignored);
-  }
-  aFeatures = std::move(declared);
   aLimits = limits;
 
   StaticMutexAutoLock lock(sFallbackLock);
@@ -276,27 +311,20 @@ bool StealthWebGPUDeclareAdapter(Adapter* aAdapter, const Instance* aInstance,
   return true;
 }
 
-void StealthWebGPUClampToReal(ffi::WGPUFfiDeviceDescriptor& aDesc,
-                              const ffi::WGPUAdapterInformation& aReal,
-                              StealthLimitKey aKey) {
-  if (!StealthEngineActive()) {
-    return;
-  }
-  aDesc.required_features &= aReal.features;
-  for (const auto limit : MakeInclusiveEnumeratedRange(Limit::_LAST)) {
-    const uint64_t asked = GetLimit(aDesc.required_limits, limit);
-    const uint64_t real = GetLimit(aReal.limits, limit);
-    const bool isMax = StringBeginsWith(aKey(limit), "max"_ns);
-    SetLimit(&aDesc.required_limits, limit,
-             isMax ? std::min(asked, real) : std::max(asked, real));
-  }
-}
-
 }  // namespace mozilla::webgpu
 
-// For the server's adapter request (gfx/wgpu_bindings/src/stealth_webgpu_adapter.rs),
-// which runs in the GPU process: the software adapter stands in for a
-// missing compositor adapter only with the engine on.
+// For the server (gfx/wgpu_bindings/src/stealth_webgpu_adapter.rs), which runs
+// in the GPU process on Windows and in the parent process on Linux (there is
+// no GPU process there): the software adapter stands in for a missing
+// compositor adapter, and the bundled Vulkan driver is mapped, only with the
+// engine on.
 extern "C" bool stealth_webgpu_engine_active() {
   return mozilla::gfx::StealthEngineActive();
+}
+
+// For the server (gfx/wgpu_bindings/src/server.rs, Linux), right before it
+// opens the Vulkan loader by name: maps the bundled driver under that name.
+// False when it cannot be mapped, and the server then has no Vulkan backend.
+extern "C" bool stealth_webgpu_bundled_vulkan() {
+  return mozilla::webgpu::StealthWebGPUPreloadBundledVulkan();
 }

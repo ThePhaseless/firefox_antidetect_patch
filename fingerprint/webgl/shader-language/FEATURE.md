@@ -24,3 +24,10 @@ All the logic is in `dom/canvas/StealthWebGLShaderLanguage.cpp/.h`: `StealthDecl
 ## Test
 
 The e2e `test_get_translated_shader_source_is_in_the_declared_language_and_the_driver_still_compiles` launches the same seed with `essl` declared and without; the launch without the declaration is the negative control. The existing `test_every_declared_extension_answers_as_on_windows` reads `getTranslatedShaderSource` through `WEBGL_debug_shaders`.
+
+## Shape
+
+chosen: hooks=10 files=7 removed=3 conflicts=0; translate for the page only when the result is asked, in GetCompileResult: hooks=6 files=5 removed=3 conflicts=0; why it gives a different result: the source may have been replaced since compileShader, and the page would read a translation of a source that was never compiled.
+
+That shape would drop the call in WebGLShader::CompileShader (dom/canvas/WebGLShader.cpp) and the three members in dom/canvas/WebGLShader.h: the wrap in WebGLContext::GetCompileResult (dom/canvas/WebGLContext.cpp) would translate WebGLShader::mSource there.
+WebGLShader::ShaderSource overwrites mSource without touching mCompileResults, so after compileShader(s), shaderSource(s, other) the call getTranslatedShaderSource(s) would answer for the new text, while Firefox answers from the results kept by compileShader.

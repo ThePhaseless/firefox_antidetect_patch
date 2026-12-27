@@ -4,6 +4,7 @@
 
 #include "StealthDownloadIntercept.h"
 
+#include "StealthDownloadInterceptor.h"
 #include "mozilla/ErrorNames.h"
 #include "nsComponentManagerUtils.h"
 #include "nsExternalHelperAppService.h"
@@ -14,19 +15,21 @@
 #include "nsILoadInfo.h"
 #include "nsIURI.h"
 #include "nsNetCID.h"
+#include "nsServiceManagerUtils.h"
 
-// Install or replace the Juggler-side download interceptor (called from
-// juggler/TargetRegistry.js at startup). It is only stored here: Start asks it
-// on each download and Complete tells it when the download ended. Declared by
-// nsIExternalHelperAppService.setDownloadInterceptor.
-NS_IMETHODIMP nsExternalHelperAppService::SetDownloadInterceptor(
-    nsIDownloadInterceptor* interceptor) {
-  mInterceptor = interceptor;
-  return NS_OK;
+// The interceptor is a service that juggler/TargetRegistry.js registers at
+// startup under this contract id. With none registered (no automation client),
+// the lookup fails and the download goes on as stock.
+static already_AddRefed<nsIDownloadInterceptor> Interceptor() {
+  nsCOMPtr<nsIDownloadInterceptor> interceptor =
+      do_GetService("@mozilla.org/juggler/download-interceptor;1");
+  return interceptor.forget();
 }
 
-// Same saver setup as nsExternalAppHandler::SetUpTempFile, but the target is
-// the file the interceptor chose and it is final: no ".part", no rename.
+// STEALTH-MIRROR(download-saver-setup) nsExternalAppHandler::SetUpTempFile,
+// nsExternalHelperAppService.cpp at FIREFOX_159_0_RELEASE. The saver setup is the
+// same, but the target is the file the interceptor chose and it is final: no
+// ".part", no rename.
 // static
 nsresult StealthDownloadIntercept::CreateSaver(
     nsExternalAppHandler* aHandler) {
@@ -55,8 +58,7 @@ nsresult StealthDownloadIntercept::CreateSaver(
 bool StealthDownloadIntercept::Start(nsExternalAppHandler* aHandler,
                                      nsIRequest* aRequest) {
   MOZ_ASSERT(NS_IsMainThread());
-  nsCOMPtr<nsIDownloadInterceptor> interceptor =
-      aHandler->mExtProtSvc->mInterceptor;
+  nsCOMPtr<nsIDownloadInterceptor> interceptor = Interceptor();
   if (!interceptor) {
     return false;
   }
@@ -93,7 +95,9 @@ bool StealthDownloadIntercept::Start(nsExternalAppHandler* aHandler,
     return true;
   }
 
-  // Same channel preparation OnStartRequest does after SetUpTempFile.
+  // STEALTH-MIRROR(download-channel-prep) nsExternalAppHandler::OnStartRequest,
+  // nsExternalHelperAppService.cpp at FIREFOX_159_0_RELEASE: the channel
+  // preparation it does after SetUpTempFile.
   nsCOMPtr<nsIChannel> channel = do_QueryInterface(aRequest);
   nsCOMPtr<nsIHttpChannelInternal> httpInternal = do_QueryInterface(channel);
   if (httpInternal) {
@@ -119,8 +123,7 @@ void StealthDownloadIntercept::Complete(nsExternalAppHandler* aHandler,
   }
   aHandler->mStealthIntercepted = false;
 
-  nsCOMPtr<nsIDownloadInterceptor> interceptor =
-      aHandler->mExtProtSvc->mInterceptor;
+  nsCOMPtr<nsIDownloadInterceptor> interceptor = Interceptor();
   if (!interceptor) {
     return;
   }

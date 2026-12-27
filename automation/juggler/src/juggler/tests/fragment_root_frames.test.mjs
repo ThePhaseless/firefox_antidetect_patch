@@ -244,6 +244,7 @@ test('PageAgent does not say pageFrameAttached/Detached for the root of a fragme
   const say = [];
   const agent = Object.create(Agent.prototype);
   agent._frameTree = leafTree;
+  agent._namedFrames = new Set();
   agent._browserPage = { emit: (name, payload) => say.push([name, payload.frameId]) };
   agent._onFrameAttached(leafTree.mainFrame());
   agent._onFrameDetached(leafTree.mainFrame());

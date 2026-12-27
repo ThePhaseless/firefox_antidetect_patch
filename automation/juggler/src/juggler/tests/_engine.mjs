@@ -7,9 +7,12 @@
 // folder load them (vm, `export ` stripped).
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { giveTheEngine } from './_exit_reflex.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const JUGGLER_ROOT = path.join(HERE, '..');
@@ -91,6 +94,183 @@ function iface(name, constants = {}) {
 
 // ---------------------------------------------------------------------------------------------------------------
 // The engine's services.
+
+// IOUtils and PathUtils (dom/chrome-webidl/IOUtils.webidl, PathUtils.webidl), over real files in a folder of its own: every call
+// is asynchronous, as in the engine (a thread of its own does the work), so what the product holds in the JS heap
+// while a write is under way is what it holds in the engine. The semantics that matter to the bodies are the engine's:
+// write() never creates the parent folder, mode "append" refuses to create the file ("appendOrCreate" does), remove() of a
+// folder needs `recursive`, remove() of an absent path is silent unless ignoreAbsent is false (it defaults to true),
+// makeDirectory() creates the ancestors. `hooks.<name>(realCall, ...args)` lets a test replace one call (a write that never resolves,
+// a remove that is slow).
+const scratchFolders = new Set();
+process.on('exit', () => {
+  for (const folder of scratchFolders)
+    fs.rmSync(folder, { recursive: true, force: true });
+});
+
+export function fakeIO() {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'juggler-engine-profile-'));
+  scratchFolders.add(profile);
+  const hooks = {};
+  const calls = [];
+  let pending = 0;
+  const notFound = p => Object.assign(new Error(`NotFoundError: ${p}`), { name: 'NotFoundError' });
+  const call = (name, fn) => (...args) => {
+    // The log keeps what a test asks about (the call and its path), never the bytes: a fake that kept them would hold the heap of the product.
+    calls.push({ name, path: args[0], size: args[1]?.byteLength });
+    pending++;
+    const done = () => { pending--; };
+    const result = hooks[name] ? hooks[name](fn, ...args) : fn(...args);
+    result.then(done, done);
+    return result;
+  };
+  const IOUtils = {
+    write: call('write', async (p, data, options = {}) => {
+      const mode = options.mode || 'overwrite';
+      if (mode === 'append' && !fs.existsSync(p))
+        throw notFound(p);
+      if (mode === 'create' && fs.existsSync(p))
+        throw new Error(`already exists: ${p}`);
+      // The bytes are copied at the call, as the engine does: what the caller holds afterwards is its own.
+      const bytes = Buffer.from(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+      await (mode === 'overwrite' || mode === 'create' ? fs.promises.writeFile(p, bytes) : fs.promises.appendFile(p, bytes));
+      return bytes.length;
+    }),
+    read: call('read', async p => {
+      try {
+        return new Uint8Array(await fs.promises.readFile(p));
+      } catch (e) {
+        throw notFound(p);
+      }
+    }),
+    remove: call('remove', async (p, options = {}) => {
+      const { ignoreAbsent = true, recursive = false } = options;
+      if (!fs.existsSync(p)) {
+        if (ignoreAbsent)
+          return;
+        throw notFound(p);
+      }
+      if (fs.statSync(p).isDirectory() && !recursive && fs.readdirSync(p).length)
+        throw new Error(`directory is not empty: ${p}`);
+      await fs.promises.rm(p, { recursive, force: true });
+    }),
+    makeDirectory: call('makeDirectory', async (p, options = {}) => {
+      const { createAncestors = true, ignoreExisting = true } = options;
+      if (fs.existsSync(p) && !ignoreExisting)
+        throw new Error(`already exists: ${p}`);
+      if (!createAncestors && !fs.existsSync(path.dirname(p)))
+        throw notFound(path.dirname(p));
+      await fs.promises.mkdir(p, { recursive: true });
+    }),
+    exists: call('exists', async p => fs.existsSync(p)),
+  };
+  const PathUtils = {
+    get localProfileDir() { return profile; },
+    join: (...parts) => path.join(...parts),
+  };
+  // Resolves when no call is under way and none was made for a while: the chains of the product start the next step in a
+  // microtask after the end of the one before, so "no call under way" alone can be true between two steps.
+  const whenIdle = async () => {
+    let seen = -1;
+    while (pending > 0 || calls.length !== seen) {
+      seen = calls.length;
+      await new Promise(resolve => setTimeout(resolve, 15));
+    }
+  };
+  return { IOUtils, PathUtils, profile, hooks, calls, whenIdle };
+}
+
+// The copy service of the bodies (juggler/bodytee, nsIJugglerBodyTee), as far as NetworkObserver.js asks of it. Source:
+// juggler/bodytee/nsJugglerBodyTee.cpp and Mozilla's nsStreamListenerTee. ONE serial queue (a task starts when the one before it ended);
+// a tee that hands the stream the channel gave, as it is, to the original listener and queues the bytes the listener read (the fake streams
+// of the tests are read whole, as the listener of a channel reads its stream); a finish that settles on the queue, after the writes before
+// it; a giveUp that stops the writes and deletes the file on the queue; a folder removal on the same queue. The disk is the IOUtils of
+// fakeIO(), so its hooks (a write that is refused, a folder that never answers, a slow remove) stand for what the disk does to the real
+// queue. `opened` is every copy, with the chunks its tee received, for the tests that ask about them; `reading` is true while the tee
+// reads a stream, so that a test can tell the bytes the product read itself from the ones the tee read. `hooks.beforeListener(request, stream,
+// offset, count)` runs in the tee before it gives the chunk to the original listener, as the steps of nsStreamListenerTee::OnDataAvailable
+// that can fail do (the tee of the stream); a hook that throws leaves the chunk unreached. `reached` of a copy is the one of the real one
+// (nsJugglerBodyTee.cpp, the forwarder): the last chunk, after startChunk(), that was given to the original listener, whatever it did.
+export function fakeBodyTee(io) {
+  let queue = Promise.resolve();
+  const enqueue = task => {
+    const run = queue.then(task);
+    queue = run.then(() => {}, () => {});
+    return run;
+  };
+  const bytesOf = (stream, count) => {
+    const data = stream.data;
+    return (typeof data === 'string' ? Buffer.from(data, 'latin1') : Buffer.from(data)).subarray(0, count);
+  };
+  const service = {
+    opened: [],
+    reading: false,
+    hooks: {},
+    open(filePath, original) {
+      const copy = { path: filePath, received: [], reached: false, stopped: false, failed: false, closed: false, directoryMade: false, finished: null, gone: null };
+      const tee = {
+        onDataAvailable(request, stream, offset, count) {
+          copy.received.push({ request, stream, offset, count });
+          service.hooks.beforeListener?.(request, stream, offset, count);
+          try {
+            copy.reached = true;
+            return original.onDataAvailable(request, stream, offset, count);
+          } finally {
+            service.reading = true;
+            let bytes;
+            try {
+              bytes = bytesOf(stream, count);
+            } finally {
+              service.reading = false;
+            }
+            enqueue(async () => {
+              if (copy.stopped || copy.failed || copy.closed)
+                return;
+              try {
+                if (!copy.directoryMade) {
+                  await io.IOUtils.makeDirectory(path.dirname(filePath), { createAncestors: true, ignoreExisting: true });
+                  copy.directoryMade = true;
+                }
+                await io.IOUtils.write(filePath, bytes, { mode: 'appendOrCreate' });
+              } catch (e) {
+                copy.failed = true;
+              }
+            });
+          }
+        },
+      };
+      const handle = {
+        copy,
+        // Null once the copy was finished or given up: the original listener is not held any longer.
+        get listener() { return copy.finished || copy.gone ? null : tee; },
+        startChunk() { copy.reached = false; },
+        get reached() { return !copy.finished && !copy.gone && copy.reached; },
+        finish() {
+          copy.finished ||= enqueue(async () => {
+            copy.closed = true;
+            return !copy.failed && !copy.stopped;
+          });
+          return copy.finished;
+        },
+        giveUp() {
+          copy.stopped = true;
+          copy.gone ||= enqueue(async () => {
+            copy.closed = true;
+            await io.IOUtils.remove(filePath, { ignoreAbsent: true }).catch(() => {});
+            return true;
+          });
+          return copy.gone;
+        },
+      };
+      service.opened.push(handle);
+      return handle;
+    },
+    removeFolder(folder) {
+      return enqueue(() => io.IOUtils.remove(folder, { recursive: true, ignoreAbsent: true }).then(() => true, () => false));
+    },
+  };
+  return service;
+}
 
 // nsIPermissionManager, as far as the Juggler uses it. A permission is keyed by the principal's origin WITH its
 // userContextId (permissions are isolated by user context) and the type; addFromPrincipal on the same key replaces it.
@@ -177,6 +357,7 @@ function fakeContextualIdentityService(Services) {
       identities.splice(index, 1);
       return true;
     },
+    getPublicIdentityFromId: userContextId => identities.find(i => i.userContextId === userContextId && i.public),
     getPublicIdentities: () => identities.filter(i => i.public),
     closeContainerTabs() {},
   };
@@ -305,7 +486,9 @@ function startContent(SimpleChannel, label, browsingContext) {
 // ---------------------------------------------------------------------------------------------------------------
 // The whole engine side, and the real Juggler modules on top of it.
 
-export function buildWorld() {
+// `beforeJugglerStarts(io)` runs just before the NetworkObserver is built (Juggler's start): a test plants the leftovers of a
+// run that crashed, or slows a call of IOUtils, there.
+export function buildWorld({ beforeJugglerStarts } = {}) {
   const prefs = fakePrefs();
   prefs.user.set('network.trr.uri', 'https://doh.example.test/dns-query');   // the core's declaration (TrrPrefs.js)
   const perms = fakePermissionManager();
@@ -318,6 +501,8 @@ export function buildWorld() {
     prefs, obs, perms,
     clearData: fakeClearData(perms),
     ppmm: { sharedData },
+    // no window of the double has the front
+    focus: { activeWindow: null },
     scriptSecurityManager: {
       createContentPrincipal: (uri, attrs) => ({
         spec: uri.spec,
@@ -335,6 +520,9 @@ export function buildWorld() {
   };
   const ContextualIdentityService = fakeContextualIdentityService(Services);
 
+  const io = fakeIO();
+  beforeJugglerStarts?.(io);
+  const bodyTee = fakeBodyTee(io);
   const NetUtil = { newURI: spec => ({ spec, host: new URL(spec).hostname }) };
 
   const Ci = {
@@ -344,7 +532,8 @@ export function buildWorld() {
     nsISeekableStream: iface('nsISeekableStream'),
     nsITellableStream: iface('nsITellableStream'),
     nsICloneableInputStream: iface('nsICloneableInputStream'),
-    nsIEncodedChannel: iface('nsIEncodedChannel'),
+    // A channel with a `contentEncodings` is an encoded channel (the fake HTTP channel is one class; the engine's is both).
+    nsIEncodedChannel: Object.defineProperty(iface('nsIEncodedChannel'), Symbol.hasInstance, { value: channel => !!channel && channel.contentEncodings !== undefined }),
     nsITraceableChannel: iface('nsITraceableChannel'),
     nsIHttpChannelInternal: iface('nsIHttpChannelInternal'),
     nsITimedChannel: iface('nsITimedChannel'),
@@ -369,6 +558,7 @@ export function buildWorld() {
     nsIPermissionManager: iface('nsIPermissionManager', { ALLOW_ACTION: 1, DENY_ACTION: 2, EXPIRE_NEVER: 0 }),
     nsICertOverrideService: iface('nsICertOverrideService'),
     nsIProxyInfo: iface('nsIProxyInfo', { CARRIES_COHERENT_UDP: 1 }),
+    nsIJugglerBodyTee: iface('nsIJugglerBodyTee'),
     nsIScreencastServiceClient: iface('nsIScreencastServiceClient'),
     nsIUUIDGenerator: iface('nsIUUIDGenerator'),
     nsICookie: iface('nsICookie', { SAMESITE_UNSET: 0, SAMESITE_NONE: 1, SAMESITE_LAX: 2, SAMESITE_STRICT: 3, SCHEME_UNSET: 0 }),
@@ -386,25 +576,45 @@ export function buildWorld() {
   const Cc = {
     '@mozilla.org/uuid-generator;1': { getService: () => ({ generateUUID: () => ({ toString: () => '{' + crypto.randomUUID() + '}' }) }) },
     '@mozilla.org/security/certoverride;1': { getService: () => certOverride },
-    '@mozilla.org/network/protocol-proxy-service;1': { getService: () => proxyService },
+    '@mozilla.org/juggler/body-tee;1': { getService: () => bodyTee },
+    // Read by the TargetRegistry of a base older than this file, when a test is run against it: with it the base reaches the assertion.
     '@mozilla.org/uriloader/external-helper-app-service;1': { getService: () => ({ setDownloadInterceptor() {} }) },
+    '@mozilla.org/network/protocol-proxy-service;1': { getService: () => proxyService },
+    // convertString (NetworkObserver.js): a string input stream, a stream loader and the stream converter service. The converter
+    // is the decoder of node for the encodings a response says (gzip, deflate, br); it hands the bytes to the loader at the stop.
+    '@mozilla.org/io/string-input-stream;1': { createInstance: () => ({ setByteStringData(data) { this.data = data; } }) },
+    '@mozilla.org/network/stream-loader;1': { createInstance: () => ({ init(observer) { this.observer = observer; } }) },
+    '@mozilla.org/streamConverters;1': {
+      getService: () => ({
+        asyncConvertData(source, dest, loader) {
+          const decoders = { gzip: zlib.gunzipSync, 'x-gzip': zlib.gunzipSync, deflate: zlib.inflateSync, br: zlib.brotliDecompressSync };
+          if (!decoders[source] || dest !== 'uncompressed')
+            throw new Error(`no converter from ${source} to ${dest}`);
+          let input = '';
+          return {
+            onStartRequest() {},
+            onDataAvailable(request, stream) { input += stream.data; },
+            onStopRequest() {
+              const bytes = new Uint8Array(decoders[source](Buffer.from(input, 'latin1')));
+              loader.observer.onStreamComplete(loader, null, 0, bytes.length, bytes);
+            },
+          };
+        },
+      }),
+    },
     // '@mozilla.org/juggler/screencast;1' is absent: TargetRegistry.js reads it in a try/catch and runs with null
     // (a build with no screencast service); no page here starts a screencast.
   };
 
-  // XPCOM stream classes that NetworkObserver builds with Components.Constructor to copy a body: plumbing only,
-  // bytes in, the same bytes out.
-  const constructors = {
-    '@mozilla.org/binaryinputstream;1': function (stream) { return { readBytes: count => stream.data.slice(0, count) }; },
-    '@mozilla.org/binaryoutputstream;1': function (out) { return { writeBytes: data => { out.data = data; } }; },
-    '@mozilla.org/storagestream;1': function () {
-      const out = { data: '' };
-      return { getOutputStream: () => out, newInputStream: () => ({ data: out.data }) };
-    },
+  // nsIComponentRegistrar, as far as Juggler uses it: what it registered, by contract id.
+  const componentRegistrar = {
+    factories: new Map(),
+    QueryInterface() { return this; },
+    registerFactory(cid, name, contractID, factory) { this.factories.set(contractID, factory); },
   };
+
   const Components = {
-    classes: Cc, interfaces: Ci, results: Cr, utils: { reportError() {}, printStderr() {} }, manager: {},
-    Constructor: contract => constructors[contract],
+    classes: Cc, interfaces: Ci, results: Cr, utils: { reportError() {}, printStderr() {} }, manager: componentRegistrar,
   };
 
   // ---- the modules, in dependency order ----
@@ -424,7 +634,7 @@ export function buildWorld() {
   const dump = () => {};
 
   modules['EventEmitter.sys.mjs'] = { EventEmitter };
-  modules['Timer.sys.mjs'] = { setTimeout };
+  modules['Timer.sys.mjs'] = { setTimeout, clearTimeout };
   modules['Preferences.sys.mjs'] = { Preferences: { get: (name, fallback) => fallback } };
   modules['ContextualIdentityService.sys.mjs'] = { ContextualIdentityService };
   modules['NetUtil.sys.mjs'] = { NetUtil };
@@ -440,11 +650,15 @@ export function buildWorld() {
   modules['Say.js'] = load('Say.js', { Components }, ['say']);
   const { SimpleChannel } = load('SimpleChannel.js', { dump: () => {} }, ['SimpleChannel']);
   modules['GoneContexts.js'] = load('GoneContexts.js', {}, ['GoneContexts']);
-  modules['TrrPrefs.js'] = load('TrrPrefs.js', { Services, URL }, ['syncTrrPrefs']);
-  modules['SessionRoute.js'] = load('SessionRoute.js', { Cc, Ci, Cr, Components, ChromeUtils, TextEncoder, btoa }, ['newProxyInfoFor', 'proxyForHost']);
+  modules['TrrPrefs.js'] = load('TrrPrefs.js', { Services, URL }, ['roadEntry', 'roadsFor', 'syncTrrPrefs', 'trrStateFor']);
+  // SessionRoute.js asks the engine where the name of a SOCKS record goes (nsIJugglerExitReflex); it gets its own copy of Cc and Ci with
+  // that service, so that no other module of the world finds a service whose other methods this world does not model.
+  const routeScope = { Cc, Ci, Cr, Components, ChromeUtils, Services, TextEncoder, btoa };
+  giveTheEngine(routeScope);
+  modules['SessionRoute.js'] = load('SessionRoute.js', routeScope, ['deriveRoad', 'newProxyInfoFor', 'proxyInfoForChannel', 'proxyForHost']);
   modules['ContentMux.js'] = load('ContentMux.js', { ChromeUtils }, ['ContentMux']);
   modules['StealthCursor.js'] = load('StealthCursor.js', { Services }, ['StealthCursor']);
-  const { NetworkObserver, PageNetwork } = load('NetworkObserver.js', { Components, ChromeUtils, Services, dump, atob, btoa }, ['NetworkObserver', 'PageNetwork']);
+  const { NetworkObserver, PageNetwork } = load('NetworkObserver.js', { Components, ChromeUtils, Services, dump, atob, btoa, IOUtils: io.IOUtils, PathUtils: io.PathUtils }, ['NetworkObserver', 'PageNetwork']);
   // `SimpleChannel` is a global of the browser-process scope in the product: components/Juggler.js:8 loads it there
   // with loadSubScript, and TargetRegistry.js:743 uses it by that name.
   const { TargetRegistry, PageTarget, BrowserContext } = load('TargetRegistry.js', { Ci, Cc, Components, ChromeUtils, Services, dump, SimpleChannel }, ['TargetRegistry', 'PageTarget', 'BrowserContext']);
@@ -523,12 +737,17 @@ export function buildWorld() {
     },
 
     // An http channel as necko hands it to the observers.
-    newChannel({ url, browsingContext, userContextId, listener }) {
+    // `contentEncoding` makes it an encoded channel whose response says that encoding (the body arrives as the server sent it).
+    newChannel({ url, browsingContext, userContextId, listener, contentEncoding }) {
       const channel = new Ci.nsIHttpChannel();
       Object.assign(channel, {
         channelId: nextChannelId++,
         isMainDocumentChannel: false,
         URI: { spec: url, host: new URL(url).hostname },
+        // nsIPropertyBag2 of an http channel: a test sets the properties the engine sets on the channel.
+        properties: new Map(),
+        hasKey(key) { return this.properties.has(key); },
+        getPropertyAsACString(key) { return this.properties.get(key); },
         requestMethod: 'GET',
         loadInfo: {
           frameBrowsingContext: browsingContext,
@@ -549,6 +768,13 @@ export function buildWorld() {
         listener,
         setNewListener(newListener) { const previous = this.listener; this.listener = newListener; return previous; },
       });
+      if (contentEncoding) {
+        Object.assign(channel, {
+          contentEncodings: true,
+          applyConversion: false,
+          getResponseHeader: name => (name === 'Content-Encoding' ? contentEncoding : ''),
+        });
+      }
       return channel;
     },
 
@@ -573,7 +799,11 @@ export function buildWorld() {
   // ---- the real objects ----
   const registry = new TargetRegistry({ survivesLastWindow: true });
   const observer = new NetworkObserver(registry, null);
-  registry.setNoBrowserProxy();   // Browser.setNoBrowserProxy: the session's road is decided (a real command's effect)
+  // Browser.setNoBrowserProxy: the session's road is decided (a real command's effect), the direct line of the home.
+  registry.setNoBrowserProxy({
+    forms: { name: 'accepted', address: 'accepted', port_80: 'accepted' },
+    exit: { v4: true, v6: '2001:db8::1', udp: 'whole' },
+  });
 
-  return { engine, registry, observer, PageNetwork, PageTarget, BrowserContext, GoneContexts, SimpleChannel, Services, modules, Ci, Cr };
+  return { engine, registry, observer, PageNetwork, PageTarget, BrowserContext, GoneContexts, SimpleChannel, Services, modules, Ci, Cr, io, bodyTee, componentRegistrar };
 }

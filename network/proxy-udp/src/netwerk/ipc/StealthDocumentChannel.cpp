@@ -17,6 +17,9 @@
 
 namespace mozilla::net {
 
+// STEALTH-MIRROR(webrtc-tcp-proxy-channel) WebrtcTCPSocket::OpenWithHttpProxy, WebrtcTCPSocket.cpp at FIREFOX_159_0_RELEASE
+// The channel of a proxy lookup or CONNECT of a PeerConnection, made from the load info of its document: the same load
+// info, origin flags and content type as Mozilla's channel for TURN over an HTTP proxy. Its flags come from the caller.
 nsresult StealthNewChannelOfLoadInfo(nsIURI* aURI, uint32_t aProxyResolveFlags,
                                      const LoadInfoArgs& aLoadInfoArgs,
                                      nsIChannel** aResult) {

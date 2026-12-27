@@ -31,14 +31,6 @@ ChannelEventSink.prototype = {
     this.collectors.add(collector);
   },
 
-  unregisterCollector(collector) {
-    this.collectors.delete(collector);
-
-    if (this.collectors.size == 0) {
-      ChannelEventSinkFactory.unregister();
-    }
-  },
-
   asyncOnChannelRedirect(oldChannel, newChannel, flags, callback) {
     for (const collector of this.collectors) {
       try {
@@ -76,17 +68,6 @@ ChannelEventSinkFactory.register = function () {
     SINK_CONTRACT_ID,
     false,
     true
-  );
-};
-
-ChannelEventSinkFactory.unregister = function () {
-  const registrar = Cm.QueryInterface(Ci.nsIComponentRegistrar);
-  registrar.unregisterFactory(SINK_CLASS_ID, ChannelEventSinkFactory);
-
-  Services.catMan.deleteCategoryEntry(
-    SINK_CATEGORY_NAME,
-    SINK_CONTRACT_ID,
-    false
   );
 };
 

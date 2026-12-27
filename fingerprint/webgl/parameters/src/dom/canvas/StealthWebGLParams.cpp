@@ -5,13 +5,21 @@
 
 #include "StealthWebGLParams.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
+#include <tuple>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "ClientWebGLContext.h"
+#include "GLSLANG/ShaderVars.h"
+#include "StealthDeclarationGate.h"
 #include "GLContext.h"
 #include "WebGLContext.h"
+#include "WebGLShader.h"
+#include "WebGLShaderValidator.h"
 #include "js/String.h"
 #include "js/Value.h"
 #include "mozilla/RefPtr.h"
@@ -20,6 +28,7 @@
 #include "mozilla/dom/TypedArray.h"
 #include "mozilla/dom/WebGLRenderingContextBinding.h"
 #include "nsDependentSubstring.h"
+#include "nsPrintfCString.h"
 
 namespace mozilla {
 
@@ -34,30 +43,20 @@ namespace {
 // true if `aPname` was found and fills out the split body into `aValueOut`.
 bool LookupStealthParamEntry(const nsACString& aPref, GLenum aPname,
                              nsACString& aValueOut) {
-  if (aPref.IsEmpty()) return false;
-  const char* data = aPref.BeginReading();
-  int32_t len = int32_t(aPref.Length());
-  int32_t start = 0;
-  for (int32_t i = 0; i <= len; i++) {
-    if (i == len || data[i] == ',') {
-      if (i > start) {
-        nsDependentCSubstring entry(data + start, i - start);
-        int32_t bar = entry.FindChar('|');
-        if (bar > 0) {
-          nsDependentCSubstring namePart(entry, 0, bar);
-          nsAutoCString nameStr(namePart);
-          int32_t enumVal = 0;
-          if (sscanf(nameStr.get(), "%d", &enumVal) == 1 &&
-              GLenum(enumVal) == aPname) {
-            aValueOut = Substring(entry, bar + 1, entry.Length() - bar - 1);
-            return true;
-          }
-        }
-      }
-      start = i + 1;
-    }
+  return gfx::StealthFindParamEntry(
+      aPref, nsPrintfCString("%u", unsigned(aPname)), aValueOut);
+}
+
+// The two halves of an "a:b" value.
+bool SplitPair(const nsACString& aBody, nsAutoCString& aFirst,
+               nsAutoCString& aSecond) {
+  const int32_t colon = aBody.FindChar(':');
+  if (colon <= 0) {
+    return false;
   }
-  return false;
+  aFirst = Substring(aBody, 0, colon);
+  aSecond = Substring(aBody, colon + 1);
+  return true;
 }
 
 // The whitelist for WebGL 1 or WebGL 2: the trimmed names of the
@@ -101,10 +100,8 @@ bool StealthWebGLParameterOverride(ClientWebGLContext& aCtx, JSContext* aCx,
                                    ErrorResult& aRv) {
   nsWrapperCache* const creator = &aCtx;
   nsAutoCString intPref, floatPref, int2Pref;
-  {
-    auto lk = mozilla::StaticPrefs::zoom_stealth_webgl_int_params();
-    intPref = *lk;
-  }
+  // The int parameters belong to the GPU declaration: one reading of it.
+  intPref = gfx::StealthReadWebGLPersona().mIntParams;
   {
     auto lk = mozilla::StaticPrefs::zoom_stealth_webgl_float_params();
     floatPref = *lk;
@@ -124,11 +121,8 @@ bool StealthWebGLParameterOverride(ClientWebGLContext& aCtx, JSContext* aCx,
   }
   if (LookupStealthParamEntry(floatPref, aPname, body)) {
     nsAutoCString bodyCopy(body);
-    int32_t colon = bodyCopy.FindChar(':');
-    if (colon > 0) {
-      nsAutoCString a(Substring(bodyCopy, 0, colon));
-      nsAutoCString b(
-          Substring(bodyCopy, colon + 1, bodyCopy.Length() - colon - 1));
+    nsAutoCString a, b;
+    if (SplitPair(body, a, b)) {
       double fa = 0, fb = 0;
       if (sscanf(a.get(), "%lf", &fa) == 1 &&
           sscanf(b.get(), "%lf", &fb) == 1) {
@@ -146,12 +140,8 @@ bool StealthWebGLParameterOverride(ClientWebGLContext& aCtx, JSContext* aCx,
     }
   }
   if (LookupStealthParamEntry(int2Pref, aPname, body)) {
-    nsAutoCString bodyCopy(body);
-    int32_t colon = bodyCopy.FindChar(':');
-    if (colon > 0) {
-      nsAutoCString a(Substring(bodyCopy, 0, colon));
-      nsAutoCString b(
-          Substring(bodyCopy, colon + 1, bodyCopy.Length() - colon - 1));
+    nsAutoCString a, b;
+    if (SplitPair(body, a, b)) {
       int32_t ia = 0, ib = 0;
       if (sscanf(a.get(), "%d", &ia) == 1 && sscanf(b.get(), "%d", &ib) == 1) {
         const auto arr = std::array<int32_t, 2>{ia, ib};
@@ -208,11 +198,7 @@ bool StealthWebGLParameter(ClientWebGLContext& aCtx, JSContext* aCx,
 }
 
 bool StealthWebGLRendererOverride(Maybe<std::string>& aRet) {
-  nsAutoCString stealthRenderer;
-  {
-    auto lock = mozilla::StaticPrefs::zoom_stealth_webgl_renderer();
-    stealthRenderer = *lock;
-  }
+  const nsCString stealthRenderer = gfx::StealthReadWebGLPersona().mRenderer;
   if (stealthRenderer.IsEmpty()) {
     return false;
   }
@@ -221,11 +207,7 @@ bool StealthWebGLRendererOverride(Maybe<std::string>& aRet) {
 }
 
 bool StealthWebGLUnmaskedRendererOverride(Maybe<std::string>& aRet) {
-  nsAutoCString stealthRenderer;
-  {
-    auto lock = mozilla::StaticPrefs::zoom_stealth_webgl_renderer();
-    stealthRenderer = *lock;
-  }
+  const nsCString stealthRenderer = gfx::StealthReadWebGLPersona().mRenderer;
   if (stealthRenderer.IsEmpty()) {
     return false;
   }
@@ -238,11 +220,7 @@ bool StealthWebGLUnmaskedRendererOverride(Maybe<std::string>& aRet) {
 }
 
 bool StealthWebGLUnmaskedVendorOverride(Maybe<std::string>& aRet) {
-  nsAutoCString stealthVendor;
-  {
-    auto lock = mozilla::StaticPrefs::zoom_stealth_webgl_vendor();
-    stealthVendor = *lock;
-  }
+  const nsCString stealthVendor = gfx::StealthReadWebGLPersona().mVendor;
   if (stealthVendor.IsEmpty()) {
     return false;
   }
@@ -260,38 +238,20 @@ Maybe<webgl::ShaderPrecisionFormat> StealthWebGLShaderPrecision(
   if (pref.IsEmpty()) {
     return Nothing();
   }
-  // Find entry "SHADERTYPE*PRECISIONTYPE|rmin:rmax:p"
-  const char* data = pref.BeginReading();
-  int32_t plen = int32_t(pref.Length());
-  int32_t start = 0;
-  for (int32_t i = 0; i <= plen; i++) {
-    if (i == plen || data[i] == ',') {
-      if (i > start) {
-        nsDependentCSubstring entry(data + start, i - start);
-        int32_t bar = entry.FindChar('|');
-        if (bar > 0) {
-          nsAutoCString key(Substring(entry, 0, bar));
-          nsAutoCString val(
-              Substring(entry, bar + 1, entry.Length() - bar - 1));
-          int32_t star = key.FindChar('*');
-          if (star > 0) {
-            unsigned int st = 0, pt = 0;
-            if (sscanf(key.get(), "%u*%u", &st, &pt) == 2 &&
-                st == aShaderType && pt == aPrecisionType) {
-              int rmin = 0, rmax = 0, prec = 0;
-              if (sscanf(val.get(), "%d:%d:%d", &rmin, &rmax, &prec) == 3) {
-                webgl::ShaderPrecisionFormat fake;
-                fake.rangeMin = static_cast<uint8_t>(rmin & 0xFF);
-                fake.rangeMax = static_cast<uint8_t>(rmax & 0xFF);
-                fake.precision = static_cast<uint8_t>(prec & 0xFF);
-                return Some(fake);
-              }
-            }
-          }
-        }
-      }
-      start = i + 1;
-    }
+  // The entry "SHADERTYPE*PRECISIONTYPE|rmin:rmax:p".
+  nsAutoCString val;
+  int rmin = 0, rmax = 0, prec = 0;
+  if (gfx::StealthFindParamEntry(
+          pref,
+          nsPrintfCString("%u*%u", unsigned(aShaderType),
+                          unsigned(aPrecisionType)),
+          val) &&
+      sscanf(val.get(), "%d:%d:%d", &rmin, &rmax, &prec) == 3) {
+    webgl::ShaderPrecisionFormat fake;
+    fake.rangeMin = static_cast<uint8_t>(rmin & 0xFF);
+    fake.rangeMax = static_cast<uint8_t>(rmax & 0xFF);
+    fake.precision = static_cast<uint8_t>(prec & 0xFF);
+    return Some(fake);
   }
   return Nothing();
 }
@@ -330,6 +290,21 @@ bool StealthDeclaredExtension(const bool aIsWebGL2, const WebGLExtensionID aExt,
 
 void StealthDeclareLimits(const WebGLContext& aWebGL, webgl::Limits* aLimits) {
   StealthDeclareExtensions(aWebGL.IsWebGL2(), aLimits->supportedExtensions);
+  const auto narrow = [&](const webgl::StealthLimit aLimit, uint32_t& aValue) {
+    aValue = StealthEnforcedLimit(aWebGL.mStealthDeclared, aLimit, aValue);
+  };
+  narrow(webgl::StealthLimit::MaxTex2dSize, aLimits->maxTex2dSize);
+  narrow(webgl::StealthLimit::MaxTexCubeSize, aLimits->maxTexCubeSize);
+  narrow(webgl::StealthLimit::MaxTex3dSize, aLimits->maxTex3dSize);
+  narrow(webgl::StealthLimit::MaxTexArrayLayers, aLimits->maxTexArrayLayers);
+  narrow(webgl::StealthLimit::MaxCombinedTextureImageUnits,
+         aLimits->maxTexUnits);
+  narrow(webgl::StealthLimit::MaxVertexAttribs, aLimits->maxVertexAttribs);
+  narrow(webgl::StealthLimit::MaxDrawBuffers, aLimits->maxColorDrawBuffers);
+  narrow(webgl::StealthLimit::MaxUniformBufferBindings,
+         aLimits->maxUniformBufferBindings);
+  narrow(webgl::StealthLimit::UniformBufferOffsetAlignment,
+         aLimits->uniformBufferOffsetAlignment);
 }
 
 bool StealthWebGLExtensionServed(const WebGLContext* const aCtx,
@@ -374,6 +349,232 @@ void StealthGetUIntegerv(const gl::GLContext* /* aGL, never asked */,
     default:
       MOZ_CRASH("StealthGetUIntegerv answers only the four stencil masks");
   }
+}
+
+// -
+// The limits a context enforces.
+
+namespace {
+
+using webgl::StealthLimit;
+
+static_assert(
+    std::is_same_v<decltype(webgl::InitContextDesc::stealthDeclared),
+                   webgl::StealthDeclaredLimits>);
+
+// The pname each limit is declared under in int_params.
+constexpr std::array<GLenum, size_t(StealthLimit::Count)> kStealthLimitPnames{
+    LOCAL_GL_MAX_TEXTURE_SIZE,
+    LOCAL_GL_MAX_CUBE_MAP_TEXTURE_SIZE,
+    LOCAL_GL_MAX_RENDERBUFFER_SIZE,
+    LOCAL_GL_MAX_3D_TEXTURE_SIZE,
+    LOCAL_GL_MAX_ARRAY_TEXTURE_LAYERS,
+    LOCAL_GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS,
+    LOCAL_GL_MAX_TEXTURE_IMAGE_UNITS,
+    LOCAL_GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS,
+    LOCAL_GL_MAX_VERTEX_ATTRIBS,
+    LOCAL_GL_MAX_VERTEX_UNIFORM_VECTORS,
+    LOCAL_GL_MAX_FRAGMENT_UNIFORM_VECTORS,
+    LOCAL_GL_MAX_VERTEX_OUTPUT_COMPONENTS,
+    LOCAL_GL_MAX_FRAGMENT_INPUT_COMPONENTS,
+    LOCAL_GL_MAX_DRAW_BUFFERS,
+    LOCAL_GL_MAX_UNIFORM_BUFFER_BINDINGS,
+    LOCAL_GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT,
+    LOCAL_GL_MAX_VERTEX_UNIFORM_BLOCKS,
+    LOCAL_GL_MAX_FRAGMENT_UNIFORM_BLOCKS,
+    LOCAL_GL_MIN_PROGRAM_TEXEL_OFFSET,
+    LOCAL_GL_MAX_PROGRAM_TEXEL_OFFSET,
+    LOCAL_GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS,
+    LOCAL_GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS,
+};
+
+size_t CountSamplersOf(const sh::ShaderVariable& aVariable,
+                       const StealthSamplerType aSamplerType) {
+  size_t elements = 1;
+  for (const auto size : aVariable.arraySizes) {
+    elements *= size;
+  }
+  if (!aVariable.isStruct()) {
+    return aSamplerType(aVariable.type) ? elements : 0;
+  }
+  size_t fields = 0;
+  for (const auto& field : aVariable.fields) {
+    fields += CountSamplersOf(field, aSamplerType);
+  }
+  return fields * elements;
+}
+
+// As ANGLE's linker counts them: the active samplers, those in structs and
+// arrays included.
+size_t CountActiveSamplers(const std::vector<sh::ShaderVariable>& aUniforms,
+                           const StealthSamplerType aSamplerType) {
+  size_t count = 0;
+  for (const auto& uniform : aUniforms) {
+    if (uniform.active) {
+      count += CountSamplersOf(uniform, aSamplerType);
+    }
+  }
+  return count;
+}
+
+}  // namespace
+
+webgl::StealthDeclaredLimits StealthParseDeclaredLimits(
+    const nsACString& aIntParams) {
+  webgl::StealthDeclaredLimits declared{};
+  for (size_t i = 0; i < declared.size(); i++) {
+    nsAutoCString body;
+    if (!LookupStealthParamEntry(aIntParams, kStealthLimitPnames[i], body)) {
+      continue;
+    }
+    long long value = 0;
+    nsAutoCString copy(body);
+    if (sscanf(copy.get(), "%lld", &value) == 1) {
+      // The minimum texel offset is negative: its 32 bits are stored.
+      declared[i] = static_cast<uint32_t>(static_cast<int64_t>(value));
+    }
+  }
+  return declared;
+}
+
+webgl::StealthDeclaredLimits StealthReadDeclaredLimits() {
+  return StealthParseDeclaredLimits(
+      gfx::StealthReadWebGLPersona().mIntParams);
+}
+
+webgl::InitContextDesc StealthWithDeclaredLimits(
+    webgl::InitContextDesc aDesc) {
+  aDesc.stealthDeclared = StealthReadDeclaredLimits();
+  return aDesc;
+}
+
+void StealthAdoptDeclaredLimits(webgl::StealthDeclaredLimits& aContext,
+                                const webgl::InitContextDesc& aDesc) {
+  aContext = aDesc.stealthDeclared;
+}
+
+uint32_t StealthEnforcedLimit(const webgl::StealthDeclaredLimits& aDeclared,
+                              const webgl::StealthLimit aLimit,
+                              const uint32_t aHost) {
+  const uint32_t declared = aDeclared[size_t(aLimit)];
+  if (!declared) {
+    return aHost;
+  }
+  if (aLimit == StealthLimit::MinProgramTexelOffset) {
+    return static_cast<uint32_t>(std::max(static_cast<int32_t>(declared),
+                                          static_cast<int32_t>(aHost)));
+  }
+  if (aLimit == StealthLimit::UniformBufferOffsetAlignment) {
+    return std::max(declared, aHost);
+  }
+  return std::min(declared, aHost);
+}
+
+void StealthNarrowLimit(webgl::StealthDeclaredLimits& aDeclared,
+                        const webgl::StealthLimit aLimit, uint32_t& aValue) {
+  const uint32_t host = aValue;
+  aValue = StealthEnforcedLimit(aDeclared, aLimit, host);
+  if (aValue == host) {
+    aDeclared[size_t(aLimit)] = 0;
+  }
+}
+
+void StealthDeclareContextLimits(WebGLContext& aWebGL) {
+  auto& declared = aWebGL.mStealthDeclared;
+  const auto narrow = [&](const StealthLimit aLimit, uint32_t& aValue) {
+    StealthNarrowLimit(declared, aLimit, aValue);
+  };
+  narrow(StealthLimit::MaxRenderbufferSize, aWebGL.mGLMaxRenderbufferSize);
+  narrow(StealthLimit::MaxFragmentTextureImageUnits,
+         aWebGL.mGLMaxFragmentTextureImageUnits);
+  narrow(StealthLimit::MaxVertexTextureImageUnits,
+         aWebGL.mGLMaxVertexTextureImageUnits);
+  narrow(StealthLimit::MaxVertexUniformVectors,
+         aWebGL.mGLMaxVertexUniformVectors);
+  narrow(StealthLimit::MaxFragmentUniformVectors,
+         aWebGL.mGLMaxFragmentUniformVectors);
+  // Declared in components, kept in vectors of four.
+  const auto narrowVectors = [&](const StealthLimit aLimit, uint32_t& aValue) {
+    const uint32_t components = declared[size_t(aLimit)];
+    if (components) {
+      aValue = std::min(aValue, components / 4);
+    }
+  };
+  narrowVectors(StealthLimit::MaxVertexOutputComponents,
+                aWebGL.mGLMaxVertexOutputVectors);
+  narrowVectors(StealthLimit::MaxFragmentInputComponents,
+                aWebGL.mGLMaxFragmentInputVectors);
+  if (aWebGL.IsWebGL2()) {
+    narrow(StealthLimit::MinProgramTexelOffset,
+           aWebGL.mGLMinProgramTexelOffset);
+    narrow(StealthLimit::MaxProgramTexelOffset,
+           aWebGL.mGLMaxProgramTexelOffset);
+    narrow(StealthLimit::MaxVertexUniformBlocks,
+           aWebGL.mGLMaxVertexUniformBlocks);
+    narrow(StealthLimit::MaxFragmentUniformBlocks,
+           aWebGL.mGLMaxFragmentUniformBlocks);
+    // The two transform feedback numbers are asked of the driver at each link
+    // (StealthDeclareTfComponents): here only their entries are settled.
+    const std::array<std::pair<GLenum, StealthLimit>, 2> tfLimits{
+        {{LOCAL_GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS,
+          StealthLimit::MaxTransformFeedbackInterleavedComponents},
+         {LOCAL_GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS,
+          StealthLimit::MaxTransformFeedbackSeparateComponents}}};
+    for (const auto& [pname, limit] : tfLimits) {
+      if (declared[size_t(limit)]) {
+        GLuint host = 0;
+        aWebGL.gl->GetUIntegerv(pname, &host);
+        narrow(limit, host);
+      }
+    }
+  }
+}
+
+void StealthDeclareTfComponents(const WebGLContext& aWebGL,
+                                const GLenum aBufferMode, GLuint& aComponents) {
+  const auto limit =
+      aBufferMode == LOCAL_GL_INTERLEAVED_ATTRIBS
+          ? StealthLimit::MaxTransformFeedbackInterleavedComponents
+          : StealthLimit::MaxTransformFeedbackSeparateComponents;
+  aComponents =
+      StealthEnforcedLimit(aWebGL.mStealthDeclared, limit, aComponents);
+}
+
+bool StealthSamplerUnitsExceeded(const webgl::StealthDeclaredLimits& aDeclared,
+                                 const size_t aVertSamplers,
+                                 const size_t aFragSamplers,
+                                 std::string& aLog) {
+  // In ANGLE's order, the vertex shader first. The text is libANGLE's
+  // LogUniformsExceedLimit, with the newline its InfoLog adds.
+  const std::array<std::tuple<size_t, StealthLimit, const char*, const char*>,
+                   2>
+      stages{{{aVertSamplers, StealthLimit::MaxVertexTextureImageUnits,
+               "VERTEX", "MAX_VERTEX_TEXTURE_IMAGE_UNITS"},
+              {aFragSamplers, StealthLimit::MaxFragmentTextureImageUnits,
+               "FRAGMENT", "MAX_TEXTURE_IMAGE_UNITS"}}};
+  for (const auto& [samplers, limit, stage, name] : stages) {
+    const uint32_t units = aDeclared[size_t(limit)];
+    if (units && samplers > units) {
+      aLog = nsPrintfCString(
+                 "%s shader texture image units count exceeds %s(%u)\n", stage,
+                 name, units)
+                 .get();
+      return true;
+    }
+  }
+  return false;
+}
+
+bool StealthWebGLSamplerLimitExceeded(const WebGLContext& aWebGL,
+                                      const WebGLShader& aVert,
+                                      const WebGLShader& aFrag,
+                                      std::string& aLog,
+                                      const StealthSamplerType aSamplerType) {
+  return StealthSamplerUnitsExceeded(
+      aWebGL.mStealthDeclared,
+      CountActiveSamplers(aVert.CompileResults()->mUniforms, aSamplerType),
+      CountActiveSamplers(aFrag.CompileResults()->mUniforms, aSamplerType),
+      aLog);
 }
 
 }  // namespace mozilla

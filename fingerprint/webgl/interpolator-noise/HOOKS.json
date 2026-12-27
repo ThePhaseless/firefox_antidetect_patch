@@ -1,0 +1,84 @@
+[
+ {
+  "file": "dom/canvas/WebGLShader.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthInterpolatorNoiseSeed.h\"  // STEALTH-HOOK(fingerprint/webgl/interpolator-noise)",
+  "test": "wrapper:tests/test_the_interpolators_of_a_shader_carry_the_seed_e2e.py::test_the_scenes_computed_from_a_varying_carry_the_noise_and_by_one_level_at_most"
+ },
+ {
+  "file": "dom/canvas/WebGLShader.cpp",
+  "function": "void WebGLShader::CompileShader() {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    const StealthInterpolatorNoiseScope stealthNoise(StealthInterpolatorNoiseSeed(*gl));  // STEALTH-HOOK(fingerprint/webgl/interpolator-noise)",
+  "test": "wrapper:tests/test_the_interpolators_of_a_shader_carry_the_seed_e2e.py::test_the_scenes_computed_from_a_varying_carry_the_noise_and_by_one_level_at_most",
+  "anchor": "Mozilla's `MOZ_ASSERT(validator);`, before `mCompileResults = validator->ValidateAndTranslate(mSource.c_str());`",
+  "why": "a scope object that must live over Mozilla's call of ValidateAndTranslate and over nothing else: a guard cannot hold state across the next statement, and a wrap-function or a wrap-expression would rewrite Mozilla's line",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51520729287"
+ },
+ {
+  "file": "dom/canvas/WebGLShader.h",
+  "function": "class WebGLShader final : public WebGLContextBoundObject {",
+  "kind": "add",
+  "form": "member",
+  "line": "  mutable std::string mStealthPageSource;  // STEALTH-HOOK(fingerprint/webgl/interpolator-noise)",
+  "test": "wrapper:tests/test_the_interpolators_of_a_shader_carry_the_seed_e2e.py::test_the_scenes_computed_from_a_varying_carry_the_noise_and_by_one_level_at_most"
+ },
+ {
+  "file": "dom/canvas/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "LOCAL_INCLUDES += [\"/third_party/angle/include\"]  # STEALTH-HOOK(fingerprint/webgl/interpolator-noise)",
+  "test": "gtest:StealthInterpolatorNoise.AVaryingIsReadAPartOfAPixelAway"
+ },
+ {
+  "file": "dom/canvas/gtest/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"TestStealthInterpolatorNoise.cpp\"]  # STEALTH-HOOK(fingerprint/webgl/interpolator-noise)",
+  "test": "gtest:StealthInterpolatorNoise.AVaryingIsReadAPartOfAPixelAway"
+ },
+ {
+  "file": "dom/canvas/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"StealthInterpolatorNoiseSeed.cpp\"]  # STEALTH-HOOK(fingerprint/webgl/interpolator-noise)",
+  "test": "wrapper:tests/test_the_interpolators_of_a_shader_carry_the_seed_e2e.py::test_the_scenes_computed_from_a_varying_carry_the_noise_and_by_one_level_at_most"
+ },
+ {
+  "file": "third_party/angle/src/compiler/translator/Compiler.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"compiler/translator/tree_ops/StealthInterpolatorNoise.h\"  // STEALTH-HOOK(fingerprint/webgl/interpolator-noise)",
+  "test": "gtest:StealthInterpolatorNoise.AVaryingIsReadAPartOfAPixelAway"
+ },
+ {
+  "file": "third_party/angle/src/compiler/translator/Compiler.cpp",
+  "function": "bool TCompiler::checkAndSimplifyAST(TIntermBlock *root,",
+  "kind": "add",
+  "form": "anchor",
+  "line": "    if (!StealthInterpolatorNoise(this, root, &mExtensionBehavior)) return false;  // STEALTH-HOOK(fingerprint/webgl/interpolator-noise)",
+  "test": "gtest:StealthInterpolatorNoise.AVaryingIsReadAPartOfAPixelAway",
+  "anchor": "Mozilla's `if (compileOptions.clampFragDepth) { ... }` block in checkAndSimplifyAST",
+  "why": "the step rewrites the validated tree `root`, after Mozilla's clamps and before the rewrites made for the output: no statement of Mozilla's there can be guarded or wrapped, the step is one more pass of the list",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51524196239",
+  "quiet_anchor_why": {
+   "kind": "only-place",
+   "why": "checkAndSimplifyAST is the one function that holds the validated tree for every output language, and the pass must run among its passes"
+  }
+ },
+ {
+  "file": "third_party/angle/translator_gn/moz.build",
+  "function": "UNIFIED_SOURCES += [",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"/third_party/angle/src/compiler/translator/tree_ops/StealthInterpolatorNoise.cpp\"]  # STEALTH-HOOK(fingerprint/webgl/interpolator-noise)",
+  "test": "gtest:StealthInterpolatorNoise.AVaryingIsReadAPartOfAPixelAway"
+ }
+]

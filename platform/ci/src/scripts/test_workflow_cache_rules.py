@@ -48,9 +48,9 @@ def main() -> int:
         ("%d legs of %d GB fit the repository's %d GB" % (LEGS, size, REPO_LIMIT_GB),
          LEGS * size <= REPO_LIMIT_GB),
         ("the cache per leg (%d GB) holds a PGO + LTO build" % size, size >= 30),
-        ("no swap and no disk cleaning in the workflow: the legs run on the node, which needs neither",
+        ("no swap and no disk cleaning in the workflow: the legs run on a machine of their own, which needs neither",
          not re.search(r"\b(swapon|mkswap|zramctl|fallocate)\b|Free disk", text)),
-        ("no step of the build job is gated to a GitHub runner (`runner.environment == 'github-hosted'`): it could never run on the node",
+        ("no step of the build job is gated to a GitHub runner (`runner.environment == 'github-hosted'`): it could never run on a leg",
          "runner.environment == 'github-hosted'" not in text),
     ]
     failures = 0

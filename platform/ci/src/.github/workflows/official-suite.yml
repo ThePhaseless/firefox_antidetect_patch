@@ -1,0 +1,409 @@
+# The upstream test suite of microsoft/playwright-python on the wrapper at wrapper_ref, driving the candidate's own browser (the asset-* archives of
+# build_run_id), judged against stock playwright on the same tests. It is the round of the wrapper's official-suite.yml with the same parts, called by
+# gate.yml: red when a part is missing, when fewer tests ran than official_suite/stock.tsv holds, on a difference that is not listed, and when an
+# `ours` part does not prove that the browser it launched is the one of the candidate (official_suite/engine_proof.py: BuildID and sha256 of
+# application.ini). The judge is read from the wrapper's main once main has one; the lists and the parts come from wrapper_ref.
+name: official-suite
+
+on:
+  workflow_call:
+    inputs:
+      build_run_id:
+        description: the run whose asset-* artifacts are the browser under test
+        type: string
+        required: true
+      seal_tag:
+        description: the tag of the local seal the wrapper's guards run under
+        type: string
+        required: true
+      wrapper_ref:
+        type: string
+        required: true
+      series_main:
+        description: the commit of main of this repository that the run reads (a run hands the three mains over together)
+        type: string
+        required: true
+      core_main:
+        description: the commit of main of the core that the run reads
+        type: string
+        required: true
+      wrapper_main:
+        description: the commit of main of oss-invisible/playwright that this run reads (the judge and the base of the lists)
+        type: string
+        required: true
+      linux_deps:
+        description: the `artifact` output of the run's linux-deps job that holds xvfb, libnss3-tools and what Firefox needs
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sides: ${{ steps.plan.outputs.sides }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { repository: oss-invisible/playwright, ref: '${{ inputs.wrapper_ref }}', fetch-depth: 1, persist-credentials: false }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.11' }
+      - name: The wrapper's main (its judge, and the base the lists are compared with)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { repository: oss-invisible/playwright, ref: '${{ inputs.wrapper_main }}', path: wrapper-main, fetch-depth: 1, persist-credentials: false }
+      - name: The sides of the round
+        id: plan
+        shell: bash
+        env:
+          BASE: ${{ inputs.wrapper_main }}
+        run: |
+          set -euo pipefail
+          [ -f official_suite/judge.py ] || { echo "::error::the wrapper_ref of this run has no official_suite/"; exit 1; }
+          [ -n "$BASE" ] || { echo "::error::this run names no commit of the wrapper's main"; exit 1; }
+          python scripts/ci_git_network.py git fetch --quiet --depth=1 origin "$BASE"
+          if [ -f wrapper-main/official_suite/judge.py ]; then cp wrapper-main/official_suite/judge.py official_suite/judge.py
+          else echo "::warning::the wrapper's main has no official_suite/judge.py: the judge of wrapper_ref gives the verdict"; fi
+          python official_suite/judge.py plan "$BASE" | tee -a "$GITHUB_OUTPUT"
+
+  part:
+    name: ${{ matrix.side }} ${{ startsWith(matrix.os, 'windows') && 'windows' || 'linux' }} part ${{ matrix.part }}
+    needs: [plan]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      SYSTEM: ${{ startsWith(matrix.os, 'windows') && 'windows' || 'linux' }}
+      LEG: ${{ startsWith(matrix.os, 'windows') && 'win-x86_64' || 'linux-x86_64' }}
+      TEMP: ${{ startsWith(matrix.os, 'windows') && 'D:\a\_temp' || '/tmp' }}
+      TMP: ${{ startsWith(matrix.os, 'windows') && 'D:\a\_temp' || '/tmp' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        side: ${{ fromJSON(needs.plan.outputs.sides) }}
+        os: [ubuntu-24.04, windows-latest]
+        # The number of parts is --parts below and in the verdict.
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { repository: oss-invisible/playwright, ref: '${{ inputs.wrapper_ref }}', fetch-depth: 1, persist-credentials: false }
+      - name: The screen of the Windows runner (as the wrapper's e2e)
+        if: env.SYSTEM == 'windows'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.11' }
+      - name: The commit of the suite
+        id: suite
+        run: echo "sha=$(tr -d '[:space:]' < official_suite/SHA)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: microsoft/playwright-python
+          ref: ${{ steps.suite.outputs.sha }}
+          path: suite
+          persist-credentials: false
+          sparse-checkout: |
+            tests
+            pyproject.toml
+            local-requirements.txt
+            requirements.txt
+          sparse-checkout-cone-mode: false
+      - name: The wheelhouse of the run's py-deps-gate job
+        id: download_1
+        timeout-minutes: 5
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: py-deps-gate-${{ env.SYSTEM }}
+          path: ${{ runner.temp }}/py-deps
+      - name: The wheelhouse of the run's py-deps-gate job (second attempt)
+        timeout-minutes: 5
+        if: success() && steps.download_1.outcome == 'failure'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: py-deps-gate-${{ env.SYSTEM }}
+          path: ${{ runner.temp }}/py-deps
+      # The product (the wheels of core_ref and wrapper_ref) and its dependencies from the wheelhouse alone; the `ours` side gets no stock
+      # playwright (official_suite/ours.py refuses it). The requirements of the downloaded suite come from the index, as in the wrapper's round.
+      - name: The client of the side
+        env:
+          SIDE: ${{ matrix.side }}
+        run: |
+          set -euo pipefail
+          H="$RUNNER_TEMP/py-deps"
+          if [ "$SIDE" = ours ]; then
+            python -m pip install --quiet --no-index --no-deps --find-links "$H" invisible_core invisible_playwright
+            python - > "$RUNNER_TEMP/product-requirements.txt" <<'PY'
+          import importlib.metadata
+          from pip._vendor.packaging.requirements import Requirement
+          for package in ("invisible_core", "invisible_playwright"):
+              for text in importlib.metadata.requires(package) or []:
+                  need = Requirement(text)
+                  if not need.name.lower().startswith("invisible") and (need.marker is None or need.marker.evaluate({"extra": ""})):
+                      print(text)
+          PY
+            python -m pip install --quiet --no-index --find-links "$H" -r "$RUNNER_TEMP/product-requirements.txt"
+          else
+            python -m pip install --quiet --no-index --find-links "$H" "playwright==1.61.0"
+          fi
+          # pip 26.3 refuses the sdist of autobahn 23.1.2 (a direct URL in an extra nobody asks for), which the suite pins: the pip of before it.
+          python -m pip install --quiet "pip==26.2"
+          python -m pip install --quiet -r suite/requirements.txt -r suite/local-requirements.txt
+      - name: The Linux packages (the run's linux-deps job)
+        id: download_2
+        timeout-minutes: 5
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
+        if: env.SYSTEM == 'linux'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.linux_deps }}
+          path: /tmp/linux-deps
+      - name: The Linux packages (the run's linux-deps job) (second attempt)
+        timeout-minutes: 5
+        if: env.SYSTEM == 'linux' && steps.download_2.outcome == 'failure'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.linux_deps }}
+          path: /tmp/linux-deps
+      - name: System deps
+        if: env.SYSTEM == 'linux'
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /tmp/linux-deps-apt/lists/partial /tmp/linux-deps-apt/parts
+          echo "deb [trusted=yes] file:/tmp/linux-deps ./" | sudo tee /tmp/linux-deps-apt/sources.list >/dev/null
+          APT="-o Dir::Etc::SourceList=/tmp/linux-deps-apt/sources.list -o Dir::Etc::SourceParts=/tmp/linux-deps-apt/parts -o Dir::State::Lists=/tmp/linux-deps-apt/lists -o Acquire::Languages=none"
+          sudo apt-get $APT update
+          sudo cp /tmp/linux-deps/*.deb /var/cache/apt/archives/
+          sudo apt-get $APT install -y --no-download --no-install-recommends $(cat /tmp/linux-deps/roots.txt)
+      - name: The security state (a fixed directory of the repository)
+        if: matrix.side == 'ours'
+        run: python scripts/ci_lab_security_state.py set --pin ci/security-state.pin.json
+      - name: The browser of the candidate
+        id: download_3
+        timeout-minutes: 5
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
+        if: matrix.side == 'ours'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: asset-${{ env.LEG }}
+          path: ${{ runner.temp }}/candidate
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ inputs.build_run_id != github.run_id && github.token || '' }}
+      - name: The browser of the candidate (second attempt)
+        timeout-minutes: 5
+        if: matrix.side == 'ours' && steps.download_3.outcome == 'failure'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: asset-${{ env.LEG }}
+          path: ${{ runner.temp }}/candidate
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ inputs.build_run_id != github.run_id && github.token || '' }}
+      - name: The candidate as the browser of the launches (INVPW_BINARY_PATH), sealed
+        if: matrix.side == 'ours'
+        env:
+          SEAL_TAG: ${{ inputs.seal_tag }}
+          INVISIBLE_CORE_AUTOFIX: "off"
+          INVISIBLE_CORE_PIN: allow
+        run: |
+          set -euo pipefail
+          set -- "$RUNNER_TEMP"/candidate/firefox-*-stealth-"$LEG".*
+          [ "$#" -eq 1 ] && [ -e "$1" ] || { echo "ERROR: expected one firefox-*-stealth-$LEG archive, found: $*"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/ff"
+          if [ "$SYSTEM" = windows ]; then
+            python -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$1" "$RUNNER_TEMP/ff"
+            FF="$(cygpath -m "$RUNNER_TEMP")/ff/firefox.exe"
+          else
+            tar xzf "$1" -C "$RUNNER_TEMP/ff"
+            FF="$RUNNER_TEMP/ff/firefox"
+          fi
+          [ -e "$FF" ] || { echo "ERROR: firefox binary not found at $FF"; exit 1; }
+          chmod +x "$FF" 2>/dev/null || true
+          python -m invisible_core seal --binary "$FF" --tag "$SEAL_TAG" -o candidate.seal.json
+          {
+            echo "INVPW_BINARY_PATH=$FF"
+            echo "INVISIBLE_SEAL_FILE=$PWD/candidate.seal.json"
+            echo "OFFICIAL_ENGINE_LOG=$PWD/out/engine.jsonl"
+            echo "INVISIBLE_CORE_AUTOFIX=off"
+            echo "INVISIBLE_CORE_PIN=allow"
+          } >> "$GITHUB_ENV"
+      - name: Playwright's own Firefox archives (the run's playwright-firefox job)
+        id: download_4
+        timeout-minutes: 5
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
+        if: matrix.side == 'stock'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: playwright-firefox-${{ env.SYSTEM }}
+          path: ${{ runner.temp }}/playwright-firefox
+      - name: Playwright's own Firefox archives (the run's playwright-firefox job) (second attempt)
+        timeout-minutes: 5
+        if: matrix.side == 'stock' && steps.download_4.outcome == 'failure'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: playwright-firefox-${{ env.SYSTEM }}
+          path: ${{ runner.temp }}/playwright-firefox
+      # Playwright's installer reads the archives (checked against the wrapper's pin by the job that fetched them) from a server of the loopback.
+      - name: The Firefox of stock
+        if: matrix.side == 'stock'
+        run: |
+          set -euo pipefail
+          PORT="$(python -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+          python -m http.server "$PORT" --bind 127.0.0.1 --directory "$RUNNER_TEMP/playwright-firefox" > "$RUNNER_TEMP/playwright-firefox-server.log" 2>&1 &
+          SERVER=$!
+          trap 'kill "$SERVER" 2>/dev/null || true' EXIT
+          PLAYWRIGHT_DOWNLOAD_HOST="http://127.0.0.1:$PORT" python -m playwright install firefox
+      - name: This part of the suite
+        timeout-minutes: 25
+        env:
+          SIDE: ${{ matrix.side }}
+          PART: ${{ matrix.part }}
+        run: |
+          RUN=(python official_suite/run.py --side "$SIDE" --part "$PART" --parts 14 --suite suite --out out)
+          if [ "$SYSTEM" = linux ]; then xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" "${RUN[@]}"; else "${RUN[@]}"; fi
+      - name: The browser this part launched
+        if: always() && matrix.side == 'ours'
+        run: |
+          [ -f out/engine.jsonl ] || { echo "no launch is recorded in this part"; exit 0; }
+          sort out/engine.jsonl | uniq -c
+      - name: The part's reports
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_1
+        if: always()
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
+        with:
+          name: r-${{ matrix.side }}-${{ env.SYSTEM }}-${{ matrix.part }}
+          path: out
+          retention-days: 7
+          if-no-files-found: warn
+      - name: The part's reports (second attempt)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && steps.upload_1.outcome == 'failure'
+        with:
+          name: r-${{ matrix.side }}-${{ env.SYSTEM }}-${{ matrix.part }}
+          path: out
+          retention-days: 7
+          if-no-files-found: warn
+          overwrite: true
+
+  verdict:
+    name: verdict
+    needs: [plan, part]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { repository: oss-invisible/playwright, ref: '${{ inputs.wrapper_ref }}', fetch-depth: 1, persist-credentials: false }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.11' }
+      - name: The wrapper's main (its judge)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { repository: oss-invisible/playwright, ref: '${{ inputs.wrapper_main }}', path: wrapper-main, fetch-depth: 1, persist-credentials: false }
+      - name: The reports of the parts
+        timeout-minutes: 5
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: r-*
+          path: reports
+      - name: The candidate's Linux archive (the identity of its browser)
+        id: download_1
+        timeout-minutes: 5
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: asset-linux-x86_64
+          path: candidate/linux
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ inputs.build_run_id != github.run_id && github.token || '' }}
+      - name: The candidate's Linux archive (second attempt)
+        timeout-minutes: 5
+        if: steps.download_1.outcome == 'failure'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: asset-linux-x86_64
+          path: candidate/linux
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ inputs.build_run_id != github.run_id && github.token || '' }}
+      - name: The candidate's Windows archive (the identity of its browser)
+        id: download_2
+        timeout-minutes: 5
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: asset-win-x86_64
+          path: candidate/windows
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ inputs.build_run_id != github.run_id && github.token || '' }}
+      - name: The candidate's Windows archive (second attempt)
+        timeout-minutes: 5
+        if: steps.download_2.outcome == 'failure'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: asset-win-x86_64
+          path: candidate/windows
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ inputs.build_run_id != github.run_id && github.token || '' }}
+      - name: The verdict
+        if: always()
+        shell: bash
+        env:
+          BASE: ${{ inputs.wrapper_main }}
+          SIDES: ${{ needs.plan.outputs.sides }}
+        run: |
+          [ -n "$SIDES" ] || { echo "::error::the plan job gave no sides"; exit 1; }
+          python scripts/ci_git_network.py git fetch --quiet --depth=1 origin "$BASE"
+          if [ -f wrapper-main/official_suite/judge.py ]; then cp wrapper-main/official_suite/judge.py official_suite/judge.py
+          else echo "::warning::the wrapper's main has no official_suite/judge.py: the judge of wrapper_ref gives the verdict"; fi
+          if [ -f wrapper-main/official_suite/engine_proof.py ]; then cp wrapper-main/official_suite/engine_proof.py official_suite/engine_proof.py
+          else echo "::warning::the wrapper's main has no official_suite/engine_proof.py: the proof of wrapper_ref is the one that checks"; fi
+          FLAGS=(--base "$BASE")
+          case "$SIDES" in *stock*) FLAGS+=(--stock) ;; esac
+          python official_suite/judge.py judge reports verdict "${FLAGS[@]}"
+      - name: The proof that the ours side ran the candidate
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -f official_suite/engine_proof.py ] || { echo "::error::the wrapper_ref of this run has no official_suite/engine_proof.py: nothing proves which browser ran"; exit 1; }
+          set -- candidate/linux/firefox-*-stealth-linux-x86_64.* candidate/windows/firefox-*-stealth-win-x86_64.*
+          [ "$#" -eq 2 ] && [ -e "$1" ] && [ -e "$2" ] || { echo "::error::expected one archive per system, found: $*"; exit 1; }
+          mkdir -p verdict
+          python official_suite/engine_proof.py check reports "$1" "$2" --parts 14 | tee verdict/engine-proof.txt
+      - name: Every part ran to its end
+        if: always()
+        shell: bash
+        env:
+          PART: ${{ needs.part.result }}
+        run: |
+          [ "$PART" = success ] || { echo "a part of the suite did not end: $PART"; exit 1; }
+      - name: The verdict
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_1
+        if: always()
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
+        with:
+          name: official-verdict
+          path: verdict
+          retention-days: 14
+      - name: The verdict (second attempt)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && steps.upload_1.outcome == 'failure'
+        with:
+          name: official-verdict
+          path: verdict
+          retention-days: 14
+          overwrite: true

@@ -47,7 +47,7 @@ inline RefPtr<FontData> StealthLoadBundledConsolas(nsCString& aTried) {
       nsCOMPtr<nsIFile> file;
       if (NS_FAILED(dir->Clone(getter_AddRefs(file))) ||
           NS_FAILED(file->Append(u"fonts"_ns)) ||
-          NS_FAILED(file->Append(u"consola7_00.ttf"_ns))) {
+          NS_FAILED(file->Append(u"consola.ttf"_ns))) {
         break;
       }
       // GetPath, not GetNativePath: GetNativePath(nsACString&) exists only where a native path is narrow (not on Windows).

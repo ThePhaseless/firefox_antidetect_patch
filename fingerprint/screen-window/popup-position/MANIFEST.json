@@ -1,34 +1,24 @@
 {
  "modified": [
-  "docshell/base/CanonicalBrowsingContext.h",
   "dom/events/test/gtest/moz.build",
   "toolkit/components/windowwatcher/moz.build",
   "toolkit/components/windowwatcher/nsWindowWatcher.cpp"
  ],
  "added": {
   "dom/events/test/gtest/TestStealthPopupSizing.cpp": "100644",
+  "gfx/thebes/StealthPopupArithmetic.cpp": "100644",
+  "gfx/thebes/StealthPopupArithmetic.h": "100644",
   "toolkit/components/windowwatcher/StealthWindowPlacement.cpp": "100644",
   "toolkit/components/windowwatcher/StealthWindowPlacement.h": "100644"
  },
  "sha256": {
-  "dom/events/test/gtest/TestStealthPopupSizing.cpp": "24bff3172e643630b4cc3424fce15a0bd36dd4ec1409539cd2a181013a19fe9e",
-  "toolkit/components/windowwatcher/StealthWindowPlacement.cpp": "b415c335a9b7b5e16eb3fbfefe62508e66e0dbc1f548c095c7dddba2652c65f2",
-  "toolkit/components/windowwatcher/StealthWindowPlacement.h": "b3702e8a0b94ee0f1b475ead39a1b2243b61c5c89a49359eaf29b1189588d7e2"
+  "dom/events/test/gtest/TestStealthPopupSizing.cpp": "dae8c8d1facefa8c9462fe372957079250a58bc66935ecc5f00e35becc3ecd54",
+  "gfx/thebes/StealthPopupArithmetic.cpp": "70133b3cef5df92a751d36be1005b312750ed6af3643c928e01f7868203e60f3",
+  "gfx/thebes/StealthPopupArithmetic.h": "bc163eb23a6fb5081823ef40614a70670f0f6c8bb59dc52b0adea498a7ebd6d4",
+  "toolkit/components/windowwatcher/StealthWindowPlacement.cpp": "0fb38151bdcc98cfd922506eb8a23896921940d8fc43df75924407f9a2c76fa6",
+  "toolkit/components/windowwatcher/StealthWindowPlacement.h": "7ae9fa816136bf46b676cb35cd0abc13cb7747a7c18976f350f31229f4b55e9e"
  },
  "inventory": [
-  {
-   "file": "docshell/base/CanonicalBrowsingContext.h",
-   "category": "spoof",
-   "feature": "popup-default-position",
-   "prefs": [],
-   "added": 3,
-   "removed": 0,
-   "hunks": 3,
-   "inline_logic_lines": 0,
-   "hookable": "already-hook",
-   "anchor": "after the members of the class (the three members follow one another)",
-   "notes": "The popup's position at birth: mStealthPopupPosition (Maybe of a device-pixel point), its accessor StealthPopupPosition() and the setter StealthSetPopupPosition (defined in StealthWindowPlacement.cpp). The position is set when the popup is created and read by the window origin."
-  },
   {
    "file": "dom/events/test/gtest/moz.build",
    "category": "other",

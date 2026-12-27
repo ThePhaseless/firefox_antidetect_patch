@@ -40,3 +40,5 @@ include("/dom/media/webrtc/third_party_build/webrtc.mozbuild")
 include("/ipc/chromium/chromium-config.mozbuild")
 
 FINAL_LIBRARY = "xul"
+
+TEST_DIRS += ["gtest"]

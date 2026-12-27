@@ -1,17 +1,17 @@
 diff --git a/dom/media/gtest/moz.build b/dom/media/gtest/moz.build
-index 4a9568d15bff22ba9a9fadbe8fbc911a8c2138a8..546c548b995a55a882f5de8afdc4f2f188eb7c21 100644
+index f32f080ffb0a866d7a02ad37a6ae83cbe2a5f4c9..3c6bacb696914982e6ed508bed1a24fd456b0a77 100644
 --- a/dom/media/gtest/moz.build
 +++ b/dom/media/gtest/moz.build
-@@ -102,6 +102,7 @@ UNIFIED_SOURCES += [
-     "YUVBufferGenerator.cpp",
- ]
- UNIFIED_SOURCES += ["TestStealthAudioNoise.cpp"]  # STEALTH-HOOK(fingerprint/audio/noise)
-+UNIFIED_SOURCES += ["TestStealthMediaDeclaration.cpp"]  # STEALTH-HOOK(fingerprint/media/decode-declaration)
+@@ -104,6 +104,7 @@ UNIFIED_SOURCES += [
+ SOURCES += ["TestStealthBundledCodecs.cpp"]  # STEALTH-HOOK(fingerprint/media/bundled-h264-aac)
+ SOURCES += ["TestStealthAudioContextValues.cpp"]  # STEALTH-HOOK(fingerprint/audio/context-values)
+ SOURCES += ["TestStealthAudioOutputLatency.cpp"]  # STEALTH-HOOK(fingerprint/audio/context-values)
++SOURCES += ["TestStealthMediaDeclaration.cpp"]  # STEALTH-HOOK(fingerprint/media/decode-declaration)
+ SOURCES += ["TestStealthSilentCubeb.cpp"]  # STEALTH-HOOK(fingerprint/audio/silent-output)
  
  if CONFIG["MOZ_WEBRTC"]:
-     LOCAL_INCLUDES += [
 diff --git a/dom/media/mediacapabilities/MediaCapabilities.cpp b/dom/media/mediacapabilities/MediaCapabilities.cpp
-index b25c2e748f7f8f02a14bfb5d476cdc52cbaf3e01..d24a135386d359ad42cbcd8e1ce11dd014fff730 100644
+index b25c2e748f7f8f02a14bfb5d476cdc52cbaf3e01..b8ffccf111461a8eed207439551143a8824a10b2 100644
 --- a/dom/media/mediacapabilities/MediaCapabilities.cpp
 +++ b/dom/media/mediacapabilities/MediaCapabilities.cpp
 @@ -39,6 +39,8 @@
@@ -31,7 +31,15 @@ index b25c2e748f7f8f02a14bfb5d476cdc52cbaf3e01..d24a135386d359ad42cbcd8e1ce11dd0
    // ratio = clip_duration / wall_time at 60fps: >1.0 means faster than
    // real-time. threads = libwebrtc thread count used during measurement. For
    // non-standard resolutions: rounds up to nearest standard bucket
-@@ -1213,6 +1216,7 @@ void MediaCapabilities::CreateNonWebRTCDecodingInfo(
+@@ -1124,6 +1127,7 @@ void MediaCapabilities::CreateNonWebRTCDecodingInfo(
+                         } else {
+                           drmInfo.mPowerEfficient = false;
+                         }
++                        StealthDeclarePowerEfficient(aConfiguration, drmInfo.mPowerEfficient);  // STEALTH-HOOK(fingerprint/media/decode-declaration)
+                         LOG("Software DRM decoder check: {} -> {}",
+                             aConfiguration, drmInfo);
+                         promise->MaybeResolve(std::move(drmInfo));
+@@ -1213,6 +1217,7 @@ void MediaCapabilities::CreateNonWebRTCDecodingInfo(
                 holder->Complete();
                 nsIGlobalObject* global = holder->GetParentObject();
                 NS_ENSURE_TRUE_VOID(global);
@@ -40,7 +48,7 @@ index b25c2e748f7f8f02a14bfb5d476cdc52cbaf3e01..d24a135386d359ad42cbcd8e1ce11dd0
                   MediaCapabilitiesDecodingInfo info;
                   info.mSupported = false;
 diff --git a/dom/media/moz.build b/dom/media/moz.build
-index af9a8c99f02dcd2ea94b067014503121a7344aca..dec9e76391a7e92852d0b9e82f4d637d04507c4f 100644
+index 253eff1c5ce5a38cbf9f3f1aae5782651f71af8d..b16f687be27375d3981dd4435f3f7bae9bb74a7c 100644
 --- a/dom/media/moz.build
 +++ b/dom/media/moz.build
 @@ -223,6 +223,7 @@ EXPORTS += [
@@ -56,9 +64,9 @@ index af9a8c99f02dcd2ea94b067014503121a7344aca..dec9e76391a7e92852d0b9e82f4d637d
      "XiphExtradata.cpp",
  ]
 +UNIFIED_SOURCES += ["StealthMediaDeclaration.cpp"]  # STEALTH-HOOK(fingerprint/media/decode-declaration)
+ SOURCES += ["StealthSilentCubeb.cpp"]  # STEALTH-HOOK(fingerprint/audio/silent-output)
  
  if CONFIG["OS_TARGET"] == "Linux":
-     UNIFIED_SOURCES += ["UnderrunHandlerLinux.cpp"]
 diff --git a/dom/media/platforms/PDMFactory.cpp b/dom/media/platforms/PDMFactory.cpp
 index a886e9fe820e8a554f2492163a268bd36b668cac..ae5ca09472f516995a2a4853519540f12effd2c3 100644
 --- a/dom/media/platforms/PDMFactory.cpp

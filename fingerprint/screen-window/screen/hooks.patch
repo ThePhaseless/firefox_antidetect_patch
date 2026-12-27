@@ -1,100 +1,73 @@
-diff --git a/toolkit/xre/nsAppRunner.cpp b/toolkit/xre/nsAppRunner.cpp
-index fcb3d7c5a3dd50682873d651315d18911f04adfe..248420960c9cc414010510636e486c9eecfba5fb 100644
---- a/toolkit/xre/nsAppRunner.cpp
-+++ b/toolkit/xre/nsAppRunner.cpp
-@@ -361,6 +361,8 @@ constinit std::unique_ptr<WaylandProxy> gWaylandProxy;
+diff --git a/gfx/thebes/SoftwareVsyncSource.cpp b/gfx/thebes/SoftwareVsyncSource.cpp
+index 4f78010cb3f229e3063fcc9a432b900a0303e875..3b4567879237298c6de10d1e605c0457304cdd5c 100644
+--- a/gfx/thebes/SoftwareVsyncSource.cpp
++++ b/gfx/thebes/SoftwareVsyncSource.cpp
+@@ -9,6 +9,7 @@
+ #include "gfxPlatform.h"
+ #include "nsThreadUtils.h"
  
- #include "StealthIcePrefs.h"  // STEALTH-HOOK(network/proxy-udp)
- #include "StealthGfxFeatureStatus.h"  // STEALTH-HOOK(platform/declaration-gate)
-+#include "mozilla/widget/StealthDeclaredScreen.h"  // STEALTH-HOOK(fingerprint/screen-window/screen)
-+
- #ifdef FUZZING
- #  include "FuzzerRunner.h"
++#include "StealthVsyncGrid.h"  // STEALTH-HOOK(fingerprint/screen-window/screen)
+ namespace mozilla::gfx {
  
-@@ -6208,6 +6210,8 @@ nsresult XREMain::XRE_mainRun() {
-     StealthLockIcePrefs();  // STEALTH-HOOK(network/proxy-udp)
-     mozilla::gfx::StealthMarkUserPrefsRead();  // STEALTH-HOOK(platform/declaration-gate)
-     mozilla::widget::StealthFireHostGLProbeIfStock();  // STEALTH-HOOK(platform/declaration-gate)
-+    mozilla::widget::StealthRefreshScreensFromDeclaration();  // STEALTH-HOOK(fingerprint/screen-window/screen)
-+
-     // Now that preferences are loaded the profile service may be able to
-     // determine the correct startup profile.
-     mProfileSvc->UpdateCurrentProfile();
-diff --git a/widget/gtk/ScreenHelperGTK.cpp b/widget/gtk/ScreenHelperGTK.cpp
-index 7139efb9eda8707054be751e5e6b92dae0d494b6..065b99b0892ccb548a1452a9819f96b1d58543a0 100644
---- a/widget/gtk/ScreenHelperGTK.cpp
-+++ b/widget/gtk/ScreenHelperGTK.cpp
-@@ -28,6 +28,8 @@
- #include "nsTArray.h"
- #include "nsWindow.h"
+ SoftwareVsyncSource::SoftwareVsyncSource(const TimeDuration& aInitialVsyncRate)
+@@ -115,6 +116,7 @@ void SoftwareVsyncSource::ScheduleNextVsync(TimeStamp aVsyncTimestamp) {
+   MOZ_ASSERT(IsInSoftwareVsyncThread());
+   TimeDuration vsyncRate = GetVsyncRate();
+   TimeStamp nextVsync = aVsyncTimestamp + vsyncRate;
++  nextVsync = StealthVsyncOnGrid(nextVsync, aVsyncTimestamp);  // STEALTH-HOOK(fingerprint/screen-window/screen)
+   TimeDuration delay = nextVsync - TimeStamp::Now();
+   if (delay.ToMilliseconds() < 0) {
+     delay = TimeDuration::FromMilliseconds(0);
+@@ -128,6 +130,7 @@ void SoftwareVsyncSource::ScheduleNextVsync(TimeStamp aVsyncTimestamp) {
+       &SoftwareVsyncSource::NotifyVsync, nextVsync, outputTime);
  
-+#include "mozilla/widget/StealthDeclaredScreen.h"  // STEALTH-HOOK(fingerprint/screen-window/screen)
-+
- struct wl_registry;
- 
- #ifdef MOZ_WAYLAND
-@@ -692,7 +694,7 @@ void ScreenGetterGtk::AddScreen(RefPtr<Screen> aScreen) {
-       "ScreenGetterGtk::AddScreen() [%p]: Set screens, serial %d HDR only %d",
-       this, mSerial, mHDRInfoOnly);
- 
--  ScreenManager::Refresh(std::move(mScreenList));
-+  ScreenManager::Refresh(StealthDeclaredScreens(std::move(mScreenList)));  // STEALTH-HOOK(fingerprint/screen-window/screen)
+   RefPtr<Runnable> addrefedTask = mCurrentVsyncTask;
++  delay = StealthWholeMillisecondDelay(delay);  // STEALTH-HOOK(fingerprint/screen-window/screen)
+   mVsyncThread->message_loop()->PostDelayedTask(addrefedTask.forget(),
+                                                 delay.ToMilliseconds());
  }
- 
- ScreenGetterGtk::ScreenGetterGtk(int aSerial, bool aHDRInfoOnly)
-@@ -845,7 +847,7 @@ ScreenHelperGTK::ScreenHelperGTK() {
-     screenList.AppendElement(
-         MakeScreenGtk(i, /* aIsHDR */ false, 80.0f, 80.0f));
-   }
--  ScreenManager::Refresh(std::move(screenList));
-+  ScreenManager::Refresh(StealthDeclaredScreens(std::move(screenList)));  // STEALTH-HOOK(fingerprint/screen-window/screen)
- 
+diff --git a/widget/ScreenManager.cpp b/widget/ScreenManager.cpp
+index 5d7c034fe533d3177779e55f78e01541af706b01..d36214b1d6638f4f4969972e514624354e15e989 100644
+--- a/widget/ScreenManager.cpp
++++ b/widget/ScreenManager.cpp
+@@ -12,6 +12,7 @@
  #ifdef MOZ_WAYLAND
-   if (GdkIsWaylandDisplay() && WaylandDisplayGet()->IsHDREnabled()) {
+ #  include "mozilla/WidgetUtilsGtk.h"
+ #endif /* MOZ_WAYLAND */
++#include "mozilla/widget/StealthDeclaredScreen.h"  // STEALTH-HOOK(fingerprint/screen-window/screen)
+ 
+ static mozilla::LazyLogModule sScreenLog("WidgetScreen");
+ 
+@@ -49,6 +50,7 @@ void ScreenManager::Refresh(nsTArray<RefPtr<Screen>>&& aScreens) {
+     // GetSingleton returns invalid data since it is freed.
+     return;
+   }
++  aScreens = StealthDeclaredScreens(std::move(aScreens));  // STEALTH-HOOK(fingerprint/screen-window/screen)
+   MOZ_LOG(sScreenLog, LogLevel::Debug, ("Refresh screens"));
+   GetSingleton().RefreshInternal(std::move(aScreens));
+ }
 diff --git a/widget/moz.build b/widget/moz.build
-index c069b4f161f5b11e3b0fe3265d3c86bfe5fcb80e..942beb5adf1f1a08a8911b4b68e0c393cd2fa07a 100644
+index 41d6fba602e3ffe8a5e0c253c7a5bbe28efb76c0..a752b7cf205f1be053515fc4d9249b93206b51da 100644
 --- a/widget/moz.build
 +++ b/widget/moz.build
-@@ -323,6 +323,8 @@ SOURCES += [
- UNIFIED_SOURCES += ["StealthFullscreen.cpp"]  # STEALTH-HOOK(fingerprint/screen-window/geometry)
- EXPORTS.mozilla.widget += ["StealthDeclaredFrame.h"]  # STEALTH-HOOK(fingerprint/screen-window/geometry)
- SOURCES += ["StealthDeclaredFrame.cpp"]  # STEALTH-HOOK(fingerprint/screen-window/geometry)
+@@ -321,6 +321,8 @@ SOURCES += [
+     "ScreenManager.cpp",
+ ]
+ include("StealthWindowGeometry.mozbuild")  # STEALTH-HOOK(fingerprint/screen-window/geometry)
 +EXPORTS.mozilla.widget += ["StealthDeclaredScreen.h"]  # STEALTH-HOOK(fingerprint/screen-window/screen)
 +SOURCES += ["StealthDeclaredScreen.cpp"]  # STEALTH-HOOK(fingerprint/screen-window/screen)
  
  EXPORTS.ipc = [
      "nsGUIEventIPC.h",
 diff --git a/widget/tests/gtest/moz.build b/widget/tests/gtest/moz.build
-index 0cd29074d7c42a0e9a3202ab790e290159d9b49d..584c64511a8d44b06e0bab1fd6ec03c8e55fe5b5 100644
+index f1f1485274e88c8b6d6d4ff3053798c7c49837db..3573466b7b0f58fd42f1b9bbd97430a72c99225a 100644
 --- a/widget/tests/gtest/moz.build
 +++ b/widget/tests/gtest/moz.build
-@@ -11,6 +11,7 @@ UNIFIED_SOURCES = [
-     "TestWidgetTouchEventCtors.cpp",
- ]
- UNIFIED_SOURCES += ["TestStealthFullscreen.cpp"]  # STEALTH-HOOK(fingerprint/screen-window/geometry)
-+UNIFIED_SOURCES += ["TestStealthDeclaredScreen.cpp"]  # STEALTH-HOOK(fingerprint/screen-window/screen)
- UNIFIED_SOURCES += ["TestStealthClientToWindowMargin.cpp"]  # STEALTH-HOOK(fingerprint/screen-window/geometry)
+@@ -39,6 +39,7 @@ FINAL_LIBRARY = "xul-gtest"
  
- if CONFIG["MOZ_WIDGET_TOOLKIT"] == "cocoa":
-diff --git a/widget/windows/ScreenHelperWin.cpp b/widget/windows/ScreenHelperWin.cpp
-index 26fa2d07f2f1ae5ea973df6d2412d3611590e226..e9c27a29bb229c6b9180662b432656bce8114301 100644
---- a/widget/windows/ScreenHelperWin.cpp
-+++ b/widget/windows/ScreenHelperWin.cpp
-@@ -13,6 +13,8 @@
- #include "mozilla/gfx/DisplayConfigWindows.h"
- #include "nsTArray.h"
+ include("/ipc/chromium/chromium-config.mozbuild")
+ include("StealthWindowGeometryGtests.mozbuild")  # STEALTH-HOOK(fingerprint/screen-window/geometry)
++include("StealthScreenGtests.mozbuild")  # STEALTH-HOOK(fingerprint/screen-window/screen)
  
-+#include "mozilla/widget/StealthDeclaredScreen.h"  // STEALTH-HOOK(fingerprint/screen-window/screen)
-+
- static mozilla::LazyLogModule sScreenLog("WidgetScreen");
- 
- namespace mozilla {
-@@ -203,7 +205,7 @@ void ScreenHelperWin::RefreshScreens() {
-   if (!result) {
-     NS_WARNING("Unable to EnumDisplayMonitors");
-   }
--  ScreenManager::Refresh(std::move(cmParam.screens));
-+  ScreenManager::Refresh(StealthDeclaredScreens(std::move(cmParam.screens)));  // STEALTH-HOOK(fingerprint/screen-window/screen)
- }
- 
- }  // namespace widget
+ LOCAL_INCLUDES += [
+     "/widget",

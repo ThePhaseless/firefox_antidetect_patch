@@ -106,4 +106,39 @@ LayoutDeviceIntRect StealthDeclaredClientBounds(
                               StealthDeclaredClientMargin(aWidget)));
 }
 
+#ifndef MOZ_WIDGET_GTK
+LayoutDeviceIntPoint StealthRealWindowOrigin(
+    nsIWidget* aWidget, const LayoutDeviceIntPoint& aDeclared, bool aPopup) {
+  return aDeclared;
+}
+#endif
+
+void StealthClampConstraintsToDeclaredMinimum(nsIWidget* aWidget,
+                                              SizeConstraints& aConstraints) {
+  const Maybe<gfx::StealthWindowFrame> frame = gfx::StealthDeclaredWindowFrame();
+  if (!frame || !StealthHasDeclaredFrame(aWidget)) {
+    return;
+  }
+  const double scale = aWidget->GetDesktopToDeviceScale().scale;
+  aConstraints.mMinSize.width =
+      std::max(aConstraints.mMinSize.width,
+               NSToIntRound(frame->mMinTrackWidth / scale));
+  aConstraints.mMinSize.height =
+      std::max(aConstraints.mMinSize.height,
+               NSToIntRound(frame->mMinTrackHeight / scale));
+}
+
+void StealthClampToDeclaredClientMinimum(nsIWidget* aWidget, int32_t* aWidth,
+                                         int32_t* aHeight) {
+  const Maybe<gfx::StealthWindowFrame> frame = gfx::StealthDeclaredWindowFrame();
+  if (!frame || !StealthHasDeclaredFrame(aWidget)) {
+    return;
+  }
+  const LayoutDeviceIntSize client = StealthDeclaredClientSize(
+      aWidget, LayoutDeviceIntSize(frame->mMinTrackWidth,
+                                   frame->mMinTrackHeight));
+  *aWidth = std::max(*aWidth, client.width);
+  *aHeight = std::max(*aHeight, client.height);
+}
+
 }  // namespace mozilla::widget

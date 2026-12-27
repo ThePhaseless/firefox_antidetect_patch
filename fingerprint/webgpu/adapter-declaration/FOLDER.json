@@ -1,3 +1,8 @@
 {
- "relation": "product"
+ "relation": "product",
+ "on": [
+  "pref:zoom.stealth.webgpu.adapter",
+  "pref:zoom.stealth.webgpu.features",
+  "pref:zoom.stealth.webgpu.limits"
+ ]
 }

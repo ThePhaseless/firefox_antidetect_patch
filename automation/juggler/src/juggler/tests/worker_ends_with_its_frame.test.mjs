@@ -42,6 +42,7 @@ function pageHandler() {
   const events = [];
   const disposed = [];
   const handler = Object.create(PageHandler.prototype);
+  handler._repliesHeld = new Set();
   handler._workersNotToldYet = new Map();
   handler._restoreBeingSaid = false;
   handler._session = { emitEvent: (name, payload) => events.push([name, JSON.parse(JSON.stringify(payload))]) };
@@ -51,7 +52,6 @@ function pageHandler() {
   handler._parentOfFrame = new Map();
   handler._frameNavigations = { forget() {} };
   handler._heldBackFrames = new Map();
-  handler._eventsAfterName = new Map();
   handler._frameEventsBeforeFrame = new Map();
   handler._contextFrame = new Map();
   handler._contextsOfFrame = new Map();

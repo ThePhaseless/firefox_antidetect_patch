@@ -13,16 +13,14 @@
   "js/xpconnect/src/StealthSandbox.h": "100644",
   "js/xpconnect/tests/unit/test_stealth_hybrid_xrays_options.js": "100644",
   "js/xpconnect/wrappers/StealthHybridXray.cpp": "100644",
-  "js/xpconnect/wrappers/StealthHybridXray.h": "100644",
-  "juggler/tests/caller_object_decision_is_written_before_its_branch_reads_it.test.mjs": "100644"
+  "js/xpconnect/wrappers/StealthHybridXray.h": "100644"
  },
  "sha256": {
-  "dom/base/test/gtest/TestStealthCallerObject.cpp": "3f52682a35e0dd61823da99cbaabaa19997fc06c22551ee8f66be5ff7028b2ad",
+  "dom/base/test/gtest/TestStealthCallerObject.cpp": "8fa5604daf1fb43fe770b52cb04f3310bb98d0ed56688a1cdf6515c6f5774880",
   "js/xpconnect/src/StealthSandbox.h": "26b462a5880036d262e99fd4cf72a64e0762808255fffcf3dd79f3c78a04311a",
   "js/xpconnect/tests/unit/test_stealth_hybrid_xrays_options.js": "e4983bf5bd588f4475b1a3d5af520d3f7c30c020d692087e793da701f6d8d7f4",
-  "js/xpconnect/wrappers/StealthHybridXray.cpp": "3c04112ec72a51d5d14188873cbef36c1cf62f16ba033d2810e98721fca1a289",
-  "js/xpconnect/wrappers/StealthHybridXray.h": "860953468b7ce4081038a69d36f01ed3c2d895460db76883e5df253fd516542a",
-  "juggler/tests/caller_object_decision_is_written_before_its_branch_reads_it.test.mjs": "4978ccb1ffb3839c69703cf6fd4b90f6c041d471a125f7de726a07bea4fd16cd"
+  "js/xpconnect/wrappers/StealthHybridXray.cpp": "ff6b5332755c4074949f47ea49c61da3368d1388835c5f0bd91e290ac30422dd",
+  "js/xpconnect/wrappers/StealthHybridXray.h": "27a18f34f163fe2f5fe9d0f8134b819bea8f473d803e9a69d0fe0e0cb991d22b"
  },
  "inventory": [
   {
@@ -43,9 +41,9 @@
    "category": "juggler",
    "feature": "hybrid-xrays",
    "prefs": [],
-   "added": 7,
+   "added": 6,
    "removed": 2,
-   "hunks": 6,
+   "hunks": 5,
    "inline_logic_lines": 0,
    "hookable": "movable",
    "anchor": "SandboxProxyHandler::getPropertyDescriptorImpl; xpc::CreateSandboxObject; SandboxOptions::Parse",
@@ -62,9 +60,9 @@
    "category": "juggler",
    "feature": "hybrid-xrays",
    "prefs": [],
-   "added": 5,
+   "added": 3,
    "removed": 0,
-   "hunks": 3,
+   "hunks": 2,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "SandboxOptions::SandboxOptions (constructor); class SandboxOptions (member); CompartmentPrivate::CanShareCompartmentWith; class CompartmentPrivate (member)",
@@ -97,7 +95,7 @@
    "feature": "hybrid-xrays",
    "prefs": [],
    "added": 9,
-   "removed": 6,
+   "removed": 5,
    "hunks": 7,
    "inline_logic_lines": 0,
    "hookable": "hard",

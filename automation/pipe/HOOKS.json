@@ -23,7 +23,7 @@
   "kind": "add",
   "form": "registration",
   "line": "#include \"StealthPipeStdio.h\"  // STEALTH-HOOK(automation/pipe)",
-  "test": "wrapper:tests/test_first_launch_from_a_new_path.py::test_the_first_launch_from_a_new_path_works"
+  "test": "wrapper:tests/test_a_launch_without_a_session_gets_one_e2e.py::test_the_stock_playwright_driver_reaches_the_engine_through_its_two_descriptors"
  },
  {
   "file": "toolkit/xre/nsWindowsWMain.cpp",
@@ -31,8 +31,8 @@
   "kind": "add",
   "form": "anchor",
   "line": "  StealthJugglerPipeStdio(argc, argv);  // STEALTH-HOOK(automation/pipe)",
-  "test": "wrapper:tests/test_first_launch_from_a_new_path.py::test_the_first_launch_from_a_new_path_works",
+  "test": "wrapper:tests/test_a_launch_without_a_session_gets_one_e2e.py::test_the_stock_playwright_driver_reaches_the_engine_through_its_two_descriptors",
   "anchor": "SetDllDirectoryW(L\"\");",
-  "why": "design row moved (notice to the head of wmain, G10): left where it is today, as the brief asks for moved rows"
+  "why": "design row moved (notice to the head of wmain, G10): left where it is today; the publishing serves a client that passes descriptors 3 and 4 and no PW_PIPE_*"
  }
 ]

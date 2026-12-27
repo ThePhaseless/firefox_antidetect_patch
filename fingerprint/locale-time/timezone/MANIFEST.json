@@ -9,14 +9,12 @@
   "js/xpconnect/src/nsXPConnect.cpp"
  ],
  "added": {
-  "dom/base/test/gtest/TestStealthTimezone.cpp": "100644",
-  "dom/xslt/xslt/StealthExsltTime.h": "100644",
-  "juggler/tests/exslt_time_finds_the_source_document_as_the_file_does.test.mjs": "100644"
+  "dom/base/test/gtest/TestStealthContainerTimezone.cpp": "100644",
+  "dom/base/test/gtest/TestStealthTimezone.cpp": "100644"
  },
  "sha256": {
-  "dom/base/test/gtest/TestStealthTimezone.cpp": "284b71986500f0929ea1f676cb8e2c1136eb9b2780ed782cddfdfc79cb211572",
-  "dom/xslt/xslt/StealthExsltTime.h": "397ccc58622d89029ac3754e46f9c0dda8f4f8685346cb83fceb2c7fafb899b9",
-  "juggler/tests/exslt_time_finds_the_source_document_as_the_file_does.test.mjs": "9df852fa818891ad4e671120b380504a291c12d1f8244a407e9ea78c4cf92775"
+  "dom/base/test/gtest/TestStealthContainerTimezone.cpp": "20e1eb42b42703add86dfb55cec54d0bf90eaad92ba6f7fab020b98fdf9b78d8",
+  "dom/base/test/gtest/TestStealthTimezone.cpp": "284b71986500f0929ea1f676cb8e2c1136eb9b2780ed782cddfdfc79cb211572"
  },
  "inventory": [
   {
@@ -27,9 +25,9 @@
     "juggler.timezone.override",
     "juggler.locale.override"
    ],
-   "added": 6,
+   "added": 7,
    "removed": 3,
-   "hunks": 5,
+   "hunks": 6,
    "inline_logic_lines": 0,
    "hookable": "movable",
    "anchor": "BrowsingContext::Attach; BrowsingContext::DidSet(FieldIndex<IDX_LanguageOverride>); BrowsingContext::DidSet(FieldIndex<IDX_TimezoneOverride>)",
@@ -82,7 +80,7 @@
    "category": "build",
    "feature": "timezone-locale-override",
    "prefs": [],
-   "added": 1,
+   "added": 2,
    "removed": 0,
    "hunks": 1,
    "inline_logic_lines": 0,
@@ -97,7 +95,7 @@
    "prefs": [],
    "added": 4,
    "removed": 1,
-   "hunks": 2,
+   "hunks": 3,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "txEXSLTFunctionCall::evaluate (date:date-time branch)",

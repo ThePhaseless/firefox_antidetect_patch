@@ -1,0 +1,84 @@
+diff --git a/widget/gtk/moz.build b/widget/gtk/moz.build
+index e4be8ea072892ced0d3d6191f2ce122929e3b335..2d273c34a7a0480bf47e732b4ec3a28776841d92 100644
+--- a/widget/gtk/moz.build
++++ b/widget/gtk/moz.build
+@@ -117,6 +117,8 @@ SOURCES += [
+     "nsNativeThemeGTK.cpp",  # conflicts with X11 headers
+     "nsWindow.cpp",  # conflicts with X11 headers
+ ]
++SOURCES += ["StealthHtmlClipboard.cpp"]  # STEALTH-HOOK(fingerprint/js-surface/clipboard-html)
++EXPORTS.mozilla.widget += ["StealthHtmlClipboard.h"]  # STEALTH-HOOK(fingerprint/js-surface/clipboard-html)
+ 
+ if CONFIG["MOZ_WAYLAND"]:
+     UNIFIED_SOURCES += [
+diff --git a/widget/gtk/nsClipboard.cpp b/widget/gtk/nsClipboard.cpp
+index be98f12e02250b68f914793515e6bb61c9a0b1fc..048f37031de237e2ef55725ef6cc24ff4cb9c6fc 100644
+--- a/widget/gtk/nsClipboard.cpp
++++ b/widget/gtk/nsClipboard.cpp
+@@ -44,6 +44,7 @@
+ #if defined(MOZ_X11)
+ #  include <gtk/gtkx.h>
+ #endif
++#include "mozilla/widget/StealthHtmlClipboard.h"  // STEALTH-HOOK(fingerprint/js-surface/clipboard-html)
+ 
+ using namespace mozilla;
+ using namespace mozilla::widget;
+@@ -504,6 +505,7 @@ mozilla::Result<nsCOMPtr<nsISupports>, nsresult>
+ nsClipboard::GetNativeClipboardData(const nsACString& aFlavor,
+                                     ClipboardType aWhichClipboard,
+                                     uint64_t aThreshold) {
++  if (nsCOMPtr<nsISupports> rv; mozilla::widget::StealthReadNativeHTML(mContext.get(), aFlavor, aWhichClipboard, &rv)) return rv;  // STEALTH-HOOK(fingerprint/js-surface/clipboard-html)
+   MOZ_DIAGNOSTIC_ASSERT(
+       nsIClipboard::IsClipboardTypeSupported(aWhichClipboard));
+   MOZ_DIAGNOSTIC_ASSERT(IsValidFlavor(aFlavor));
+@@ -1068,6 +1070,7 @@ void nsClipboard::ClearTransferable(int32_t aWhichClipboard) {
+ }
+ 
+ static bool FlavorMatchesTarget(const nsACString& aFlavor, GdkAtom aTarget) {
++  if (mozilla::widget::StealthTargetGivesNativeHTML(aFlavor, aTarget)) return true;  // STEALTH-HOOK(fingerprint/js-surface/clipboard-html)
+   GUniquePtr<gchar> atom_name(gdk_atom_name(aTarget));
+   if (!atom_name) {
+     return false;
+@@ -1518,7 +1521,7 @@ void nsClipboard::SelectionGetEvent(GtkClipboard* aClipboard,
+     nsAutoCString html;
+     // Add the prefix so the encoding is correctly detected.
+     html.AppendLiteral(kHTMLMarkupPrefix);
+-    AppendUTF16toUTF8(ucs2string, html);
++    AppendUTF16toUTF8(mozilla::widget::StealthWrappedHTMLFragment(ucs2string), html);  // STEALTH-HOOK(fingerprint/js-surface/clipboard-html)
+ 
+     MOZ_CLIPBOARD_LOG("  Setting %zd bytes of %s data\n", html.Length(),
+                       GUniquePtr<gchar>(gdk_atom_name(selectionTarget)).get());
+diff --git a/widget/gtk/nsGtkHtmlUtils.cpp b/widget/gtk/nsGtkHtmlUtils.cpp
+index 8776c5767a844e1560c83fa18a1ebb48b152f020..6776d950958bad79411856e05d4d3cc6bec4e5b8 100644
+--- a/widget/gtk/nsGtkHtmlUtils.cpp
++++ b/widget/gtk/nsGtkHtmlUtils.cpp
+@@ -8,6 +8,8 @@
+ #include "mozilla/Logging.h"
+ #include "nsReadableUtils.h"
+ 
++#include "mozilla/widget/StealthHtmlClipboard.h"  // STEALTH-HOOK(fingerprint/js-surface/clipboard-html)
++
+ using namespace mozilla;
+ 
+ static mozilla::LazyLogModule sGtkHtmlLog("GtkHtmlUtils");
+@@ -105,7 +107,7 @@ bool DecodeHTMLData(Span<const char> aData, nsString& aOutDecoded) {
+   if (NS_FAILED(rv)) {
+     GTK_HTML_LOG("DecodeHTMLData: decoding failed");
+   }
+-  return NS_SUCCEEDED(rv);
++  return mozilla::widget::StealthCFHTMLLineBreaks(aOutDecoded, NS_SUCCEEDED(rv));  // STEALTH-HOOK(fingerprint/js-surface/clipboard-html)
+ }
+ 
+ }  // namespace mozilla::widget
+diff --git a/widget/tests/gtest/moz.build b/widget/tests/gtest/moz.build
+index 6df00b19b64a0a066b05e4abd8e65551a71688f6..cbfa3f4470954b72203283c7cddf6299dfb33f25 100644
+--- a/widget/tests/gtest/moz.build
++++ b/widget/tests/gtest/moz.build
+@@ -33,6 +33,7 @@ if CONFIG["MOZ_WIDGET_TOOLKIT"] == "gtk":
+         "TestDMABufSurface.cpp",
+         "TestGtkDragDrop.cpp",
+     ]
++    UNIFIED_SOURCES += ["TestStealthHtmlClipboard.cpp"]  # STEALTH-HOOK(fingerprint/js-surface/clipboard-html)
+ 
+ FINAL_LIBRARY = "xul-gtest"
+ 

@@ -98,6 +98,8 @@ def platform(leg: Leg, plan: Plan) -> Layer:
         lines.append("ac_add_options --target=%s" % leg.target)
     if leg.host:
         lines.append("ac_add_options --host=%s" % leg.host)
+    if leg.family == "linux":
+        lines.append("export MOZ_STDCXX_COMPAT=1")
     if leg.family == "win":
         lines.append("ac_add_options --with-redist")
     return Layer("platform", (
@@ -106,7 +108,10 @@ def platform(leg: Leg, plan: Plan) -> Layer:
         "beside the binaries as the retail does (B306): without --with-redist a "
         "clean Windows could not start the browser. No "
         "--disable-default-browser-agent: the retail builds the agent, and adding "
-        "it back here removed its page-readable image (B157)."), lines)
+        "it back here removed its page-readable image (B157). Linux sets "
+        "MOZ_STDCXX_COMPAT=1 as the retail's build does (build/unix/mozconfig.stdcxx): "
+        "without it the libraries ask for a libstdc++ newer than the oldest "
+        "distributions have, where the retail starts (scripts/library_parity.py)."), lines)
 
 
 # Measured on the node, cold linux-x86_64 at -j31 (03/11): anon peak 21.1 GB, 0.68 a job.

@@ -10,6 +10,7 @@ line, the environment and the profile the shell is given, which the fake binary 
 """
 from __future__ import annotations
 
+import ast
 import contextlib
 import hashlib
 import io
@@ -18,12 +19,14 @@ import os
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
+import git_network  # noqa: E402
 import known_defects  # noqa: E402
 import test_known_defects as kdt  # noqa: E402
 import xpcshell_run as x  # noqa: E402
@@ -64,7 +67,7 @@ need(os.path.normcase(os.path.normpath(os.path.dirname(evals.get("_TEST_FILE", [
 cap = os.environ.get("FAKE_CAPTURE")
 if cap:
     with open(cap, "w", encoding="utf-8") as h:
-        json.dump({"args": args, "evals": evals, "prefs": open(prefs, encoding="utf-8").read() if os.path.isfile(prefs) else "",
+        json.dump({"args": args, "evals": evals, "cwd_files": sorted(os.listdir(os.getcwd())), "prefs": open(prefs, encoding="utf-8").read() if os.path.isfile(prefs) else "",
                    "env": {k: os.environ.get(k) for k in ("MOZ_DISABLE_NONLOCAL_CONNECTIONS", "MOZ_DISABLE_CONTENT_SANDBOX", "XPCSHELL_TEST_PROFILE_DIR", "EXTRA_FROM_MANIFEST")},
                    "problems": problems}, h)
 if problems:
@@ -566,6 +569,13 @@ def cases() -> list:
         add("collect_crash_evidence: a minidump alone is a crash whatever the exit code, found in a subfolder, an unreadable .extra is reported and not raised; no dump and exit 0 is no crash",
             got is not None and got["dumps"] == ["x.dmp"] and "unreadable" in got["extras"][0]["error"] and x.collect_crash_evidence(Path(tmp_name) / "none", 0, target) is None)
 
+    def refused(name):
+        try:
+            x.support_files({"support-files": [name]})
+        except ValueError:
+            return True
+        return False
+
     # the manifest
     entry = x.manifest_entry(TOML, "test_declared.js")
     other = x.manifest_entry(TOML, "test_not_in_the_manifest.js")
@@ -577,11 +587,13 @@ def cases() -> list:
     declared = x.load_list(x.LIST)
     lock = x.load_lock(x.LOCK)
     folders = {Path(f).parent.as_posix() for f in declared["files"]}
-    add("the declared list has our seven xpcshell tests of the line and the minimum is their thirteen tasks (the launch counter's four, the branding chrome registry's three, the api keys' two and its observer's one, the hash completer's one, the hybrid xrays option's run_test, and the generate mode's one)",
-        len(declared["files"]) == 7 and declared["min_tests"] == 13 and all(Path(f).name.startswith("test_stealth_") for f in declared["files"]))
+    add("the declared list has our ten xpcshell tests of the line and the minimum is their nineteen tasks (the launch counter's four, the branding chrome registry's three, the api keys' two and its observer's one, the hash completer's one, the hybrid xrays option's run_test, the generate mode's one, the speculative connection's one, and the timings behind a tunnel of the session's four, and the system proxy's one)",
+        len(declared["files"]) == 10 and declared["min_tests"] == 19 and all(Path(f).name.startswith("test_stealth_") for f in declared["files"]))
     # every xpcshell test that a HOOKS.json names (`"test": "xpcshell:<path>#<test>"`, read by tools/hook_tests_judge.py of main) has its file in the list
     hook_tests = ["chrome/test/unit/test_stealth_branding_chrome_registry.js#test_chrome_registry_serves_the_declared_branding_jar",
                   "js/xpconnect/tests/unit/test_stealth_hybrid_xrays_options.js#run_test",
+                  "netwerk/test/unit/test_stealth_system_proxy_is_off.js#test_the_default_reads_no_system_proxy_settings",
+                  "netwerk/test/unit/test_stealth_speculative_connect_dns_strategy.js#test_a_context_on_the_list_asks_the_dns_for_its_origin_and_one_outside_it_does_not",
                   "toolkit/components/urlformatter/tests/unit/test_stealth_apikeys.js#test_declared_keys",
                   "toolkit/components/urlformatter/tests/unit/test_stealth_apikeys_observer.js#test_declaration_after_init_enables_the_provider"]
     add("every xpcshell test a hook names is in the declared list (a file the leg does not run leaves the judge with no case, which is red)",
@@ -593,6 +605,8 @@ def cases() -> list:
     add("the lock has the head file and the manifest of js/xpconnect/tests/unit (the hybrid xrays test is listed there by Mozilla's manifest, which has no section of ours), and the urlformatter's head file but not its manifest (our xpcshell-stealth.toml lists both tests there)",
         "js/xpconnect/tests/unit/head.js" in lock["files"] and "js/xpconnect/tests/unit/xpcshell.toml" in lock["files"]
         and "toolkit/components/urlformatter/tests/unit/head_urlformatter.js" in lock["files"] and "toolkit/components/urlformatter/tests/unit/xpcshell.toml" not in lock["files"])
+    add("the lock has the head file and the support file that our xpcshell-stealth.toml names for the timings behind a tunnel (head_channels.js and client-cert.p12 of netwerk/test/unit, Mozilla's, locked with their sha256)",
+        "netwerk/test/unit/head_channels.js" in lock["files"] and "netwerk/test/unit/client-cert.p12" in lock["files"])
     add("the lock holds blobs of one tag only, no moz.build and no folder", not any(p_.endswith("moz.build") or p_.endswith("/tests") for p_ in lock["files"]))
     raw = x.LOCK.read_bytes() + x.LIST.read_bytes() + (HERE / "xpcshell_run.py").read_bytes()
     add("LF only in the script, the list and the lock", b"\r" not in raw)
@@ -635,6 +649,34 @@ def cases() -> list:
         with contextlib.redirect_stdout(io.StringIO()):
             code = x.fetch(t.series, t.lock, Path(tmp.name) / "fetched3", opener=down, sleep=lambda s: None)
         add("fetch: a file that cannot be read after the retries is red, not a traceback", code == 1)
+
+        # A server that refuses for half a minute (503 Backend.max_conn) does not make a candidate red: the waits are those of git_network.
+        nfiles = len(json.loads(t.lock.read_text(encoding="utf-8"))["files"])
+        tries, slept = {}, []
+
+        def busy(request, timeout=None):
+            tries[request.full_url] = tries.get(request.full_url, 0) + 1
+            if tries[request.full_url] <= len(git_network.WAITS_S):
+                raise urllib.error.HTTPError(request.full_url, 503, "Backend.max_conn reached", {}, None)
+            return serve(request)
+
+        into4 = Path(tmp.name) / "fetched4"
+        with contextlib.redirect_stdout(io.StringIO()) as busy_out:
+            code = x.fetch(t.series, t.lock, into4, opener=busy, sleep=slept.append)
+        add("fetch: a server that answers 503 four times and then serves gives the locked files and exit 0",
+            code == 0 and all((into4 / r).read_bytes() == (t.support / r).read_bytes() for r in json.loads(t.lock.read_text(encoding="utf-8"))["files"]))
+        add("fetch: between the tries it waits what git_network waits, and says each new try with the error",
+            sorted(slept) == sorted(git_network.WAITS_S * nfiles) and busy_out.getvalue().count("HTTP Error 503") == len(slept) and "try 1 of 5: again in" in busy_out.getvalue())
+
+        lost, naps = [], []
+
+        def absent(request, timeout=None):
+            lost.append(request.full_url)
+            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
+
+        with contextlib.redirect_stdout(io.StringIO()) as lost_out:
+            code = x.fetch(t.series, t.lock, Path(tmp.name) / "fetched5", opener=absent, sleep=naps.append)
+        add("fetch: a 404 is red at once, with one request for each file and no wait", code == 1 and len(lost) == nfiles == len(set(lost)) and not naps and "404" in lost_out.getvalue())
 
     # --- the list is the set: our xpcshell tests that the series holds against the declared list
     def series_with(paths):
@@ -778,7 +820,7 @@ def cases() -> list:
         seen = json.loads(cap.read_text(encoding="utf-8"))
         add("layout Mozilla: the test is listed by the folder's xpcshell.toml of the tag; its head file comes from the support folder, its prefs and environment from that manifest",
             code == 0 and [Path(h).name for h in seen["evals"]["_HEAD_FILES"]] == ["head_x.js"] and 'user_pref("demo.number", 3);' in seen["prefs"]
-            and seen["env"]["EXTRA_FROM_MANIFEST"] == "yes" and x.our_manifest_entry(t.series / "grp/fold/src/dir/unit/test_declared.js", "test_declared.js") is None)
+            and seen["env"]["EXTRA_FROM_MANIFEST"] == "yes" and x.our_manifest_entry(t.series, "dir/unit/test_declared.js") is None)
 
     tmp, t = tree({"test_declared.js": PASSING}, minimum=2)
     with tmp:
@@ -796,7 +838,7 @@ def cases() -> list:
             [Path(h).name for h in seen["evals"]["_HEAD_FILES"]] == ["head_ours.js", "head_x.js"] and seen["problems"] == [])
         add("layout ours: discovery finds the test (it is in a unit folder and beside a manifest of ours), and the list that has it is the set",
             x.discover(t.series) == ["dir/unit/test_declared.js"] and x.check_list(t.series, ["dir/unit/test_declared.js"]) == []
-            and x.our_manifest_entry(unit / "test_declared.js", "test_declared.js")["prefs"] == ["ours.number=7"])
+            and x.our_manifest_entry(t.series, "dir/unit/test_declared.js")["prefs"] == ["ours.number=7"])
 
     # a test in a folder that is not named unit/xpcshell is found by the manifest of ours beside it, in both layouts it must be in the list
     tmp, base = series_with([S + "w/tests/test_odd_name.js", S + "w/tests/xpcshell-stealth.toml", S + "x/tests/test_odd_name2.js"])
@@ -812,6 +854,60 @@ def cases() -> list:
         add("layout ours: a head file that is neither beside the test nor in the support folder is the file's red, said by name",
             code == 1 and any("head_missing.js" in e for e in result["files"][0]["errors"]))
 
+    # the support-files of a manifest of ours (xpcshell-stealth.toml: client-cert.p12 for the TLS server of the timings test): Mozilla's are locked and fetched like the
+    # head files and staged beside the test, where do_get_file reads them; ours (beside the test in the series) are staged from the series and not locked
+    SUPPORT_TOML = '[DEFAULT]\nhead = "head_x.js"\n\n["test_declared.js"]\nsupport-files = ["data.bin", "ours.dat"]\n'
+    tmp, t = tree({"test_declared.js": PASSING}, minimum=2)
+    with tmp:
+        unit = t.series / "grp" / "fold" / "src" / "dir" / "unit"
+        (unit / "xpcshell-stealth.toml").write_text(SUPPORT_TOML, encoding="utf-8")
+        (unit / "ours.dat").write_bytes(b"ours\r\n")
+        (t.support / "dir/unit/data.bin").write_bytes(bytes(range(256)))
+        locked_ = json.loads(t.lock.read_text(encoding="utf-8"))
+        locked_["files"]["dir/unit/data.bin"] = hashlib.sha256(bytes(range(256))).hexdigest()
+        t.lock.write_text(json.dumps(locked_), encoding="utf-8")
+        cap = Path(tmp.name) / "capture-support.json"
+        code, result, _, _ = t.run(capture=cap)
+        seen = json.loads(cap.read_text(encoding="utf-8")) if cap.is_file() else {"cwd_files": [], "problems": ["no capture"]}
+        add("layout ours: the support-files of the manifest are staged beside the test (the working directory of the shell): Mozilla's from the support folder, ours from the series, bytes unchanged",
+            code == 0 and result["verdict"] == "green" and {"data.bin", "ours.dat", "test_declared.js"} <= set(seen["cwd_files"]) and seen["problems"] == [])
+    tmp, t = tree({"test_declared.js": PASSING}, minimum=2)
+    with tmp:
+        unit = t.series / "grp" / "fold" / "src" / "dir" / "unit"
+        (unit / "xpcshell-stealth.toml").write_text(SUPPORT_TOML, encoding="utf-8")
+        (unit / "ours.dat").write_bytes(b"ours")
+        code, result, _, _ = t.run()
+        add("layout ours: a support-file that is neither beside the test nor in the support folder is the file's red, said by name (the lock lacks it)",
+            code == 1 and any("data.bin" in e and "support file" in e for e in result["files"][0]["errors"]))
+    tmp, t = tree({"test_declared.js": PASSING}, minimum=2)
+    with tmp:
+        unit = t.series / "grp" / "fold" / "src" / "dir" / "unit"
+        (unit / "xpcshell-stealth.toml").write_text(SUPPORT_TOML.replace('"data.bin", "ours.dat"', '"data/*.bin"'), encoding="utf-8")
+        code, result, _, _ = t.run()
+        add("layout ours: a support-file that is a glob or leaves the folder is refused with its name, never staged half",
+            code == 1 and any("data/*.bin" in e and "plain file name" in e for e in result["files"][0]["errors"])
+            and all(refused(n) for n in ("../x.p12", "!/x.p12", "/x.p12", "a\\\\b")) and x.support_files({"support-files": ["a.p12", "b.txt"]}) == ["a.p12", "b.txt"])
+
+    # one folder of the tree spread over two features: the test in one, the manifest of ours that lists it (with its head and support files) in another
+    tmp, t = tree({"test_declared.js": PASSING}, minimum=2)
+    with tmp:
+        other = t.series / "grp" / "other" / "src" / "dir" / "unit"
+        other.mkdir(parents=True)
+        (other / "xpcshell-stealth.toml").write_text(OURS_TOML + 'support-files = ["ours.dat"]\n', encoding="utf-8")
+        (other / "head_ours.js").write_text("// a head file of ours, in another feature\n", encoding="utf-8")
+        (other / "ours.dat").write_bytes(b"ours")
+        cap = Path(tmp.name) / "capture-split.json"
+        code, result, _, _ = t.run(capture=cap)
+        seen = json.loads(cap.read_text(encoding="utf-8"))
+        add("layout ours, two features: the manifest of ours and its head and support files are read from another feature",
+            code == 0 and 'user_pref("ours.number", 7);' in seen["prefs"] and 'user_pref("demo.number", 3);' not in seen["prefs"]
+            and [Path(h).name for h in seen["evals"]["_HEAD_FILES"]] == ["head_ours.js", "head_x.js"] and "ours.dat" in seen["cwd_files"])
+        unit = t.series / "grp" / "fold" / "src" / "dir" / "unit"
+        (unit / "xpcshell-stealth.toml").write_text(OURS_TOML, encoding="utf-8")
+        code, result, _, _ = t.run()
+        add("layout ours, two features: two manifests of ours that list one test are red",
+            code == 1 and any("listed by 2 manifests of ours" in e for e in result["files"][0]["errors"]))
+
     # the lock, from a real git repository with a tag, for both layouts
     def git_repo(files):
         tmp_ = tempfile.TemporaryDirectory()
@@ -826,6 +922,7 @@ def cases() -> list:
         return tmp_, str(repo)
 
     base_files = {
+        "dir/unit/data.bin": "// a support file\n",
         "testing/xpcshell/head.js": "// h\n", "testing/modules/Assert.sys.mjs": "// a\n", "toolkit/modules/tests/modules/PromiseTestUtils.sys.mjs": "// b\n",
         "tools/code-coverage/PerTestCoverageUtils.sys.mjs": "// c\n", "netwerk/test/httpserver/httpd.sys.mjs": "// d\n",
         "testing/profiles/profiles.json": json.dumps({"xpcshell": ["base"]}), "testing/profiles/base/user.js": "// u\n",
@@ -839,9 +936,14 @@ def cases() -> list:
         with tempfile.TemporaryDirectory() as ours_dir:
             (Path(ours_dir) / "head_ours.js").write_text("// ours\n", encoding="utf-8")
             entry = {"head": "head_ours.js head_x.js"}
-            mine = x.lock_files(repo, "T1", [("dir/unit", "test_declared.js", entry, ours_dir)])
+            mine = x.lock_files(repo, "T1", [("dir/unit", "test_declared.js", entry, [ours_dir])])
             add("lock, layout ours: the head file of Mozilla's that the manifest of ours names is locked, the head file of ours (beside the test in the series) is not, and the folder's xpcshell.toml is not needed",
                 "dir/unit/head_x.js" in mine and "dir/unit/head_ours.js" not in mine and "dir/unit/xpcshell.toml" not in mine and x.HARNESS in mine)
+            (Path(ours_dir) / "ours.dat").write_text("ours\n", encoding="utf-8")
+            with_support = x.lock_files(repo, "T1", [("dir/unit", "test_declared.js", {"head": "head_x.js", "support-files": ["data.bin", "ours.dat"]}, [ours_dir])])
+            add("lock, layout ours: the support-file of Mozilla's that the manifest of ours names is locked, the one of ours (beside the test in the series) is not",
+                "dir/unit/data.bin" in with_support and "dir/unit/ours.dat" not in with_support and "dir/unit/head_x.js" in with_support)
+            add("lock, layout Mozilla: the support-files of Mozilla's own manifest are not locked (its tests run as they do today)", "dir/unit/data.bin" not in moz)
 
     # --- prefs: every preference of the engine, two engines compared with zero differences allowed
     def dump(default=None, user=None, meta=None):
@@ -1171,13 +1273,31 @@ def cases() -> list:
         on = doc.get(True, doc.get("on", {}))
         legs = doc["jobs"]["xpcshell"]["strategy"]["matrix"]["include"]
         steps = doc["jobs"]["xpcshell"]["steps"]
-        add("xpcshell.yml: a workflow_call with build_run_id, wrapper_ref and published_tag, a push on latitude/*-oracles, no schedule, the dispatch's run empty by default (no run id written in the workflow)",
-            set(on["workflow_call"]["inputs"]) == {"build_run_id", "wrapper_ref", "published_tag"} and on["push"]["branches"] == ["latitude/*-oracles"] and "schedule" not in on
+        add("xpcshell.yml: a workflow_call with build_run_id, wrapper_ref, published_tag and the published mode's release_tag and base_tag, a push on latitude/*-oracles, no schedule, the dispatch's run empty by default (no run id written in the workflow)",
+            set(on["workflow_call"]["inputs"]) == {"build_run_id", "wrapper_ref", "published_tag", "release_tag", "base_tag", "series_main", "core_main", "wrapper_main"}
+            and all(on["workflow_call"]["inputs"][k]["default"] == "" for k in ("release_tag", "base_tag"))
+            and all(on["workflow_call"]["inputs"][k].get("required") is True for k in ("series_main", "core_main", "wrapper_main")) and on["push"]["branches"] == ["latitude/*-oracles"] and "schedule" not in on
             and on["workflow_dispatch"]["inputs"]["build_run_id"]["default"] == "")
         env = doc["jobs"]["xpcshell"]["env"]
         run_dl = [st for st in steps if st.get("name", "").startswith("Download asset (the run's)")]
         pub_dl = [st for st in steps if st.get("name", "").startswith("Download asset (the published")]
         add("xpcshell.yml: the legs have 15 minutes", doc["jobs"]["xpcshell"]["timeout-minutes"] == 15)
+        # The fetch step runs from a partial checkout: a sibling module imported at the top of one of its scripts and not listed there is an ImportError after the build.
+        # (An import inside a function is not read: `run` imports known_defects there, and it is main's copy of the whole folder that runs.)
+        partial = [st["with"]["sparse-checkout"] for st in steps if (st.get("with") or {}).get("path") == "engine-ci"]
+        listed = [Path(ln.strip()).name for ln in partial[0].splitlines() if ln.strip()] if partial else []
+        missing = []
+        for name in listed:
+            todo = list(ast.parse((HERE / name).read_text(encoding="utf-8")).body)
+            while todo:
+                node = todo.pop()
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    continue
+                todo.extend(ast.iter_child_nodes(node))
+                mods = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module] if isinstance(node, ast.ImportFrom) and node.module else []
+                missing += ["%s imports %s" % (name, m) for m in mods if (HERE / (m.split(".")[0] + ".py")).is_file() and m.split(".")[0] + ".py" not in listed]
+        add("xpcshell.yml: the partial checkout engine-ci holds every module of ours that its scripts import at the top" + (": missing " + "; ".join(missing) if missing else ""),
+            bool(listed) and not missing)
         latest = [st for st in steps if "published_release.py" in st.get("run", "")]
         cond = latest[0].get("if", "") if latest else ""
         add("xpcshell.yml: the published engine is the input, else the latest published one on this workflow's own push or dispatch (no build_run_id), and never because the caller's event is a push",
@@ -1247,9 +1367,9 @@ def cases() -> list:
             "tools/prefs-declared.json" in text and "STALE row" in text and "there is no list of expected differences" not in text)
         add("xpcshell.yml prefs: the runner and the dump script are main's (PREFS_PY in the checkout at ref main, whole folder of the scripts, so prefs_dump.js is main's too)",
             pj["env"]["PREFS_PY"] == ".series-main/platform/ci/src/scripts/ci/xpcshell_run.py"
-            and any((st.get("with") or {}).get("ref") == "main" and (st.get("with") or {}).get("path") == ".series-main"
+            and any((st.get("with") or {}).get("ref") == "${{ needs.mains.outputs.series_main }}" and (st.get("with") or {}).get("path") == ".series-main"
                     and (st.get("with") or {}).get("sparse-checkout") == "platform/ci/src/scripts/ci" for st in ps))
-        add("xpcshell.yml prefs: the existing xpcshell job is still the one the cases above read (three jobs: the prefs job does not replace it, and the junit job only puts the legs' junit together)", set(doc["jobs"]) == {"xpcshell", "prefs", "junit", "linux-deps"})
+        add("xpcshell.yml prefs: the existing xpcshell job is still the one the cases above read (three jobs: the prefs job does not replace it, and the junit job only puts the legs' junit together)", set(doc["jobs"]) == {"xpcshell", "prefs", "junit", "linux-deps", "mains"})
     except Exception as exc:  # noqa: BLE001
         add("xpcshell.yml reads as the cases above expect: %s" % exc, False)
     return out

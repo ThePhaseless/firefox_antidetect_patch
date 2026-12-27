@@ -1,0 +1,9 @@
+{
+  "tag": "FIREFOX_160_0_1_RELEASE",
+  "commit": "58fed86b1b6864ad71b83c910a879d6f1a6b678b",
+  "folders": [
+    "fingerprint/media/presentation-times",
+    "fingerprint/screen-window/geometry",
+    "fingerprint/webgpu/external-texture-vulkan"
+  ]
+}

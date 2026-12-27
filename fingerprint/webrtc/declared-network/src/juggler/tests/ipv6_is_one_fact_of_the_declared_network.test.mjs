@@ -1,15 +1,21 @@
-// IPv6 is ONE fact for the whole browser, and it is the declared network's.
+// IPv6 is ONE fact, and it is the exit's: the fact of the context a connection belongs to.
 //
-// The core declares the host network in STEALTHFOX_WEBRTC_NETWORK
-// (v4=<ip>;v6=<0|1>;p6=<prefix>). ICE already answered from it, but HTTP and
-// DNS asked the host: a page could load over IPv6 while WebRTC said "no IPv6".
-// Now the parent derives network.dns.disableIPv6 from the SAME parse, once, in
-// nsIOService::Init (a default value, so nothing reaches the profile); the
-// static pref reaches the socket and content processes by the pref sync.
+// The core declares the host network in STEALTHFOX_WEBRTC_NETWORK (the launch's
+// fact, read with the one parser nr_stealth_declared_has_ipv6); Juggler writes
+// the road of every context that has a proxy, with the families of its exit
+// (the v4 and v6 tokens of network.trr.stealth.roads).
+// StealthContextHasIPv6 (StealthExitFamily.cpp) is the fact, and it is read where
+// the retail Firefox receives the answer from the OS: the connect of a TCP socket,
+// the bind of the UDP socket of HTTP/3 and the family of a DNS lookup. A pref
+// (network.dns.disableIPv6) is not that fact: the Happy Eyeballs code ignores it
+// and takes the IPv6 addresses from the ipv6hint of an HTTPS record, so a page
+// went over IPv4 while HTTP/3 went over IPv6. Nothing writes the pref, and
+// nsIOService has no hook for it.
 //
 // Source guards (the C++ is compiled and run by the candidate's gtest filter,
-// suite StealthDeclaredNetwork): nothing else writes the pref, the hook is the
-// one line in the parent, and the accessor is the parser's own answer.
+// suite StealthDeclaredNetwork): nothing of ours writes or reads the pref, the
+// three readers of the fact are the three entries, and the accessor is the
+// parser's own answer.
 //
 // Run: node --test juggler/tests/*.test.mjs
 
@@ -24,7 +30,16 @@ const TREE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = rel => fs.readFileSync(path.join(TREE, rel), 'utf8');
 const NETWORK = 'dom/media/webrtc/transport/nr_stealth_network';
 
-test('nothing but the declared network writes network.dns.disableIPv6 (juggler, prefs files)', () => {
+// The text of a function from its signature to the closing brace at column 0.
+function body(text, signature) {
+  const from = text.indexOf(signature);
+  assert.ok(from >= 0, signature);
+  return text.slice(from, text.indexOf('\n}\n', from) + 3);
+}
+
+const withoutComments = text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+
+test('nothing writes network.dns.disableIPv6 (juggler, prefs files, the engine)', () => {
   const files = [
     'modules/libpref/init/StealthPrefs.js',
     'modules/libpref/init/StealthPrefList.yaml',
@@ -48,82 +63,94 @@ test('nothing but the declared network writes network.dns.disableIPv6 (juggler, 
     assert.doesNotMatch(read(rel), /disableIPv6/, rel);
 });
 
-test('in the C++ sources outside tests the pref is written by one function only', () => {
+test('in the C++ sources outside tests no code of ours names the pref and nothing writes it', () => {
   const out = execFileSync('git', ['grep', '-lF', 'network.dns.disableIPv6', '--',
     '*.cpp', '*.h', '*.mm', '*.js', '*.mjs', '*.sys.mjs', '*.yaml', ':!*/test/*', ':!*/tests/*', ':!*test*.js'],
   { cwd: TREE, encoding: 'utf8' });
-  // The declaration of the pref, the list of prefs the socket process follows,
-  // the one writer and the comment of its header.
+  // The declaration of the pref and the list of prefs the socket process follows: Mozilla's. The header of the lookups of the CONNECT names
+  // it in a comment only (below): the lookups ask the families the prefetch of the channel asks, and that one leaves IPv6 out when the pref is on.
   assert.deepEqual(out.trim().split('\n').sort(), [
-    'dom/media/webrtc/transport/nr_stealth_network.cpp',
-    'dom/media/webrtc/transport/nr_stealth_network.h',
     'modules/libpref/init/StaticPrefList.yaml',
     'netwerk/base/nsIOService.cpp',
+    'netwerk/protocol/http/StealthConnectTarget.h',
   ]);
-  const writers = out.trim().split('\n').filter(f => /SetBool\(\s*kPref|SetBool\(\s*"network\.dns\.disableIPv6"/.test(read(f)));
-  assert.deepEqual(writers, ['dom/media/webrtc/transport/nr_stealth_network.cpp']);
+  // A writer is a SetBool of THIS pref: its literal name, or a kPref variable, in a file that names the pref (the list just
+  // asserted is every file that does). The SetBool(kPref, ...) of other prefs, in files that never name this one, are not writers.
+  const writers = out.trim().split('\n')
+    .filter(rel => /\.(cpp|h|mm)$/.test(rel) && /SetBool\(\s*(kPref|"network\.dns\.disableIPv6")/.test(read(rel)));
+  assert.deepEqual(writers, []);
+  // Nothing of ours reads the StaticPref to know the fact of the exit either: the DNS family, the connect and the UDP bind ask the fact of the exit.
+  for (const rel of ['netwerk/base/StealthExitFamily.cpp', 'netwerk/base/StealthIPv6Literal.cpp', 'netwerk/dns/StealthSessionResolver.cpp'])
+    assert.doesNotMatch(withoutComments(read(rel)), /network_dns_disableIPv6/, rel);
+  // The one other reader of ours is the start of the lookups of the CONNECT, which hands the value to StealthConnectAsks as Mozilla's prefetch
+  // of the channel reads it (nsHttpChannel.cpp:8588-8591), so that the CONNECT asks for the families the prefetch asked for. It is no fact of
+  // the exit: the pref is never written (above) and the header names it in a comment only.
+  const target = 'netwerk/protocol/http/StealthConnectTarget';
+  assert.doesNotMatch(withoutComments(read(`${target}.h`)), /network_dns_disableIPv6|network\.dns\.disableIPv6/);
+  const targetCode = withoutComments(read(`${target}.cpp`));
+  assert.equal((targetCode.match(/network_dns_disableIPv6/g) || []).length, 1);
+  assert.match(body(read(`${target}.cpp`), 'nsresult StealthConnectLookup::Start('), /StaticPrefs::network_http_happy_eyeballs_enabled\(\),\s+StaticPrefs::network_dns_disableIPv6\(\)\);/);
+  assert.match(read('netwerk/protocol/http/nsHttpChannel.cpp'), /StaticPrefs::network_dns_disableIPv6\(\);/);
 });
 
-test('the accessor is the parser\'s own answer, with no second reading of the string', () => {
+test('the accessor of the launch is the parser\'s own answer, with no second reading of the string', () => {
   const text = read(NETWORK + '.cpp');
-  // One parser: the interface list and the IPv6 fact call it, the fact quietly.
-  assert.match(text, /static int ParseNetwork\(/);
-  assert.match(text, /return ParseNetwork\(aDecl, aIid, aAddrs, aMaxAddrs, aCount, true\);/);
-  assert.match(text, /ParseNetwork\(aDecl, kIid, addrs, kMaxDeclared, &count, false\)/);
-  // The "v6" key is read in one place.
-  assert.equal(text.match(/"v6"/g).length, 1);
-  // IPv6 is declared when the parser returns the second (IPv6) entry.
-  assert.match(text, /\*aHas = count == 2;/);
+  assert.match(text, /extern "C" int nr_stealth_declared_has_ipv6\(/);
   assert.match(read(NETWORK + '.h'), /int nr_stealth_declared_has_ipv6\(const char\* decl, int\* has\);/);
+  // The fact of the launch calls it and reads nothing of the string itself.
+  const impl = read('netwerk/base/StealthExitFamily.cpp');
+  const launch = body(impl, 'bool StealthLaunchHasIPv6From(const char* aDeclaration) {');
+  assert.match(launch, /nr_stealth_declared_has_ipv6\(aDeclaration, &has\)/);
+  assert.doesNotMatch(launch, /strstr|strcmp|strchr|"v6"/);
+  // Each fact has its one variable, read once: the IPv6 of the exit from the declared network, the IPv4 from its own, and no other
+  // getenv in the file.
+  assert.equal((impl.match(/getenv\("STEALTHFOX_WEBRTC_NETWORK"\)/g) || []).length, 1);
+  assert.equal((impl.match(/getenv\("STEALTHFOX_EXIT_HAS_NO_IPV4"\)/g) || []).length, 1);
+  assert.equal((impl.match(/getenv\(/g) || []).length, 2);
+  // The IPv4 of the launch is the value of its own variable: the function reads no declaration of the network.
+  const ipv4 = body(impl, 'bool StealthLaunchHasIPv4From(const char* aHasNoIPv4) {');
+  assert.doesNotMatch(ipv4, /nr_stealth_declared|STEALTHFOX_WEBRTC_NETWORK/);
+  assert.doesNotMatch(read(NETWORK + '.cpp') + read(NETWORK + '.h'), /nr_stealth_declared_has_ipv4/);
 });
 
-test('the application sets a default value, clears the user one, and does nothing without a parsed declaration', () => {
-  const text = read(NETWORK + '.cpp');
-  const from = text.indexOf('bool StealthApplyDeclaredIPFamily(const char* aDecl) {');
-  assert.ok(from > 0);
-  const body = text.slice(from, text.indexOf('bool StealthApplyDeclaredIPFamilyFromEnvironment'));
-  assert.match(body, /if \(nr_stealth_declared_has_ipv6\(aDecl, &has\)\) \{\s+return false;\s+\}/);
-  const early = body.indexOf('return false;');
-  const set = body.indexOf('Preferences::SetBool(');
-  assert.ok(early > 0 && set > early, 'nothing is set before the early return');
-  assert.match(body, /Preferences::SetBool\(kPref, !has, PrefValueKind::Default\);/);
-  assert.match(body, /Preferences::ClearUser\(kPref\);/);
-  assert.match(body, /kPref\[\] = "network\.dns\.disableIPv6"/);
-  assert.match(text, /getenv\("STEALTHFOX_WEBRTC_NETWORK"\)/);
-});
-
-test('the hook is one call at the top of nsIOService::Init, tagged; the parent-only rule lives in our file', () => {
+test('nsIOService has no hook of the declared network: the hook is gone with the pref it wrote', () => {
   const text = read('netwerk/base/nsIOService.cpp');
-  const init = text.slice(text.indexOf('nsresult nsIOService::Init() {'));
-  const head = init.slice(0, init.indexOf('SSLTokensCache::Init();'));
-  assert.match(head, /^nsresult nsIOService::Init\(\) \{\n  StealthApplyDeclaredNetwork\(\);  \/\/ STEALTH-HOOK\(fingerprint\/webrtc\/declared-network\)\n\n  $/);
-  assert.match(text, /#include \"StealthIPv6Literal\.h\"  \/\/ STEALTH-HOOK\(fingerprint\/webrtc\/declared-network\)\n/);
-  // Two lines of ours in the Mozilla file, no conditional compilation and no
-  // mention of the WebRTC header or of the parent process.
-  // Only this folder's hooks: another feature folder may tag its own line in the same file.
-  assert.equal((text.match(/STEALTH-HOOK\(fingerprint\/webrtc\/declared-network\)/g) || []).length, 2);
-  assert.equal(text.match(/StealthApplyDeclaredNetwork/g).length, 1);
-  assert.doesNotMatch(text, /StealthApplyDeclaredIPFamily|nr_stealth_network/);
-  // Before the callbacks that read the pref are registered.
-  assert.ok(init.indexOf('RegisterPrefixCallbacks') > head.length);
-  // The pref is still followed by the socket process.
-  assert.match(text, /"network\.dns\.disableIPv6",/);
-  // The function: parent process only, only where WebRTC is built, and it calls
-  // the one writer.
-  const ours = read('netwerk/base/StealthIPv6Literal.cpp');
-  const fn = ours.slice(ours.indexOf('void StealthApplyDeclaredNetwork() {'));
-  assert.match(fn, /^void StealthApplyDeclaredNetwork\(\) \{\n#ifdef MOZ_WEBRTC\n  if \(XRE_IsParentProcess\(\)\) \{\n    StealthApplyDeclaredIPFamilyFromEnvironment\(\);\n  \}\n#endif\n\}/);
-  assert.match(ours, /#ifdef MOZ_WEBRTC\n#  include \"transport\/nr_stealth_network\.h\"\n#endif/);
-  assert.match(read('netwerk/base/StealthIPv6Literal.h'), /void StealthApplyDeclaredNetwork\(\);/);
+  assert.doesNotMatch(text, /StealthApplyDeclared|StealthIPv6Literal|nr_stealth_network/);
+  assert.doesNotMatch(text, /STEALTH-HOOK\(fingerprint\/webrtc\/declared-network\)/);
+  assert.match(text, /nsresult nsIOService::Init\(\) \{\n  SSLTokensCache::Init\(\);\n/);
+  assert.doesNotMatch(read('netwerk/base/StealthIPv6Literal.cpp'), /XRE_IsParentProcess/);
 });
 
-test('the gtest runs one table through the parser, the accessor and the application', (t) => {
-  const text = read('dom/media/webrtc/transport/test/gtest/TestStealthDeclaredNetwork.cpp');
-  assert.match(text, /TEST\(StealthDeclaredNetwork, TheIPv6AccessorIsTheParsersOwnAnswer\)/);
-  assert.match(text, /TEST\(StealthDeclaredNetwork, NoIPv6InTheDeclarationIsNoIPv6NameLookup\)/);
-  assert.match(text, /TEST\(StealthDeclaredNetwork, TheDeclaredIPFamilyIsNotWrittenToTheProfile\)/);
-  assert.equal(text.match(/for \(const DeclRow& row : kDecls\)/g).length, 2);
-  for (const fragment of ['v6=0;p6=', 'v6=1;p6=2606', 'v6=1;p6="', 'nullptr, false', 'v6=2'])
-    assert.ok(text.includes(fragment), fragment);
+test('the fact of the exit is read at the sockets, each by the context of its own, and by the resolver only to order the record of a lookup of the session, never to choose what a lookup asks', () => {
+  // TCP: the friend of the transport reads the transport's user context.
+  assert.match(read('netwerk/base/StealthIPv6Literal.cpp'), /StealthContextHasIPv6\(aTransport->mOriginAttributes\.mUserContextId\)/);
+  // UDP: the connection's own attributes.
+  assert.match(read('netwerk/base/StealthIPv6Literal.cpp'), /StealthContextHasIPv6\(info->GetOriginAttributes\(\)\.mUserContextId\)/);
+  // DNS: a lookup asks for the family its caller gave (retail: A and AAAA). The function the two hooks call takes and returns flags
+  // only; the function that narrowed the family does not exist.
+  const dns = read('netwerk/dns/StealthSessionResolver.cpp');
+  const apply = body(dns, 'nsIDNSService::DNSFlags StealthFlagsFollowSession(');
+  assert.doesNotMatch(apply, /StealthContextHasIPv6|StealthLookupFamily/);
+  // The one reading of the fact in the resolver orders the record a lookup of the session finishes with, the IPv4 addresses first on
+  // an exit with no IPv6, as the resolver of the OS of a retail on such a network orders its answer (RFC 6724). Source of this
+  // expectation: the design of the pm, disegno-pm.md, «h3peer RIVISTO dal pm, alla nascita», point 1. Nowhere else in the file.
+  const order = body(dns, 'already_AddRefed<AddrInfo> StealthSessionOrderOfTheExit(');
+  assert.equal((withoutComments(order).match(/StealthContextHasIPv6\(/g) || []).length, 1);
+  assert.match(order, /StealthExitFamilyFirst\(/);
+  const dnsCode = withoutComments(dns.replace(order, '')).replace(/#include "StealthExitFamily\.h"\n/, '');
+  assert.doesNotMatch(dnsCode, /StealthLookupFamily|StealthContextHasIPv6|StealthExitFamily/);
+  assert.doesNotMatch(withoutComments(read('netwerk/dns/StealthSessionResolver.h')), /StealthLookupFamily|StealthContextHasIPv6/);
+  assert.doesNotMatch(read('netwerk/dns/nsHostResolver.cpp'), /StealthLookupFamily|StealthContextHasIPv6/);
+});
+
+test('the gtests run the table of the fact, of the connect, of the UDP peer and of the lookup of a context without IPv6', () => {
+  const lit = read('netwerk/test/gtest/TestStealthIPv6Literal.cpp');
+  assert.match(lit, /TEST\(StealthDeclaredNetwork, TheConnectFailsWithTheRealErrorAndSendsNothing\)/);
+  assert.match(lit, /TEST\(StealthDeclaredNetwork, AnHttp3PeerOnIPv6IsRefusedWhenTheExitHasNoIPv6\)/);
+  const fact = read('netwerk/test/gtest/TestStealthExitFamily.cpp');
+  assert.match(fact, /TEST\(StealthDeclaredNetwork, TheExitOfAContextIsTheProxysOrTheLaunchs\)/);
+  const res = read('netwerk/test/gtest/TestStealthSessionResolver.cpp');
+  assert.match(res, /TEST\(TestStealthSessionResolver, ALookupOfAContextWithoutIPv6IsDoHOnlyLikeAnyOther\)/);
+  assert.doesNotMatch(res, /StealthLookupFamily|TheFamilyOfALookupIsTheExitsWhenItHasNoIPv6|TheHookGivesTheFamilyOfTheContextsExit/);
   // The candidate runs every suite of tools/gtest-suites.json, which the series' `check` holds to every suite the source defines.
 });

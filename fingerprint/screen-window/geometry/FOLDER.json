@@ -1,3 +1,9 @@
 {
- "relation": "product"
+ "relation": "product",
+ "on": [
+  "always",
+  "pref:zoom.stealth.screen.avail_device_height",
+  "pref:zoom.stealth.screen.avail_device_width",
+  "pref:zoom.stealth.screen.compact_ui"
+ ]
 }

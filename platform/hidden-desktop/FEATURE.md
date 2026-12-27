@@ -2,7 +2,7 @@
 
 Category: other
 Prefs: none read directly
-Test: dom/media/webrtc/tests/gtest/TestStealthWindowInputDesktop.cpp (StealthWindowInputDesktop.OnlyAWindowOfThisProcessOnAnotherDesktopIsOff; Windows only)
+Test: dom/media/webrtc/tests/gtest/TestStealthWindowInputDesktop.cpp (StealthWindowInputDesktop.OnlyAWindowOfThisProcessOnAnotherDesktopIsOff; Windows only; the moz.build line and the header), wrapper:tests/test_hidden_desktop.py::test_hidden_desktop_takes_the_window_off_screen_but_keeps_rendering (the launch off the input desktop, and the guard: a screencast of that window delivers frames)
 
 ## What it does
 
@@ -39,3 +39,10 @@ negation, the one the hook calls.
 - `third_party/libwebrtc/modules/desktop_capture/win/StealthWindowInputDesktop.h`
 - `dom/media/webrtc/tests/gtest/moz.build`
 - `dom/media/webrtc/tests/gtest/TestStealthWindowInputDesktop.cpp`
+
+## Shape
+
+chosen: hooks=3 files=2 removed=0 conflicts=0; choose the capturer once, where the capture options are built: hooks=3 files=2 removed=0 conflicts=0; why the choice needs the window that is being captured, which does not exist yet when the options are built.
+
+The other shape registers the same gtest in dom/media/webrtc/moz.build and turns set_allow_cropping_window_capturer off in dom/media/systemservices/video_engine/desktop_capture_impl.cc. The window id reaches the capturer later, through SelectSource, so the decision could only be per process: every window would lose Firefox's cropping path, including a window on the input desktop.
+A guard inside WindowCaptureHelperWin::IsWindowVisibleOnCurrentDesktop (window_capture_utils.cc) costs the same and also reaches the GDI capturer (window_capturer_win_gdi.cc), which would then refuse the very window that has to be captured.

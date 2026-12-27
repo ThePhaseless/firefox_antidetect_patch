@@ -1,0 +1,45 @@
+[
+ {
+  "file": "dom/media/eme/MediaKeySystemAccess.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthPlayReadyNames.h\"  // STEALTH-HOOK(fingerprint/media/key-systems)",
+  "test": "gtest:StealthPlayReadyNames.TheStatusKnowsTheWindowsNames"
+ },
+ {
+  "file": "dom/media/eme/MediaKeySystemAccess.cpp",
+  "function": "MediaKeySystemStatus MediaKeySystemAccess::GetKeySystemStatus(",
+  "kind": "add",
+  "form": "guard",
+  "line": "  if (StealthIsPlayReadyNameWithoutCdm(aRequest.mKeySystem)) return MediaKeySystemStatus::Available;  // STEALTH-HOOK(fingerprint/media/key-systems)",
+  "test": "gtest:StealthPlayReadyNames.TheStatusKnowsTheWindowsNames",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51524196239"
+ },
+ {
+  "file": "dom/media/eme/MediaKeySystemAccessManager.cpp",
+  "function": "",
+  "kind": "add",
+  "form": "registration",
+  "line": "#include \"StealthPlayReadyNames.h\"  // STEALTH-HOOK(fingerprint/media/key-systems)",
+  "test": "wrapper:tests/test_playready_names_answer_like_windows_e2e.py::test_the_playready_names_answer_like_windows"
+ },
+ {
+  "file": "dom/media/eme/MediaKeySystemAccessManager.cpp",
+  "function": "void MediaKeySystemAccessManager::RequestMediaKeySystemAccess(",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "      !StealthKnowsKeySystem(aRequest->mKeySystem, IsClearkeyKeySystem(aRequest->mKeySystem))) {  // STEALTH-HOOK(fingerprint/media/key-systems)",
+  "removed": "      !IsClearkeyKeySystem(aRequest->mKeySystem)) {",
+  "test": "wrapper:tests/test_playready_names_answer_like_windows_e2e.py::test_the_playready_names_answer_like_windows",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51522371622"
+ },
+ {
+  "file": "dom/media/gtest/moz.build",
+  "function": "SOURCES += [\"TestStealthAudioOutputLatency.cpp\"]  # STEALTH-HOOK(fingerprint/aud",
+  "kind": "add",
+  "form": "registration",
+  "line": "SOURCES += [\"TestStealthPlayReadyNames.cpp\"]  # STEALTH-HOOK(fingerprint/media/key-systems)",
+  "test": "gtest:StealthPlayReadyNames.TheStatusKnowsTheWindowsNames"
+ }
+]

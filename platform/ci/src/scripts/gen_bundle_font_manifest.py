@@ -3,8 +3,7 @@
 
 Reads every bundled font file (.ttf / .ttc) under browser/fonts/ with
 fontTools, expands .ttc collections into their individual faces, groups the
-faces into families the same way the canonical Windows-11 font list does, and
-emits a line-based manifest consumed at runtime by the (later, C++) uniform
+faces into the families Windows exposes, and emits a line-based manifest consumed at runtime by the (later, C++) uniform
 font list builder. No OS font enumeration is involved - everything here is
 derived straight from the font files themselves.
 
@@ -19,16 +18,41 @@ chosen so the C++ reader is a trivial getline + split, safe at font-list-init:
 An `f` record belongs to the most recent `F` family. Family/PostScript names
 never contain `|`, so the split is unambiguous.
 
+WHICH FILES. windows-font-source.json, next to this script, written on the
+reference Windows by gen_windows_font_source.py: every font file Windows itself
+installs (its component is a Microsoft one), with its sha256, and the
+FontSubstitutes of that registry. The bundle must hold exactly those files, byte
+for byte, plus the one Firefox ships by itself; anything else is refused.
+
+WHICH NAMES. Every name comes from a rule, never from a list written here:
+  * a family per face, from the Windows name records (nameID 21, 16, else 1);
+  * a family per nameID 1 that differs from it, with only its own faces, which
+    is what a page gets for "Segoe UI Semibold" or "Calibri Light";
+  * an alias per FontSubstitutes entry and per Mozilla's sDirectWriteSubs;
+  * an alias per optical size of a variable font (STAT axis `opsz`):
+    "<family> <optical size name>" resolves to the family. Retail Firefox
+    resolves such a name in a page that asks for it before the family, and
+    draws the fallback in a page that asked for the family first (159.0 on
+    Windows 11 26200); the alias answers it in both;
+  * an alias per localized family name: every nameID 1 or 16 record of the
+    Windows platform that is not ASCII, the names Mozilla's
+    ReadOtherFamilyNamesForFace gives a face once the font loader has read its
+    name table. As an alias it is there from the first page.
+
 Usage: python gen_bundle_font_manifest.py
 Writes: browser/fonts/bundle-fonts.list
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
-import sys
 
 from fontTools.ttLib import TTCollection, TTFont
+
+SOURCE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "windows-font-source.json")
 
 # OS/2 usWidthClass (1-9) -> CSS font-stretch percentage.
 WIDTH_CLASS_TO_PERCENT = {
@@ -94,15 +118,6 @@ WEIGHT_WORD_TO_CLASS = {
 # build.
 KEEP_GDI_NAME = set()
 
-# nameIDs that carry copyright / trademark / manufacturer / license text -
-# every genuine Windows-supplied font attributes itself to Microsoft in at
-# least one of these (even third-party-designed ones, e.g. Lucida's copyright
-# is Bigelow & Holmes but its license text says "Microsoft supplied font").
-# Used to exclude non-Windows fonts Firefox bundles for its own purposes (e.g.
-# the Mozilla-authored Twemoji Mozilla fallback emoji font), which carry none
-# of this attribution at all.
-_ATTRIBUTION_NAME_IDS = (0, 7, 8, 9, 13, 14)
-
 # The fonts a STOCK Firefox ships itself, by file name.
 #
 # The attribution test above answers "did this come from Windows?". That is the
@@ -160,22 +175,29 @@ def _name(name_table, name_id):
     return any_name
 
 
-def _is_microsoft_supplied(name_table) -> bool:
-    for name_id in _ATTRIBUTION_NAME_IDS:
-        value = _name(name_table, name_id)
-        if value and "Microsoft" in value:
-            return True
-    return False
+def _windows_name(name_table, name_id):
+    """Record `name_id` in the Windows platform, English (3, 1, 0x409): the one
+    DirectWrite names a family by. A face without it falls to `_name`."""
+    record = name_table.getName(name_id, 3, 1, 0x409)
+    return record.toUnicode() if record else _name(name_table, name_id)
 
 
-def _ships_with_a_real_firefox(file_name, name_table) -> bool:
-    """Whether a real Firefox on Windows exposes this face to a page.
-
-    Two ways to be true, and they are not the same claim: the font is part of
-    the Windows font set (Microsoft attribution), or Firefox itself ships it.
-    """
-    return (file_name in _FIREFOX_SUPPLIED_FILES
-            or _is_microsoft_supplied(name_table))
+def _check_files(fonts_dir, source):
+    """The font files of `fonts_dir` are those of `source` and Firefox's own,
+    byte for byte. A file missing, changed or added is refused by name."""
+    expected = {row["file"]: row["sha256"] for row in source["files"]}
+    present = {n for n in os.listdir(fonts_dir)
+               if n.lower().endswith((".ttf", ".ttc", ".otf"))}
+    wrong = ["missing %s" % n for n in sorted(set(expected) - present)]
+    wrong += ["not in the source %s" % n for n in sorted(
+        present - set(expected) - set(_FIREFOX_SUPPLIED_FILES))]
+    for name in sorted(present & set(expected)):
+        with open(os.path.join(fonts_dir, name), "rb") as fh:
+            if hashlib.sha256(fh.read()).hexdigest() != expected[name]:
+                wrong.append("other bytes %s" % name)
+    if wrong:
+        raise SystemExit("gen_bundle_font_manifest: the bundle is not the "
+                         "source: " + "; ".join(wrong))
 
 
 def _iter_faces(fonts_dir):
@@ -197,12 +219,14 @@ def _face_style(os2, head):
     return "italic" if italic else "normal"
 
 
-def _weight_range(tt, os2):
+def _weight_range(tt, os2, index, directwrite):
+    """The axis of a variable face; of a static one, the weight DirectWrite
+    gives it (the source records it; OS/2 only for the fonts a test builds)."""
     if "fvar" in tt:
         for axis in tt["fvar"].axes:
             if axis.axisTag == "wght":
                 return [int(round(axis.minValue)), int(round(axis.maxValue))]
-    w = int(os2.usWeightClass)
+    w = int(os2.usWeightClass) if directwrite is None else directwrite[str(index)]
     return [w, w]
 
 
@@ -370,60 +394,99 @@ def _parse_substitute_table(path: str, table_name: str) -> list[tuple[str, str]]
     return [(a, b) for a, b in pairs]
 
 
-def build_aliases(gfx_dir: str) -> list[tuple[str, str]]:
-    """The canonical Windows font-substitute table, for every OS.
+def build_aliases(substitutes, gfx_dir: str, opsz=(), families=()):
+    """The alias table, the same on every OS.
 
     WHY THIS IS DATA AND NOT A LOOKUP. A font name that is not a family can
-    still resolve, through Windows' substitute table, and a detector sees the
-    difference: a commercial fingerprinting service probes `HELV` and `Small Fonts`, and on the
-    shipped firefox-18 both resolved on Windows and neither on Linux, because
-    gfxDWriteFontList reads them from the HOST REGISTRY
-    (HKLM\\...\\FontSubstitutes) with no bundle-only gate, and Linux has no
-    such registry. Measured 2026-08-07: `raw_fonts_n` 8 on Windows, 6 on Linux.
+    still resolve, through Windows' substitute table, and a page reads the
+    difference. gfxDWriteFontList reads that table from the HOST REGISTRY, which
+    differs per Windows install and does not exist on Linux, so the table is
+    declared here instead.
 
-    Two things are wrong with the host registry as a source: it differs per OS
-    (so the answer is not f(seed)), and it differs per WINDOWS INSTALL, since
-    third-party software adds entries. Note also that bundle-only made this
-    WORSE, not better: `gfx.windows-font-substitutes.always` defaults false,
-    meaning "substitute only when the original family is absent", and with the
-    family list cut to 72 no alias name is ever present, so every possible
-    substitution registers.
-
-    The sources here are Mozilla's own, both already in the tree:
-      * kFontSubstitutes in StandardFonts-win10.inc - the curated
-        standard-Windows-10 table Gecko already uses for resistFingerprinting,
-        i.e. built for exactly this purpose;
-      * sDirectWriteSubs in gfxDWriteFontList.cpp - the six Gecko applies
-        unconditionally on Windows.
-
-    Not filtered against the 72 bundled families on purpose: an alias whose
-    target we do not bundle simply fails to resolve, and it fails the same way
-    on every OS. Determinism is the property being bought, and filtering here
-    would only move the decision somewhere less visible.
+    Sources, the first that names an alias wins: the FontSubstitutes of the
+    reference Windows (`substitutes`), Mozilla's sDirectWriteSubs, and the
+    optical sizes of the bundled variable fonts (`opsz`). A target that is
+    itself an alias is followed to its end (Helv -> MS Sans Serif -> Microsoft
+    Sans Serif). A name that is a declared family is not aliased. A target we do
+    not declare stays: it falls back exactly as if the row were not there.
     """
-    inc = os.path.join(gfx_dir, "StandardFonts-win10.inc")
+    pairs = []
+    for name, value in substitutes:
+        # "Arial Baltic,186" -> "Arial,186": the number is the GDI charset.
+        # "@name" entries are the vertical variants, which no page asks for.
+        if not name.startswith("@"):
+            pairs.append((name.split(",")[0], value.split(",")[0]))
     dwrite = os.path.join(gfx_dir, "gfxDWriteFontList.cpp")
-    pairs = _parse_substitute_table(inc, "kFontSubstitutes[]")
     pairs += _parse_substitute_table(dwrite, "sDirectWriteSubs[]")
+    pairs += list(opsz)
 
-    seen, out = set(), []
+    declared = {n.lower() for n in families}
+    table = {}
     for alias, target in pairs:
         key = alias.lower()
-        if key in seen or alias.lower() == target.lower():
+        # The non-ASCII entries of these two tables are the Japanese GDI spellings, which target
+        # families of the same spelling that this list does not declare.
+        if not (alias.isascii() and target.isascii()):
             continue
-        # The manifest is ASCII (the C++ reader is a getline + split on '|',
-        # deliberately kept trivial because it runs at font-list init). The
-        # only non-ASCII entries are the legacy Japanese GDI names, and every
-        # one of them targets a CJK family this build does not bundle
-        # ("MS Mincho"/"MS Gothic" in their full-width Japanese spelling), so
-        # they could never resolve here. Dropping them changes no observable
-        # behaviour; carrying them would mean widening the format for data
-        # that resolves to nothing.
-        if not alias.isascii() or not target.isascii():
+        if key in table or key == target.lower() or key in declared:
             continue
-        seen.add(key)
+        table[key] = (alias, target)
+
+    out = []
+    for key, (alias, target) in table.items():
+        seen = {key}
+        while target.lower() in table and target.lower() not in seen:
+            seen.add(target.lower())
+            target = table[target.lower()][1]
         out.append((alias, target))
     return sorted(out, key=lambda p: p[0].lower())
+
+
+def _optical_size_aliases(tt, family):
+    """("<family> <value name>", family) for every value of the STAT axis
+    `opsz` of a variable font with that axis."""
+    if "fvar" not in tt or "STAT" not in tt:
+        return []
+    if "opsz" not in [a.axisTag for a in tt["fvar"].axes]:
+        return []
+    stat = tt["STAT"].table
+    if not stat.AxisValueArray:
+        return []
+    tags = [a.AxisTag for a in stat.DesignAxisRecord.Axis]
+    out = []
+    for value in stat.AxisValueArray.AxisValue:
+        if value.Format == 4 or tags[value.AxisIndex] != "opsz":
+            continue
+        name = _windows_name(tt["name"], value.ValueNameID)
+        if name:
+            out.append(("%s %s" % (family, name), family))
+    return out
+
+
+def _localized_names(tt, name_id):
+    """The non-ASCII Windows records `name_id` of a face, every language."""
+    out = []
+    for record in tt["name"].names:
+        if record.nameID == name_id and record.platformID == 3:
+            value = record.toUnicode()
+            if not value.isascii():
+                out.append(value)
+    return out
+
+
+def _localized_aliases(found, declared):
+    """(alias, target) per localized name. A name that two families carry has no
+    single answer and stops the generator."""
+    table = {}
+    for name, target in found:
+        if name.lower() in declared:
+            continue
+        assert "|" not in name and name.isprintable(), name
+        other = table.setdefault(name.lower(), (name, target))
+        if other[1] != target:
+            raise SystemExit("gen_bundle_font_manifest: %r names both %s and %s"
+                             % (name, other[1], target))
+    return [table[k] for k in sorted(table)]
 
 
 def _script_enum_values(intl_dir: str) -> dict[str, int]:
@@ -576,125 +639,23 @@ def build_script_fallback(gfx_dir: str, intl_dir: str) -> dict:
     }
 
 
-#: The names a standard Windows exposes whose FACES are not in the bundle.
-#:
-#: This is not a derived list: it is a MEASUREMENT, and deriving it would be
-#: wrong. The obvious rule - "name from the standard list minus the style word,
-#: if the base is declared" - also fires on `Bahnschrift Light` and
-#: `Bahnschrift SemiBold`, and those two do NOT resolve on the retail (208.85
-#: on both, that is, the generic fallback): aliasing them would create the
-#: divergence the remedy is meant to close.
-#:
-#: Measured on 2026-08-16 against `judge151-frozen` (151.0, signature Valid,
-#: CN=Mozilla Corporation), ONE BROWSER PER NAME, 32px on "Handgloves 123". The
-#: check for every row is that the legacy name measures on the judge exactly as
-#: much as its base, and it holds for all of them:
-#:
-#:   Calibri = 206.5000 | Segoe UI = 227.4833 | Nirmala UI = 227.2833
-#:   Leelawadee UI = 227.2833 | Yu Gothic UI = 227.4833 | Yu Gothic = 234.9667
-#:   Malgun Gothic = 234.4333 | Microsoft JhengHei (UI) = 242.9167
-#:   Microsoft YaHei (UI) = 247.2833 | MingLiU-ExtB = SimSun = 224.0000
-#:   Sitka Small = 190.1500 on the judge
-#:
-#: WARNING: the list to draw from is `StandardFonts-win10.inc`, NEVER what the
-#: judge resolves. Of the 743 names the detectors probe, the judge resolves
-#: 102 that we do not, but 99 are OUTSIDE the standard list: they are Office
-#: fonts that machine has. Chasing them would mean declaring a machine with
-#: Office installed.
-_MEASURED_WINDOWS_ALIASES = (
-    ("Calibri Light", "Calibri"),
-    ("Leelawadee UI Semilight", "Leelawadee UI"),
-    ("Malgun Gothic Semilight", "Malgun Gothic"),
-    ("Microsoft JhengHei Light", "Microsoft JhengHei"),
-    ("Microsoft JhengHei UI Light", "Microsoft JhengHei UI"),
-    ("Microsoft YaHei Light", "Microsoft YaHei"),
-    ("Microsoft YaHei UI Light", "Microsoft YaHei UI"),
-    ("MingLiU_HKSCS-ExtB", "MingLiU-ExtB"),
-    ("Nirmala Text", "Nirmala UI"),
-    ("Nirmala UI Semilight", "Nirmala UI"),
-    ("Segoe UI Black", "Segoe UI"),
-    ("Segoe UI Semibold", "Segoe UI"),
-    ("SimSun-ExtG", "SimSun"),
-    ("Sitka Banner", "Sitka Small"),
-    ("Sitka Display", "Sitka Small"),
-    ("Sitka Heading", "Sitka Small"),
-    ("Sitka Subheading", "Sitka Small"),
-    ("Sitka Text", "Sitka Small"),
-    ("Yu Gothic Light", "Yu Gothic"),
-    ("Yu Gothic UI Light", "Yu Gothic UI"),
-    ("Yu Gothic UI Semibold", "Yu Gothic UI"),
-    ("Yu Gothic UI Semilight", "Yu Gothic UI"),
-)
-
-#: Names from the standard list that do not resolve on the RETAIL, measured.
-#: They are listed here and not left silent, so the reporter does not raise
-#: them every time and the reader knows they have been looked at.
-_UNRESOLVED_ON_RETAIL = frozenset((
-    # All three named instances of Bahnschrift: on the judge they measure
-    # 208.85, which is the generic fallback. Bahnschrift itself resolves
-    # (219.3333), so the family is not what is missing: it is its instance names
-    # that a Firefox does not expose. It is a variable font, and the named
-    # instances of a variable font do not become families.
-    "Bahnschrift Light",
-    "Bahnschrift SemiBold",
-    "Bahnschrift SemiLight",
-))
-
-
-def _standard_windows_families(gfx_dir: str) -> list[str]:
-    """The family names Microsoft declares standard on Windows 10.
-
-    Read from `StandardFonts-win10.inc`, which lives in the Firefox tree: it is
-    the same source the other aliases come from, so there is no second copy to
-    keep aligned by hand.
-    """
-    path = os.path.join(gfx_dir, "StandardFonts-win10.inc")
-    try:
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read()
-    except OSError as exc:
-        raise SystemExit(
-            "gen_bundle_font_manifest: cannot read %s (%s). It is the "
-            "list of names a standard Windows exposes, and without it the "
-            "aliases to the base families cannot be derived. Refusing to "
-            "generate an incomplete manifest silently." % (path, exc))
-    names, seen = [], set()
-    for n in re.findall(r'^\s*"([^"]+)",\s*$', text, re.M):
-        if n not in seen:
-            seen.add(n)
-            names.append(n)
-    return names
-
-
-def build_manifest(fonts_dir: str, gfx_dir: str | None = None) -> dict:
+def build_manifest(fonts_dir: str, gfx_dir: str | None = None,
+                   source_path: str = SOURCE_FILE) -> dict:
     # The alias table belongs to the manifest, so ONE function produces the
     # whole file: building it separately in main() meant build_manifest() and
     # the file on disk disagreed, which the round-trip test caught.
     if gfx_dir is None:
         gfx_dir = os.path.normpath(
             os.path.join(fonts_dir, "..", "..", "gfx", "thebes"))
+    with open(source_path, encoding="utf-8") as fh:
+        source = json.load(fh)
+    _check_files(fonts_dir, source)
+    weights = {row["file"]: row.get("weights") for row in source["files"]}
     families: dict[str, list[dict]] = {}
-    # Legacy styled-face names: the GDI family name of a face that we file under
-    # a DIFFERENT family. Gecko exposes exactly these as aliases - families whose
-    # Face entries are already part of another family - and the shipped manifest
-    # had none of them, so every one fell to the generic fallback.
-    #
-    # Measured 2026-08-16, one name per BROWSER against a certified retail 151.0
-    # (one page cannot answer this: within a family only the FIRST name asked
-    # resolves, because alias population is lazy, and three earlier measurements
-    # were contaminated by exactly that). The retail resolves every legacy name
-    # tried and lands on the BASE family's regular face, so the alias costs no
-    # font file: `Arial Black` measures 231.3167, which is Arial; `Segoe UI
-    # Light`, `Semilight`, `Semibold` and `Black` all measure 227.4833, which is
-    # Segoe UI; `Franklin Gothic Medium` measures 223.2833, which is Franklin
-    # Gothic. Only `Arial Bold` falls back on the retail too, and it is not a
-    # Windows family name - bold is a face inside Arial.
-    #
-    # An alias resolves WITHOUT enumerating, which is the distinction the
-    # earlier removal was missing: dropping the compound from the family list
-    # was right (the family count is a tell), dropping it from resolution was
-    # not.
-    aliases_from_faces: dict[str, str] = {}
+    # nameID 1 -> the faces that carry it and are filed under another family.
+    legacy: dict[str, list[dict]] = {}
+    opsz: dict[str, str] = {}
+    localized: list[tuple[str, str]] = []
 
     def add_face(name, face):
         families.setdefault(name, []).append(face)
@@ -704,41 +665,12 @@ def build_manifest(fonts_dir: str, gfx_dir: str | None = None) -> dict:
             continue
 
         name_table = tt["name"]
-        gdi_name = _name(name_table, 1)
+        gdi_name = _windows_name(name_table, 1)
         if not gdi_name:
             continue
-        if not _ships_with_a_real_firefox(file_name, name_table):
-            continue
 
-        # Regional-variant aliases (e.g. "MingLiU_HKSCS-ExtB") are internal
-        # CJK supplementary-character-set faces Windows does not expose as
-        # their own selectable family; no real Windows family name contains
-        # an underscore.
-        if "_" in gdi_name:
-            continue
-        # A "<Family> Variable" file is a Microsoft-internal build source for
-        # already-bundled static weight instances of <Family> (e.g. "Segoe UI
-        # Variable" backs the separately-bundled Segoe UI/Light/Semilight
-        # static faces) - not itself a selectable Windows font family.
-        if gdi_name.endswith(" Variable"):
-            continue
-        # The two ICON fonts stay declared, and the exclusion that used to be
-        # here was removed on 2026-08-16.
-        #
-        # It said: "Measured 2026-08-07 against retail Firefox 152.0.6 on
-        # Windows: neither resolves as a family name for a page". That judge is
-        # a 152, and we declare 151: it is the fifth time the project has found
-        # a wrong major inside a decision already taken. Re-measured against a
-        # signed 151.0, one browser per name, 32px:
-        # `Segoe MDL2 Assets` RESOLVES (209.6167 against the generic fallback
-        # 208.85) and so does `Segoe Fluent Icons` (210.2333).
-        #
-        # The two files were already in the bundled-font folder and not
-        # declared in any family: 743,840 bytes shipped that no page could
-        # reach.
-
-        typo_name = _name(name_table, 16)
-        wws_name = _name(name_table, 21)
+        typo_name = _windows_name(name_table, 16)
+        wws_name = _windows_name(name_table, 21)
         psname = _name(name_table, 6) or ""
 
         os2 = tt["OS/2"]
@@ -746,7 +678,7 @@ def build_manifest(fonts_dir: str, gfx_dir: str | None = None) -> dict:
         face = {
             "file": file_name,
             "index": index,
-            "weight": _weight_range(tt, os2),
+            "weight": _weight_range(tt, os2, index, weights.get(file_name)),
             "stretch": _stretch_range(tt, os2),
             "style": _face_style(os2, head),
             "psname": psname,
@@ -760,20 +692,16 @@ def build_manifest(fonts_dir: str, gfx_dir: str | None = None) -> dict:
             family = typo_name
 
         add_face(family, face)
-        if family != gdi_name:
-            aliases_from_faces[gdi_name] = family
+        opsz.update(_optical_size_aliases(tt, family))
+        if file_name not in _FIREFOX_SUPPLIED_FILES:
+            localized += [(n, gdi_name) for n in _localized_names(tt, 1)]
+            localized += [(n, family) for n in _localized_names(tt, 16)]
+        if family != gdi_name and file_name not in _FIREFOX_SUPPLIED_FILES:
+            legacy.setdefault(gdi_name, []).append(face)
 
-        # WWS-base derivation: a compound name with no typographic-family record
-        # of its own (Franklin Gothic Medium has neither nameID 16 nor 21) is
-        # exposed under its weight-word-stripped base family INSTEAD of under
-        # the compound.
-        #
-        # It used to be exposed under BOTH, on the claim that this matched the
-        # real Windows font list. Measured 2026-08-07 against retail Firefox
-        # 152.0.6 on Windows: "Franklin Gothic" resolves, "Franklin Gothic
-        # Medium" does NOT. A page sees the base only, so exposing the compound
-        # as well answered "present" where a real browser answers "absent" -
-        # and font-name probing is exactly what commercial fingerprinting services do.
+        # A compound name with no typographic-family record of its own
+        # (Franklin Gothic Medium has neither nameID 16 nor 21): Windows
+        # exposes the weight-word-stripped base as a family as well.
         if family == gdi_name and not typo_name and not wws_name:
             words = gdi_name.split(" ")
             if (
@@ -781,11 +709,12 @@ def build_manifest(fonts_dir: str, gfx_dir: str | None = None) -> dict:
                 and words[-1] in WEIGHT_WORD_TO_CLASS
                 and gdi_name not in KEEP_GDI_NAME
             ):
-                base = " ".join(words[:-1])
-                if base:
-                    families.pop(family, None)
-                    add_face(base, dict(face))
-                    aliases_from_faces[gdi_name] = base
+                add_face(" ".join(words[:-1]), dict(face))
+
+    declared = {n.lower() for n in families}
+    for name, faces in legacy.items():
+        if name.isascii() and name.lower() not in declared:
+            families[name] = faces
 
     result_families = []
     for name in sorted(families):
@@ -794,89 +723,11 @@ def build_manifest(fonts_dir: str, gfx_dir: str | None = None) -> dict:
 
     intl_dir = os.path.normpath(
         os.path.join(gfx_dir, "..", "..", "intl", "components", "src"))
-    # The family names Windows has and we do NOT declare, mapped onto the base
-    # family we declare.
-    #
-    # The aliases derived from the faces (above) cover only the names whose
-    # faces we ship. There are others that a standard Windows exposes and whose
-    # faces are not in the bundle: a retail resolves them, we fell to the
-    # generic fallback, and a page reads that with a measureText.
-    #
-    # WARNING: THE LIST IS `StandardFonts-win10.inc`, NOT what the judge
-    # resolves. Measured on 2026-08-16 over the 743 names that
-    # `FingerprintedFonts.inc` declares as probed by detectors: the judge
-    # resolves 102 that we do not, but **99 of those 102 are outside the
-    # standard list** - Century Gothic, Haettenschweiler, Monotype Corsiva,
-    # Papyrus, Rockwell and the like, that is, Office fonts THAT machine has.
-    # Chasing them would mean declaring a machine with Office installed, which
-    # is another identity, not more realness.
-    #
-    # WARNING: and the measurement must be done ONE BROWSER PER NAME. Within a
-    # single page, in a family only the name asked first resolves (alias
-    # population in Gecko is lazy), and over 743 names even comparing the two
-    # orders is not enough: `Arial Black` looked "extra" while per browser it
-    # resolves.
-    #
-    # The target is derived by removing the trailing style word, and the
-    # CHECK is that on the judge the legacy name measures exactly as much as
-    # the base. Measured at 32px on "Handgloves 123", one browser per name:
-    # Calibri Light = Calibri = 206.5000; Segoe UI Black = Segoe UI Semibold =
-    # Segoe UI = 227.4833; Nirmala UI Semilight = Nirmala UI = 227.2833;
-    # Leelawadee UI Semilight = Leelawadee UI = 227.2833; the three Yu Gothic UI
-    # = Yu Gothic UI = 227.4833; Malgun Gothic Semilight = Malgun Gothic =
-    # 234.4333; Microsoft JhengHei (UI) Light = 242.9167; Microsoft YaHei (UI)
-    # Light = 247.2833; Yu Gothic Light = Yu Gothic = 234.9667.
-    declared = {f["name"] for f in result_families}
-    aliases_from_windows: dict[str, str] = {}
-    for alias_name, base in _MEASURED_WINDOWS_ALIASES:
-        if alias_name in declared:
-            continue
-        if base not in declared:
-            raise SystemExit(
-                "gen_bundle_font_manifest: the measured alias %r points at %r, "
-                "which this bundle does not declare. An alias to a missing "
-                "family does not resolve, so the row would promise and not "
-                "deliver." % (alias_name, base))
-        aliases_from_windows[alias_name] = base
-
-    # The reporter: a standard name that LOOKS like a candidate and is not
-    # in the measured table is not aliased - it is reported. So a name
-    # added by Microsoft tomorrow is noticed, instead of staying out silently.
-    # `aliases_from_faces` counts as "already covered": those names resolve
-    # because the face is shipped, and without this the reporter shouted about
-    # three names that were already fine - an alarm that shouts on green stops
-    # being read.
-    known = ({n for n, _ in _MEASURED_WINDOWS_ALIASES}
-            | set(_UNRESOLVED_ON_RETAIL)
-            | set(aliases_from_faces))
-    for alias_name in _standard_windows_families(gfx_dir):
-        if alias_name in declared or alias_name in known:
-            continue
-        name_words = alias_name.split(" ")
-        if len(name_words) > 1 and " ".join(name_words[:-1]) in declared:
-            sys.stderr.write(
-                "gen_bundle_font_manifest: %r looks like a legacy face name "
-                "and is not in the measured table. Measure it one browser "
-                "per name against a certified retail and put it in the "
-                "right table." % alias_name + chr(10))
-
-    # The three sources merge here, and the order says who wins. Mozilla's
-    # table beats everything: if `kFontSubstitutes` already says where a name
-    # goes, that is Windows' answer and ours are inferences.
-    aliases = dict(aliases_from_windows)
-    aliases.update(aliases_from_faces)
-    for alias, target in build_aliases(gfx_dir):
-        aliases[alias] = target
-    # WARNING: aliases whose target is not a family we declare are NOT
-    # filtered. There are nine (David, FangSong, Miriam, Fixedsys, KaiTi,
-    # Rod, Mistral, System and Miriam Fixed) and they are INERT: `GetAlias`
-    # returns the target name, the caller looks it up among the families, does
-    # not find it, and falls to the fallback - exactly as if the alias were not
-    # there. Removing them would be a change that moves no measurement, and
-    # that is the category this project refuses by rule. They stay, and the
-    # fact that they are inert is recorded as known bug B159.
     return {"families": result_families,
-            "aliases": [(a, t) for a, t in sorted(aliases.items())],
+            "aliases": build_aliases(source["substitutes"], gfx_dir,
+                                     sorted(opsz.items()),
+                                     [f["name"] for f in result_families])
+            + _localized_aliases(localized, declared | {n.lower() for n in families}),
             "script_fallback": build_script_fallback(gfx_dir, intl_dir)}
 
 
@@ -889,12 +740,11 @@ def emit_manifest(manifest: dict) -> str:
         "#   of any font FILE - it is what the rasteriser does to a glyph edge - so it",
         "#   is declared by invisible_core and delivered as a pref. Keeping it here as",
         "#   well would have been a second copy of a value with one owner.",
-        "# A|alias|target  - canonical Windows font-substitute table, applied on EVERY OS.",
-        "#   Replaces the per-host lookup: Windows read these from the registry",
-        "#   (HKLM\\...\\FontSubstitutes) with no bundle-only gate, so the set varied by",
-        "#   machine, and Linux/macOS had none at all. Source: Mozilla's own",
-        "#   kFontSubstitutes (StandardFonts-win10.inc) + sDirectWriteSubs, parsed from",
-        "#   the tree so there is no second copy to drift.",
+        "# A|alias|target  - Windows font substitutes, applied on EVERY OS in place of",
+        "#   the per-host lookup of HKLM\\...\\FontSubstitutes. Sources: that table of the",
+        "#   reference Windows (windows-font-source.json), Mozilla's sDirectWriteSubs,",
+        "#   the optical sizes of the bundled variable fonts and their localized names",
+        "#   (name table, UTF-8).",
         "# f|file|index|w_min|w_max|stretch_min|stretch_max|style|psname"
         "|upem|ascent|descent|lineGap|xHeight|capHeight"
         "|underlineOffset|underlineSize|strikeoutOffset|strikeoutSize",
@@ -952,7 +802,7 @@ def main():
     fonts_dir = os.path.normpath(os.path.join(scripts_dir, "..", "browser", "fonts"))
     manifest = build_manifest(fonts_dir)
     out_path = os.path.join(fonts_dir, "bundle-fonts.list")
-    with open(out_path, "w", encoding="ascii", newline="\n") as f:
+    with open(out_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(emit_manifest(manifest))
     print(f"wrote {out_path} ({len(manifest['families'])} families)")
 

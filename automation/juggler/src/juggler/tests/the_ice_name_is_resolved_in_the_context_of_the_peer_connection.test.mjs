@@ -14,8 +14,8 @@
 // gathers, NR_ICE_REG_USE_NR_RESOLVER_FOR_TCP is set only in the parent process, so the name
 // reaches NrTcpSocket::connect -> WebrtcTCPSocket::OpenWithoutHttpProxy, which creates an
 // nsSocketTransport whose origin attributes are the default ones. nsSocketTransport::ResolveHost
-// then asks the DNS service for userContextId 0, which is in no context's DoH list
-// (network.trr.stealth.contexts): the name is resolved by the machine's resolver. The same
+// then asks the DNS service for userContextId 0, which has no road with a proxy
+// (network.trr.stealth.roads): the name is resolved by the machine's resolver. The same
 // attributes are therefore given to that transport, before it is bound (it refuses them once its
 // socket exists), whenever the socket has a proxy config (the config carries the load info of the
 // PeerConnection).

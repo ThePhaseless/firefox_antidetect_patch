@@ -277,6 +277,43 @@ def test_rewire_red_the_variable_is_not_passed_or_the_call_is_wrapped_in_more():
     assert "C5" in rules(mid("  x = StealthX(this, x && y);" + MARK))
 
 
+RUST_REWIRE_LINE = "let backends = stealth_webgpu_adapter::stealth_bundled_vulkan(backends);"
+
+
+def test_rewire_in_rust_a_let_that_shadows_the_variable_with_a_call_of_ours_that_takes_it():
+    """A Rust `let` binding is not mutable: the shadowing `let x = stealth_f(x);` is how a rewire is written there (G61)."""
+    assert hc.line_form("rs", "server.rs", RUST_REWIRE_LINE, "", "add", "mid", False) == ("rewire", "(backends)")
+    one_form(mid("  " + RUST_REWIRE_LINE + MARK, file="gfx/wgpu_bindings/src/server.rs"), "rewire")
+    for code in ("let x = crate::stealth_a::stealth_f( x );", "let x = self::stealth_f(x);", "let x = super::stealth_f(x);"):
+        assert hc.line_form("rs", "a.rs", code, "", "add", "mid", False)[0] == "rewire", code
+
+
+@pytest.mark.parametrize("ft,base,code", [
+    ("rs", "a.rs", "let mut x = stealth_f(x);"),            # `let mut` is not accepted
+    ("rs", "a.rs", "let x: T = stealth_f(x);"),             # an annotated type
+    ("rs", "a.rs", "let x = stealth_f(y);"),                # another variable
+    ("rs", "a.rs", "let x = stealth_f(xy);"),               # a longer name
+    ("rs", "a.rs", "let x = stealth_f(x, y);"),             # more arguments
+    ("rs", "a.rs", "let x = stealth_f(&x);"),               # a different argument
+    ("rs", "a.rs", "let x = stealth_f(x.clone());"),
+    ("rs", "a.rs", "let x = stealth_f(x).unwrap();"),       # more than the call
+    ("rs", "a.rs", "let x = stealth_f(x)?;"),
+    ("rs", "a.rs", "let x = stealth_f(x) + 1;"),
+    ("rs", "a.rs", "let x = foo(x);"),                      # not a function of ours
+    ("rs", "a.rs", "let x = wgt::stealth_f(x);"),           # a qualifier that is not a module of ours
+    ("rs", "a.rs", "let x = stealth_f::<T>(x);"),           # turbofish
+    ("js", "a.js", "let x = stealthX(x);"),                 # JavaScript: `let x = f(x)` is a TDZ error
+    ("mjs", "a.sys.mjs", "let x = stealthX(x);"),
+])
+def test_rewire_red_in_rust_only_the_exact_let_shadowing_and_never_in_javascript(ft, base, code):
+    assert hc.line_form(ft, base, code, "", "add", "mid", False)[0] == "unknown", code
+    assert forms_of(mid("  " + code + MARK, file="toolkit/" + base)) == ["unknown"], code
+
+
+def test_rewire_in_rust_the_assignment_without_let_is_the_generic_rewire():
+    assert hc.line_form("rs", "a.rs", "x = stealth_f(x);", "", "add", "mid", False) == ("rewire", "(x)")
+
+
 def test_a_rewire_names_the_variable_it_reassigns_so_c16_does_not_count_it():
     assert "rewire" in hc.EXEMPT_FOR_LOCALS
 
@@ -422,6 +459,17 @@ def test_member_red_cases_a_name_of_mozillas_or_an_initializer_that_is_more_than
     assert forms_of(cpp("uint32_t mStealthId = StealthId() + 1;")) == ["unknown"]
     assert forms_of(cpp("StealthLinkClickAfter local;")) == ["unknown"]                    # in a .cpp a member is named mX
     assert "C5" in rules(cpp("uint32_t mStealthId = StealthId() && x;"))
+
+
+def test_member_the_braces_of_a_stealth_type_are_a_call_of_its_constructor():
+    cls = ["   RefPtr<A> mA;", "   RefPtr<B> mB;", "%s", "   bool mC = false;", "   bool mD = false;", "   bool mE = false;", "   bool mF = false;"]
+
+    def cpp(line):
+        return patch("dom/Foo.cpp", [l if "%s" not in l else "+  " + line + MARK for l in cls], section="class Foo {")
+    one_form(cpp("StealthPlannedNavigation mStealth{mContent};"), "member")
+    assert forms_of(cpp("uint32_t mStealthId{Compute()};")) == ["unknown"]        # a name of ours is not enough: the type is not
+    assert forms_of(cpp("uint32_t mStealthId{StealthId()};")) == ["unknown"]
+    assert "C5" in rules(cpp("StealthX mStealth{a && b};"))
 
 
 def test_member_a_one_line_accessor_of_ours():

@@ -1,15 +1,3 @@
-diff --git a/toolkit/components/windowwatcher/moz.build b/toolkit/components/windowwatcher/moz.build
-index 4d1326dbbb1367a7f721cb6e36fec5c34442a223..54c299fef9cc6803792067c39a6ddf21b09773cb 100644
---- a/toolkit/components/windowwatcher/moz.build
-+++ b/toolkit/components/windowwatcher/moz.build
-@@ -30,6 +30,7 @@ UNIFIED_SOURCES += [
-     "nsOpenWindowInfo.cpp",
-     "nsWindowWatcher.cpp",
- ]
-+UNIFIED_SOURCES += ["JugglerWindowSize.cpp"]  # STEALTH-HOOK(automation/window-size)
- 
- FINAL_LIBRARY = "xul"
- # For nsJSUtils
 diff --git a/toolkit/components/windowwatcher/nsWindowWatcher.cpp b/toolkit/components/windowwatcher/nsWindowWatcher.cpp
 index a1044338912d917f109fb89bda437cece4007e09..4de5c2290a01997a5fe0784b15525055d56f6893 100644
 --- a/toolkit/components/windowwatcher/nsWindowWatcher.cpp

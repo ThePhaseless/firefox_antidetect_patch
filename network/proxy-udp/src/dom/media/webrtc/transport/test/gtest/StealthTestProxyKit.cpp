@@ -4,7 +4,7 @@
 
 // STEALTH-HOOK(network/proxy-udp)
 //
-// See StealthTestProxyKit.h. The filter is the one of netwerk/test/gtest/TestStealthSocksCredentials.cpp (a proxy filter that
+// See StealthTestProxyKit.h. The filter is the one of netwerk/test/gtest/TestStealthSocksUdp.cpp (a proxy filter that
 // answers the proxy the session was made with), the config is made as PeerConnectionImpl makes it.
 
 #include "StealthTestProxyKit.h"

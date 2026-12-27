@@ -19,35 +19,46 @@ const helper = new Helper();
 const Cc = Components.classes;
 const Ci = Components.interfaces;
 
-// Register JSWindowActors that will be instantiated for each frame.
-ActorManagerParent.addJSWindowActors({
-  JugglerFrame: {
-    parent: {
-      esModuleURI: 'resource://gre/modules/juggler/JugglerFrameParent.sys.mjs',
-    },
-    child: {
-      esModuleURI: 'resource://gre/modules/juggler/JugglerFrameChild.sys.mjs',
-      events: {
-        // Normally, we instantiate an actor when a new window is created.
-        DOMWindowCreated: {},
-        // However, for same-origin iframes, the navigation from about:blank
-        // to the URL will share the same window, so we need to also create
-        // an actor for a new document via DOMDocElementInserted.
-        DOMDocElementInserted: {},
-        // Also, listening to DOMContentLoaded.
-        DOMContentLoaded: {},
-        DOMWillOpenModalDialog: {},
-        DOMModalDialogClosed: {},
-        // A top-level document going into the back-forward cache, and coming
-        // back from it (`persisted` on both): JugglerFrameChild.handleEvent.
-        pagehide: {},
-        pageshow: {},
+// The JSWindowActors instantiated for each frame. Only for a driven browser: without --juggler-pipe no document
+// gets an agent.
+function registerFrameActors() {
+  ActorManagerParent.addJSWindowActors({
+    JugglerFrame: {
+      parent: {
+        esModuleURI: 'resource://gre/modules/juggler/JugglerFrameParent.sys.mjs',
       },
+      child: {
+        esModuleURI: 'resource://gre/modules/juggler/JugglerFrameChild.sys.mjs',
+        events: {
+          // Normally, we instantiate an actor when a new window is created.
+          DOMWindowCreated: {},
+          // However, for same-origin iframes, the navigation from about:blank
+          // to the URL will share the same window, so we need to also create
+          // an actor for a new document via DOMDocElementInserted.
+          DOMDocElementInserted: {},
+          // Also, listening to DOMContentLoaded.
+          DOMContentLoaded: {},
+          // The load of a document, heard on the root of its window: a page's `document.open()` removes every listener
+          // of the window itself (Document::Open), and the load of the document it writes would never be told. In the
+          // capture phase, the only one a `load` reaches there; the load of an element never reaches the window.
+          load: {capture: true},
+          DOMWillOpenModalDialog: {},
+          DOMModalDialogClosed: {},
+          // A top-level document going into the back-forward cache, and coming
+          // back from it (`persisted` on both): JugglerFrameChild.handleEvent.
+          pagehide: {},
+          pageshow: {},
+        },
+      },
+      allFrames: true,
+      safeForUntrustedWebProcess: true,
     },
-    allFrames: true,
-    safeForUntrustedWebProcess: true,
-  },
-});
+  });
+  // The modules of the actor are loaded when a content process is born. Loaded at its first document they were compiled and run between a page's responseEnd and
+  // its DOMContentLoaded, and the first load of every new site was longer than on retail by 10 to 20 ms. Delayed (the second argument): the processes born later get it too.
+  Services.ppmm.loadProcessScript("data:,if (Services.appinfo.processType === Services.appinfo.PROCESS_TYPE_CONTENT) "
+      + "ChromeUtils.importESModule('resource://gre/modules/juggler/JugglerFrameChild.sys.mjs');", true);
+}
 
 let browserStartupFinishedCallback;
 let browserStartupFinishedPromise = new Promise(x => browserStartupFinishedCallback = x);
@@ -85,6 +96,7 @@ export class Juggler {
         if (!jugglerPipeFlag)
           return;
         TargetRegistry.markDriven();
+        registerFrameActors();
         // The first point where the pipe flag is known: from here every proxied
         // channel is held until a command decides the road of the session. The
         // NetworkObserver (final-ui-startup) adopts this filter. If it cannot be

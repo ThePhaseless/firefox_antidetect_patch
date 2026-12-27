@@ -28,6 +28,18 @@ on:
       prevtag:
         type: string
         required: true
+      series_main:
+        description: the commit of main of this repository the whole run reads; the known defects are read from it
+        type: string
+        required: true
+      core_main:
+        description: the run's pin of the core's main; a workflow that takes one pin takes the three (scripts/ci/main_pins.py)
+        type: string
+        required: true
+      wrapper_main:
+        description: the run's pin of the wrapper's main, as core_main
+        type: string
+        required: true
       wrapper_ref:
         type: string
         default: main
@@ -69,6 +81,20 @@ jobs:
       - name: The series (this repository, this commit)
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { path: .series, fetch-depth: 1 }
+      - name: The known defects of the series, from main
+        shell: bash
+        env:
+          SERIES_MAIN: ${{ inputs.series_main }}
+          KIND: release
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -e
+          python3 .series/platform/ci/src/scripts/ci/git_network.py git -C .series fetch --no-tags --depth=1 origin "$SERIES_MAIN"
+          from="$SERIES_MAIN"
+          if [ "$KIND" != release ] && ! git -C .series cat-file -e "$SERIES_MAIN:tools/open-defects.json" 2>/dev/null; then from=HEAD; fi
+          mkdir -p .main-list/tools .main-list/docs/decisions
+          for f in tools/open_defects.py tools/failure.py tools/open-defects.json tools/regressions.json docs/decisions/ci-14-the-regression-registry-and-the-known-defects.md; do git -C .series show "$from:$f" > ".main-list/$f"; done
+          python3 .main-list/tools/open_defects.py --file .main-list/tools/open-defects.json --regressions .main-list/tools/regressions.json --kind "$KIND" ${RELEASE_TAG:+--release "${RELEASE_TAG#firefox-}"}
       # The closed directories of the series (CLOSED.json), fetched read-only with the deploy key, which is in THIS step's env and nowhere else, and checked against
       # their pinned tree_sha256 (scripts/ci/fetch_closed.py). A release is always checked with them: the next step requires them.
       - name: The closed directories of the series

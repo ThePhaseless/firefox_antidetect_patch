@@ -25,9 +25,16 @@ assign(path, diff_blocks, folders_known, backport_folders)   pure: one file's ch
     Every red is a failure.fail(where, what, fix, rule) with where `<path>:<line>` (the line of the head; of the line after the cut for a
     block that only removes), and the file is not split until it is fixed.
 
-Files whose inventory category is `backport` are NOT split. The vendored files of a backport folder (and upstream code of a Mozilla
-commit) carry no markers: the caller gives them whole to their folder (a plan value that is the folder name), and assign is not called
-for them (make_plan does that). The same holds for a file git calls binary: it has no lines to give.
+A file whose inventory category is `backport` (the vendored files of a backport folder, the upstream code of a Mozilla commit) goes
+to the folder of the backport, but a line of ours in it follows its marker like any other. For a file with an upstream commit
+(`upstream`: the added lines of the stored diff of the commit, BACKPORT.json `files.<path>.diff`) that has a marked changed line,
+make_plan calls assign with `upstream_folder` = the backport folder: an unmarked added line of the upstream commit is the backport's,
+and so are the lines a block removes unless no added line of it is upstream's (a rewrite of ours); a line with a marker goes to the
+folder the marker names, which SERIES places after the backport, so its lines are applied on top of the backport's; a blank or body
+line of ours with no marker goes with the marked lines of its block, as in any file; any other unmarked line is red (neither upstream's
+nor marked). So the hooks.patch of the backport stays the diff of the upstream commit byte for byte (check backport-01). A backport
+file with no marked line, one with no upstream diff (the vendored files carry no marker) and a file git calls binary (it has no
+lines to give) go whole to the backport folder (a plan value that is the folder name).
 
 folder_patches(source, base, head, plan, series_order)   {folder: hooks.patch bytes} (a dict with `.problems`: the reds, and the files
     it left out because of them). `plan` is {path: Assignment, or the folder name for a whole file}.
@@ -157,9 +164,15 @@ def _near(folders_known, name: str) -> str:
     return "did you mean %s? " % close[0] if close else ""
 
 
-def assign(path: str, diff_blocks, folders_known, backport_folders, file_folder=None) -> Assignment:
+def assign(path: str, diff_blocks, folders_known, backport_folders, file_folder=None, upstream_folder=None,
+           upstream_lines=frozenset()) -> Assignment:
     """The folder of every changed line of `path` (see the module text). `diff_blocks` is a list of Block. `file_folder` is only the
-    last resort for a removal in a file with no marker at all. Pure: no git, no file."""
+    last resort for a removal in a file with no marker at all. `upstream_folder` is the backport folder of a file of category backport:
+    an added line with no marker that is a line of the upstream commit (`upstream_lines`: the added lines of its stored diff of the
+    file) is the backport's, and so are the lines a block removes unless no added line of it is upstream's (a rewrite of ours takes the
+    removed lines with it, as in any file). Every other line follows the rules above: the marked lines are the folder their marker names,
+    a blank or body line of ours goes with the marked lines of its block, and an unmarked line that is neither upstream's nor in a block
+    with a marker is red. Pure: no git, no file."""
     known = set(folders_known)
     blocks = list(diff_blocks)
     problems = []
@@ -180,6 +193,9 @@ def assign(path: str, diff_blocks, folders_known, backport_folders, file_folder=
     added = []
     for block, row in zip(blocks, marks):
         owners = list(row)
+        keep = [False] * len(row)          # the lines of the upstream commit: the backport's
+        if upstream_folder is not None:
+            keep = [not row[j] and line in upstream_lines and bool(line.strip() or not any(row)) for j, line in enumerate(block.new)]
         if block.new and any(row):
             above, last = [], None
             for folder in row:
@@ -191,7 +207,7 @@ def assign(path: str, diff_blocks, folders_known, backport_folders, file_folder=
                 below.append(last)
             below.reverse()
             for j in range(len(row)):
-                if row[j]:
+                if row[j] or keep[j]:
                     continue
                 if above[j] and below[j] and above[j] != below[j] and block.new[j].strip():
                     problems.append(fail(
@@ -203,17 +219,23 @@ def assign(path: str, diff_blocks, folders_known, backport_folders, file_folder=
                     owners[j] = above[j]          # a whitespace-only line between two folders' hooks goes with the hook above it
                 else:
                     owners[j] = above[j] or below[j]
-        elif block.new:
+        elif block.new and not all(keep):
+            loose = keep.count(False)
             problems.append(fail(
-                _where(path, block), "untagged change: %d added line%s, none with a marker" % (len(block.new), "" if len(block.new) == 1 else "s"),
+                _where(path, block, keep.index(False)), "untagged change: %d added line%s, none with a marker%s"
+                % (loose, "" if loose == 1 else "s", "" if upstream_folder is None else " and not in the upstream commit of %s" % upstream_folder),
                 "end the hook line with its marker, `STEALTH-HOOK(<folder>)` in a comment of the file's type, naming the folder that owns "
                 "the change", RULE))
+        owners = [upstream_folder if keep[j] else owner for j, owner in enumerate(owners)]
         added.append(owners)
 
     removed = []
     for bi, (block, row) in enumerate(zip(blocks, marks)):
         if not block.old:
             removed.append(None)
+            continue
+        if upstream_folder is not None and (not block.new or upstream_folder in added[bi]):
+            removed.append(upstream_folder)          # upstream's own change (a rewrite of ours adds no line of upstream's)
             continue
         if block.new:
             named = {f for f in row if f}
@@ -253,20 +275,40 @@ def _removal_owner(bi: int, blocks: list, marks: list, file_marks: set, file_fol
 
 # ---------------------------------------------------------------------------------------------------- the plan
 
-def make_plan(source: Path, base: str, head: str, files: dict, folders_known, backport_folders) -> dict:
-    """{path: Assignment or folder name} for `files`, {path: (folder of its inventory feature, category)}: a file of category backport,
-    or one git calls binary, goes whole to that folder; every other one is split by assign. Two git commands per CHUNK paths (the binary
-    list and the diff), not one per file."""
+def make_plan(source: Path, base: str, head: str, files: dict, folders_known, backport_folders, upstream=None) -> dict:
+    """{path: Assignment or folder name} for `files`, {path: (folder of its inventory feature, category)}: a file git calls binary goes
+    whole to that folder; so does a file of category backport with no line of ours (no marker in its diff) or whose upstream commit is not
+    in `upstream` ({path: the added lines of the stored diff of the upstream commit}: the vendored files carry no marker); a file of
+    category backport that has marked lines and an upstream diff is split by assign with the backport folder as `upstream_folder` (the
+    module text); every other one is split by assign. Two git commands per CHUNK paths (the binary list and the diff), not one per
+    file, and one more per CHUNK paths of category backport with an upstream diff (the ones whose diff has a marker)."""
     plan = {}
-    splittable = [p for p, (_f, cat) in files.items() if cat != "backport"]
+    upstream = upstream or {}
+    backports = [p for p, (_f, cat) in files.items() if cat == "backport" and p in upstream]
+    marked = _marked_paths(source, base, head, backports)
+    splittable = [p for p, (_f, cat) in files.items() if cat != "backport" or p in marked]
     binary = _binary_paths(source, base, head, splittable)
     blocks = diff_blocks_of(source, base, head, [p for p in splittable if p not in binary])
     for path, (folder, category) in sorted(files.items()):
-        if category == "backport" or path in binary:
+        if path in binary or (category == "backport" and path not in marked):
             plan[path] = folder
-        else:
+            continue
+        if category != "backport":
             plan[path] = assign(path, blocks[path], folders_known, backport_folders, file_folder=folder)
+            continue
+        owned = assign(path, blocks[path], folders_known, backport_folders, upstream_folder=folder, upstream_lines=upstream[path])
+        plan[path] = folder if not owned.problems and owned.folders == [folder] else owned     # only the backport's own lines: whole
     return plan
+
+
+def _marked_paths(source: Path, base: str, head: str, paths: list) -> set:
+    """The paths whose diff changes a line with a marker (`git diff -G`): the files of a backport that carry a line of ours."""
+    found = set()
+    for part in _chunks(sorted(paths)):
+        out = subprocess.run(["git", "-C", str(source), "-c", "core.quotepath=false", "diff", "--name-only", "-z", "--no-renames", "-G", "STEALTH-HOOK",
+                              base, head, "--", *part], check=True, capture_output=True).stdout
+        found |= {name.decode("utf-8", errors="replace") for name in out.split(b"\0") if name}
+    return found
 
 
 def _binary_paths(source: Path, base: str, head: str, paths: list) -> set:

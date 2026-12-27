@@ -14,11 +14,15 @@
 // outer window in device pixels, the content of the window in device pixels,
 // and the innerWidth x innerHeight the page reads.
 
+#include <cmath>
 #include <iterator>
 
 #include "StealthDeclarationGate.h"
 #include "Units.h"
 #include "gtest/gtest.h"
+#include "mozilla/Services.h"
+#include "nsCOMPtr.h"
+#include "nsIObserverService.h"
 
 using namespace mozilla;
 
@@ -56,6 +60,11 @@ gfx::StealthPopupSizingInput InputOf(const Scale& aScale,
   gfx::StealthPopupSizingInput input;
   input.mScale = aScale.mScale;
   input.mAvailCss = aScale.mAvail;
+  // The work area in device pixels: at these scales it is the CSS work area
+  // times the scale, exactly (the taskbar is 48 CSS pixels at every one).
+  input.mAvailDevice = LayoutDeviceIntSize(
+      int32_t(std::lround(float(aScale.mAvail.width) * aScale.mScale)),
+      int32_t(std::lround(float(aScale.mAvail.height) * aScale.mScale)));
   input.mNonClient =
       LayoutDeviceIntSize(margin.LeftRight(), margin.TopBottom());
   input.mToolbar = LayoutDeviceIntSize(
@@ -409,4 +418,138 @@ TEST(StealthPopupSizing, TheAskedSizeIsAtLeast100AndTheWindowAtMostTheWorkArea)
   const gfx::StealthPopupSizing large =
       gfx::StealthPopupWindowSize(input, Ask(5000, 5000));
   EXPECT_EQ(large.mWindow, LayoutDeviceIntSize(1920, 1032));
+}
+
+// 175%: apd is 34, not 34.3, so a window is sized at 60 / 34 = 1.7647 and a
+// page reads 1600 device pixels as 907 CSS pixels. The cells are the retail
+// Firefox 159 popup_sizes of capture r14 (RetailCaptures, branch
+// capture/window-geometry-r14-20261220, captures/firefox-159.0/github-runner/
+// 2026-12-20-window-geometry-r14/dpr1.75/1600x1200/a/raw.json): a 1600x1200
+// device screen, a 1600x1116 work area (907x632 CSS pixels), the frame of
+// those cells (border 12, client top 52, popup UI 124), and, per cell, the
+// native window and client rect (the content is the client rect less the
+// 72 pixels of the popup's toolbar) and the inner size the page reads.
+namespace {
+
+const Scale kScale175 = {1.75f, {12, 128, 124, 52}, CSSIntSize(907, 632)};
+
+gfx::StealthPopupSizingInput Input175(const CSSIntSize& aSpec) {
+  gfx::StealthPopupSizingInput input = InputOf(kScale175, aSpec);
+  input.mAvailDevice = LayoutDeviceIntSize(1600, 1116);
+  return input;
+}
+
+}  // namespace
+
+// The window browser-init sizes and the store that a maximized main window
+// leaves: the attribute is (816, 568) (0.9 x 907, 0.9 x 632), the frame adds
+// win(24) = 14 and win(12) = 7 CSS pixels, the window is R(830 x 1.7647) x
+// R(575 x 1.7647) = 1465x1015 device pixels and what is stored is that less the
+// frame over the scale, plus the frame again: 831x575, which is the size every
+// popup of the capture is born with (R(831 x 1.7647) = 1466 wide, R(575 x
+// 1.7647) = 1015 tall: the windows of left=100 and height=400 below).
+TEST(StealthPopupSizing, TheStoredWindowAtScale175IsTheWindowAPopupIsBornWith)
+{
+  const LayoutDeviceIntSize nonClient = MainNonClientOf(kScale175);
+  EXPECT_EQ(nonClient, LayoutDeviceIntSize(24, 12));
+  EXPECT_EQ(gfx::StealthFreshPopupSpec(
+                gfx::StealthFreshProfileSize(kScale175.mAvail).mSize,
+                nonClient, 1.75f),
+            CSSIntSize(830, 575));
+  EXPECT_EQ(StoredSpecOf(kScale175), CSSIntSize(831, 575));
+  const gfx::StealthPopupSizing born = gfx::StealthPopupWindowSize(
+      Input175(StoredSpecOf(kScale175)), gfx::StealthPopupAsk());
+  EXPECT_EQ(born.mWindow, LayoutDeviceIntSize(1466, 1015));
+  EXPECT_EQ(InnerOf(born, 1.75f), LayoutDeviceIntSize(817, 498));
+}
+
+TEST(StealthPopupSizing, ThePopupSizesAtScale175AreTheWindowsOfCaptureR14)
+{
+  struct Row {
+    const char* mName;
+    gfx::StealthPopupAsk mAsk;
+    LayoutDeviceIntSize mWindow;   // native window_rect size
+    LayoutDeviceIntSize mContent;  // native client_rect less the toolbar
+    LayoutDeviceIntSize mInner;    // innerWidth x innerHeight
+    // The window as SizeOpenedWindow clamps it (nsWindowWatcher.cpp:2299-2314
+    // and 2467-2489). Not a retail reading: no capture of r14 holds it, the
+    // column is those two Gecko formulas worked on the captured device sizes.
+    LayoutDeviceIntSize mWindowCss;
+  };
+  const Row rows[] = {
+      {"width=500,height=400", Ask(500, 400), LayoutDeviceIntSize(906, 842),
+       LayoutDeviceIntSize(882, 706), LayoutDeviceIntSize(500, 400),
+       LayoutDeviceIntSize(514, 477)},
+      {"width=300,height=200", Ask(300, 200), LayoutDeviceIntSize(553, 489),
+       LayoutDeviceIntSize(529, 353), LayoutDeviceIntSize(300, 200),
+       LayoutDeviceIntSize(314, 277)},
+      {"width=500", AskWidth(500), LayoutDeviceIntSize(907, 1015),
+       LayoutDeviceIntSize(883, 879), LayoutDeviceIntSize(500, 498),
+       LayoutDeviceIntSize(514, 575)},
+      {"height=400", AskHeight(400), LayoutDeviceIntSize(1466, 842),
+       LayoutDeviceIntSize(1442, 706), LayoutDeviceIntSize(817, 400),
+       LayoutDeviceIntSize(831, 477)},
+      // The window is 600 + 77 more than the 637.7 CSS pixels of the work
+      // area over the nominal scale (not the 632 a page reads): the content
+      // is cut to 560 and the window is 1124 tall; the position sees 677.
+      {"width=800,height=600", Ask(800, 600), LayoutDeviceIntSize(1436, 1124),
+       LayoutDeviceIntSize(1412, 988), LayoutDeviceIntSize(800, 560),
+       LayoutDeviceIntSize(814, 677)},
+  };
+  for (const Row& row : rows) {
+    SCOPED_TRACE(row.mName);
+    const gfx::StealthPopupSizing sizing = gfx::StealthPopupWindowSize(
+        Input175(StoredSpecOf(kScale175)), row.mAsk);
+    EXPECT_EQ(sizing.mWindow, row.mWindow);
+    EXPECT_EQ(sizing.mContent, row.mContent);
+    EXPECT_EQ(InnerOf(sizing, 1.75f), row.mInner);
+    EXPECT_EQ(LayoutDeviceIntSize(sizing.mWindowCss.width,
+                                  sizing.mWindowCss.height),
+              row.mWindowCss);
+  }
+}
+
+// 225%: apd is 27 (60 / 2.25 = 26.7), a window is sized at 60 / 27 = 2.2222.
+// No retail capture has this scale yet: the expected values are Gecko's
+// formulas worked by hand (AppWindow.cpp:1272-1273, :1954, :379-383;
+// nsWindowWatcher.cpp:2299-2314, :2467-2489), for the 2880x1620 device screen
+// whose work area is 2880x1560 device pixels (1296x702 CSS pixels: 2880 x 27 /
+// 60, 1560 x 27 / 60 = 702): the attribute is (1166, 631), the main frame of
+// (34, 17) device pixels is win = 15 and 8 CSS pixels, so the spec is
+// (1181, 639); the window is R(1181 x 2.2222) x R(639 x 2.2222) = 2624x1420;
+// the stored size is win(2624 - 34) + 15 = 1166 + 15 and win(1420 - 17) + 8 =
+// 631 + 8: 1181x639 again at this scale. The frame {17, 1, 180, 75} is not a
+// retail capture either: it is `_frame(2.25)` of the core (invisible_core
+// constants.py:148-153), built from the core's window-frame functions.
+TEST(StealthPopupSizing, TheStoredWindowAtScale225IsTheFormulasValue)
+{
+  const Scale scale = {2.25f, {17, 1, 180, 75}, CSSIntSize(1296, 702)};
+  const LayoutDeviceIntSize nonClient = MainNonClientOf(scale);
+  EXPECT_EQ(nonClient, LayoutDeviceIntSize(34, 17));
+  EXPECT_EQ(gfx::StealthFreshPopupSpec(
+                gfx::StealthFreshProfileSize(scale.mAvail).mSize, nonClient,
+                2.25f),
+            CSSIntSize(1181, 639));
+  EXPECT_EQ(StoredSpecOf(scale), CSSIntSize(1181, 639));
+}
+
+// What is declared about a window lasts as long as its browsing context. No
+// context has the id used here, so the sweep that follows a discarded context
+// drops it.
+TEST(StealthPopupSizing, WhatIsKeptForAContextEndsWithTheContext)
+{
+  const uint64_t id = uint64_t(1) << 52;
+  gfx::StealthDeclaredPopup popup;
+  popup.mPosition = Some(LayoutDeviceIntPoint(30, 40));
+  popup.mRestored = true;
+  gfx::StealthKeepPopup(id, popup);
+  EXPECT_EQ(gfx::StealthPopupOfContext(id).mPosition,
+            Some(LayoutDeviceIntPoint(30, 40)));
+  EXPECT_TRUE(gfx::StealthPopupOfContext(id).mRestored);
+
+  nsCOMPtr<nsIObserverService> observers = services::GetObserverService();
+  ASSERT_TRUE(observers);
+  observers->NotifyObservers(nullptr, "browsing-context-discarded", nullptr);
+  EXPECT_TRUE(gfx::StealthPopupOfContext(id).mPosition.isNothing());
+  EXPECT_FALSE(gfx::StealthPopupOfContext(id).mRestored);
 }

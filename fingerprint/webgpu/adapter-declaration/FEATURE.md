@@ -2,7 +2,7 @@
 
 Category: spoof
 Prefs: zoom.stealth.webgpu.adapter, zoom.stealth.webgpu.features, zoom.stealth.webgpu.limits, zoom.stealth.fpp.hw_seed (the software adapter on Windows)
-Test: gfx/tests/gtest/TestStealthWebGPUDeclaration.cpp (StealthWebGPUDeclaration.*, among them RequestDeviceIsClampedToTheRealAdapter (the descriptor sent to wgpu is clamped to the host adapter; engine off leaves it as Firefox builds it); StealthWebGPUBundledVulkan.AllowWebGPUFollowsTheBundledVulkan, Linux x86_64 (StealthWebGPUPlatformInit maps our driver and leaves AllowWebGPU as Firefox decided; engine off leaves it alone); StealthWebGPUAdapter.*, Windows only (among them NoCompositorDeviceLeavesNoUninitialisedLuid: the compositor LUID the server reads is the same whatever the memory held before the call): on the GPU-less CI runner the compositor search finds nothing and the adapter must be WARP, engine off keeps null, a found adapter is left alone). Wrapper e2e (tests/test_webgpu_adapter_is_declared_e2e.py: the page sees the declared features, limits and isFallbackAdapter, forceFallbackAdapter answers true, a requestDevice at a declared maximum succeeds; a declared GPU without Direct3D 12 resolves requestAdapter with null and an unknown featureLevel warns and resolves null as stock; tests/test_webgpu_external_texture_e2e.py: importExternalTexture exists on every OS). Host gate: navigator.gpu.requestAdapter() non-null with info.isFallbackAdapter false on the GPU-less Windows runner. Linux x86_64: StealthWebGPUBundledVulkan.* (the loader's name leads to our lavapipe, the adapter is ours at 128 bits and has every declared limit, no host libvulkan is mapped); scripts/ci/test_ci.py (the workflow builds and ships it, the library check). StealthWebGPUInstanceEnv.TheHostsVariablesDoNotReachTheInstance (Windows only): the wgpu instance flags with the host's WGPU_* variables set equal stock's with none set when the engine is on, and stock still reads them; StealthWebGPUInstanceEnv.WgpuTraceIsNeverRead: with the engine on `WGPU_TRACE` is not read (the answer is none whatever the host sets), and with the engine off it is Mozilla's read.
+Test: gfx/tests/gtest/TestStealthWebGPUDeclaration.cpp (StealthWebGPUDeclaration.*, among them RequestDeviceIsClampedToTheRealAdapter (the request the server gives wgpu is cut to the host adapter and the answer is what was asked; engine off leaves it as Firefox builds it); StealthWebGPUDeclaration.DeviceStageLimitsAreTheLargestAsked (the answered per-stage limits are raised to the largest asked, as wgpu does); StealthWebGPUDeclaration.TheDeclaredOrderDoesNotReachThePage (the declaration reaches the constructor's loop as bits); StealthWebGPUBundledVulkan.AllowWebGPUFollowsTheBundledVulkan, Linux x86_64 (StealthWebGPUPlatformInit maps nothing and leaves AllowWebGPU as Firefox decided when our driver is there; engine off leaves it alone); StealthWebGPUBundledVulkan.StartupLeavesTheDriverToTheFirstServer, Linux x86_64 (in a fresh process: after startup our driver is not mapped; the first server maps it under the loader's name and the adapter is ours); StealthWebGPUBundledVulkan.AnotherLoaderNamedLikeOursIsNeverUsed, Linux x86_64 (in a fresh process: with another loader mapped under the name libvulkan.so.1 after startup, the first server maps nothing of ours, Vulkan leaves its backends and there is no adapter, never the host's); StealthWebGPUAdapter.* (gfx/tests/gtest/TestStealthWebGPUDeclaration.cpp), Windows only (among them NoCompositorDeviceLeavesNoUninitialisedLuid: the compositor LUID the server reads is the same whatever the memory held before the call): on the GPU-less CI runner the compositor search finds nothing and the adapter must be WARP, engine off keeps null, a found adapter is left alone). Wrapper e2e (tests/test_webgpu_adapter_is_declared_e2e.py: the page sees the declared features, limits and isFallbackAdapter, forceFallbackAdapter answers true, a requestDevice at a declared maximum succeeds; a declared GPU without Direct3D 12 resolves requestAdapter with null and an unknown featureLevel warns and resolves null as stock; tests/test_webgpu_external_texture_e2e.py: importExternalTexture exists on every OS). Host gate: navigator.gpu.requestAdapter() non-null with info.isFallbackAdapter false on the GPU-less Windows runner. Linux x86_64: StealthWebGPUBundledVulkan.* (the loader's name leads to our lavapipe, the adapter is ours at 128 bits and has every declared limit, no host libvulkan is mapped); scripts/ci/test_ci.py (the workflow builds and ships it, the library check).
 
 ## What it does
 
@@ -26,12 +26,13 @@ isFallbackAdapter true, one extra feature (clip-distances) and different limits.
 GPU without Direct3D 12 (requestAdapter resolves null, as on such a machine). isFallbackAdapter is true
 only for an adapter asked for with forceFallbackAdapter, as retail's WARP answers.
 
-What reaches wgpu stays real: RequestDevice reports the limits and features the page asked for, as
-Firefox does, but the descriptor sent to wgpu is clamped to the host adapter, so asking for a
-declared maximum the host lacks still gives a device.
+What reaches wgpu stays real: the server cuts the features and limits of a RequestDevice to what the
+host adapter supports, so asking for a declared maximum the host lacks still gives a device, and
+`device.limits` answers what the page asked for, as on retail, with the per-stage limits raised to the
+largest asked as wgpu does.
 
-The hook ceiling of gfx/tests/gtest/moz.build (owned by fingerprint/canvas/noise-projection) counts
-one line that registers this folder's gtest.
+`adapter.features` is a setlike a page iterates, so its order is Firefox's: the declaration reaches the
+loop of `Adapter::Adapter` as feature bits, and the loop inserts them in the order of the bits.
 
 ## Linux: our own Vulkan driver
 
@@ -42,26 +43,37 @@ by `scripts/ci/lavapipe_build.py` from pinned Mesa and LLVM, patched so no host
 value reaches it: no environment, the x86-64 baseline, exact sqrt, fixed heap,
 budget and threads, no udmabuf). There is no Vulkan loader: the library carries
 the loader's SONAME and exports `vkGetInstanceProcAddr`, and
-`StealthWebGPUPlatformInit` (gfxPlatform::InitWebGPUConfig, parent) maps it before
-wgpu opens "libvulkan.so.1" by name. Fail closed: a host loader mapped first, a
-missing file or a name that leads elsewhere turn WebGPU off. x86_64 only: arm64
+`StealthWebGPUPlatformInit` (gfxPlatform::InitWebGPUConfig, parent) only decides whether it can be
+used and maps nothing; the first WebGPU server maps it in `wgpu_server_new` (`stealth_bundled_vulkan`),
+right before wgpu opens "libvulkan.so.1" by name, so a browser whose pages never use WebGPU does not
+carry it. Fail closed: a host loader mapped first or a missing file turn WebGPU off at startup; a mapping
+that fails at the first server (another loader under the name, a file that cannot be mapped) takes Vulkan
+out of the server's backends, and there is no adapter rather than the host's. x86_64 only: arm64
 ships without it and WebGPU answers null there.
 
-The WebGPU server's wgpu instance does not read the host's environment. `wgpu_server_new` reads seven `WGPU_*` variables into its instance flags (`InstanceFlags::with_env()`) and `adapter_request_device` reads `WGPU_TRACE`; these are the environment reads reachable in a release build. Mozilla's expressions stay the source of the flags and of the trace directory, and each is wrapped by a call of ours: `.with_env()` becomes `.stealth_with_env()` (the trait method `StealthInstanceFlagsEnv`, brought into scope by `use ... as _`), and `std::env::var_os("WGPU_TRACE")` becomes `stealth_webgpu_env::stealth_var_os("WGPU_TRACE")`. With the engine on the flags are the ones of Mozilla's expression with no variable set and the trace directory is none; with the engine off both do what Mozilla's code does (`gfx/wgpu_bindings/src/stealth_webgpu_env.rs`). The series' prebuild check 13 is red on a new read of the environment in these sources.
+The host's `WGPU_*` variables do not reach the engine: invisible_core removes every variable whose name starts
+with `WGPU_` from the environment it launches the engine with, and a core test
+(`invisible_core/tests/test_the_wgpu_names_the_engine_reads_are_removed.py`, run by the series' checks on the Firefox tag)
+fails on a name the engine's wgpu sources know and the core does not remove. The engine has no hook for them.
+Started without the core nothing is declared and the variables act as in stock Firefox, so a page reads no
+difference from it.
 
-## Known defect
+## Tests by hook
 
-maxBindingsPerBindGroup on Linux: retail on D3D12 reports u32::MAX; our lavapipe holds about 2^20 because it sizes a descriptor set layout by the highest binding number. A page binding at an index above that fails on Linux and not on retail. The gtest StealthWebGPUBundledVulkan.TheAdapterIsOursAndHoldsTheDeclaration lists it by name and fails on any other gap or when this one closes. The work that closes it: dense Vulkan binding indices per layout in wgpu-hal and in naga's SPIR-V output.
+- `Instance::RequestAdapter`, the features, limits and `isFallbackAdapter`: wrapper:tests/test_webgpu_adapter_is_declared_e2e.py::test_the_page_sees_the_declared_adapter_e2e.
+- The device request cut to the host and its answer (`server.rs`): wrapper:tests/test_webgpu_adapter_is_declared_e2e.py::test_a_declared_limit_above_the_real_one_still_gives_a_device_e2e (red when the descriptor reaches wgpu uncut).
+- `settle` (the software adapter): wrapper:tests/test_webgpu_adapter_is_declared_e2e.py::test_the_page_sees_the_declared_adapter_e2e, its adapter is not null on the GPU-less Windows runner.
+- LUID, `StealthWebGPUPlatformInit`, the bundled driver: the gtests above. `StealthWebGPUPlatformInit` has no test from a page: with the driver missing or a host loader mapped there is no adapter either way.
 
 ## Hooks in Mozilla files
 
-- `dom/webgpu/Adapter.cpp`: the include in a block of ours after Mozilla's (registration); `if (StealthWebGPUDeclared()) return StealthWebGPUIsFallback(mParent.get());` first statement of `AdapterInfo::IsFallbackAdapter` (guard with a value, G15; the engine is on, and the answer is the note the request left for the adapter, false for one without a note); the forward declaration of `ToJsKey` (registration, G40: it is Adapter.cpp's own static, declared so the declaration is keyed by the names the page reads); `StealthWebGPUDeclareAdapter(...)` in `Adapter::Adapter` right after the `while (remainingFeatureBits)` loop (anchor: the loop fills the features from the host's adapter, the hook replaces them with the declared set, before `Core_features_and_limits` and the RFP clamp that Mozilla applies after; it cannot go first, the loop would fill them again, nor last, it would change the order with RFP; `aInfo` is shared with `mInfoInner`, which RequestDevice uses as the real adapter, so it is not changed at birth); `StealthWebGPUClampToReal(ffiDesc, *mInfoInner, ...)` in `Adapter::RequestDevice` after `ffiDesc.required_limits = deviceLimits;` (anchor: it changes the local `ffiDesc` that Mozilla passes to `wgpu_client_request_device` on the next line).
+- `dom/webgpu/Adapter.cpp`: the include in a block of ours after Mozilla's (registration); `if (StealthWebGPUDeclared()) return StealthWebGPUIsFallback(mParent.get());` first statement of `AdapterInfo::IsFallbackAdapter` (guard with a value; the engine is on, and the answer is the note the request left for the adapter, false for one without a note); the include of `StealthAdaptLimitKey.inc.h` at file scope before the constructor (registration: it declares Adapter.cpp's own static `ToJsKey`, so the declaration is keyed by the names the page reads); `remainingFeatureBits = StealthWebGPUFeatureBits(remainingFeatureBits);` before the `while (remainingFeatureBits)` loop of `Adapter::Adapter` (rewire: with the engine on the loop walks the declared bits instead of the host's, so it inserts them in Firefox's order; the function is in `StealthAdaptLimitKey.inc.h`, where Adapter.cpp's `FeatureImplementationStatus` names each bit); `StealthWebGPUDeclareAdapter(...)` right after the loop (anchor: it replaces the limits with the declared ones before the RFP clamp that Mozilla applies after).
 - `dom/webgpu/Instance.cpp`: the include; `if (StealthWebGPUNoAdapter(promise)) return promise.forget();` in `Instance::RequestAdapter` right after the power preference is computed (anchor with a guard: it must run after Mozilla's own checks (the rejections, the `JS::WarnUTF8` for `featureLevel` and `xrCompatible`, null for an unknown `featureLevel`), which a guard at the top would change for the page, and before `wgpu_client_request_adapter`, the request to the real adapter; `StealthWebGPUNoAdapter` resolves the promise with null when the declared GPU has no Direct3D 12 adapter, and refuses a declaration that is neither "d3d12" nor "none"); `StealthWebGPUNoteRequest(this, adapter_id, aOptions.mForceFallbackAdapter)` after `RawId adapter_id = ...` and before `EnqueueRequestAdapterPromise` (anchor: it needs `adapter_id`, and the Adapter constructor consumes the note when the answer arrives).
 - `dom/webgpu/ipc/WebGPUParent.cpp` (Windows): `StealthWebGPUZeroLuid(aOutLuid);` first statement of `wgpu_parent_get_compositor_device_luid` (notice): the out parameter is zeroed before Mozilla's code fills it only when it finds the LUID, so a missing compositor device reads as no match, not as uninitialised memory; the include.
 - `dom/webgpu/moz.build`: `EXPORTS.mozilla.webgpu += [...]` and `SOURCES += [...]` after the closing `]` of the lists (registration); non-unified because our file has file-static helpers with short names.
-- `gfx/thebes/gfxPlatform.cpp`: the include; `mozilla::webgpu::StealthWebGPUPlatformInit();` in `gfxPlatform::InitWebGPUConfig` after the `if (!IsGfxInfoStatusOkay(FEATURE_WEBGPU_EXTERNAL_TEXTURE...)) {...}` block and before the force-disable `#if` (anchor: the preload fails when a host Vulkan loader is already mapped, so it stays after the gfxInfo call of the external texture, which could map one; it is not a wrap of `SetAllowWebGPU`). Linux's Vulkan driver is ours (see above). Declared exception (G35): the line `#if !defined(XP_WIN) && !defined(XP_MACOSX) && 0` compiles out the force-disable of WebGPU external textures off Windows and macOS, because the engine presents Windows on every OS where the feature is on and the import runs on the shared-memory buffer path; restoring Mozilla's `#if` and wrapping `SetAllowWebGPUExternalTexture` is not provably identical (a user pref set to false, a gfxInfo blocklist).
-- `gfx/wgpu_bindings/src/server.rs`: the two `mod` lines of our files at file level after the `use` block (registration; the `#[path]` is relative to the folder of the file, `gfx/wgpu_bindings/src`); `use stealth_webgpu_env::StealthInstanceFlagsEnv as _;` after the `mod` line (registration); `.stealth_with_env();` in place of `.with_env();` in the `instance_flags` expression of `wgpu_server_new` (wrap-call: the called method gets our name, Mozilla's expression is unchanged); `stealth_webgpu_env::stealth_var_os("WGPU_TRACE")` in place of `std::env::var_os("WGPU_TRACE")` in `adapter_request_device` (wrap-call); `stealth_webgpu_adapter::settle(global, &desc, adapter_id, &mut result);` after the Windows compositor-LUID block of the `RequestAdapter` message (anchor: it changes `result`, which Mozilla reads on the next statement).
-- `modules/libpref/init/StaticPrefList.yaml`: `dom.webgpu.external-texture.enabled` takes `true` (Windows' value) on its own line in the `#else` branch (declared value: the pref has a mirror `once` and reads this default). The same file carries three hooks of network/proxy and network/doh (`network.proxy.type`, `network.trr.request_timeout_ms`, `network.trr.exclude-etc-hosts`); a file has one owner, and each of those folders carries its own.
+- `gfx/thebes/gfxPlatform.cpp`: the include; `mozilla::webgpu::StealthWebGPUPlatformInit();` in `gfxPlatform::InitWebGPUConfig` after the `if (!IsGfxInfoStatusOkay(FEATURE_WEBGPU_EXTERNAL_TEXTURE...)) {...}` block and before the force-disable `#if` (anchor: the decision answers false when a host Vulkan loader is already mapped, so it stays after the gfxInfo call of the external texture, which could map one; it is not a wrap of `SetAllowWebGPU`). Linux's Vulkan driver is ours (see above). Declared exception: the line `#if !defined(XP_WIN) && !defined(XP_MACOSX) && 0` compiles out the force-disable of WebGPU external textures off Windows and macOS, because the engine presents Windows on every OS where the feature is on and the import runs on the shared-memory buffer path; restoring Mozilla's `#if` and wrapping `SetAllowWebGPUExternalTexture` is not provably identical (a user pref set to false, a gfxInfo blocklist).
+- `gfx/wgpu_bindings/src/server.rs`: the `mod` line of our file at file level after the `use` block (registration; the `#[path]` is relative to the folder of the file, `gfx/wgpu_bindings/src`); `let backends = stealth_webgpu_adapter::stealth_bundled_vulkan(backends);` right after the `let backends = ...;` of `wgpu_server_new` (rewire, its Rust form: with the engine on it maps the bundled Vulkan driver under the loader's name before the instance opens the loader by name, and takes `VULKAN` out of the backends when it cannot be mapped; on any other OS and with the engine off the backends are returned as they came); `stealth_webgpu_adapter::settle(global, &desc, adapter_id, &mut result);` after the Windows compositor-LUID block of the `RequestAdapter` message (anchor: it changes `result`, which Mozilla reads on the next statement); `let (desc, asked) = stealth_webgpu_adapter::stealth_device_request(global, adapter_id, desc);` before the call that creates the device in the `RequestDevice` message (anchor: with the engine on wgpu gets the features and limits cut to the host adapter); `stealth_webgpu_adapter::stealth_device_answer(asked, global.device_limits(device_id))` around the limits of the answer (wrap: the answer is what was asked for). The per-stage rule of the answer is a copy of wgpu-core's, which is private: `STEALTH-MIRROR(webgpu-stage-limits)` in our file.
+- `modules/libpref/init/StaticPrefList.yaml`: `dom.webgpu.external-texture.enabled` takes `true` (Windows' value) on its own line in the `#else` branch (declared value: the pref has a mirror `once` and reads this default).
 
 ## Our own files
 
@@ -69,7 +81,7 @@ maxBindingsPerBindGroup on Linux: retail on D3D12 reports u32::MAX; our lavapipe
 - `dom/webgpu/StealthWebGPUDeclaration.h`
 - `gfx/tests/gtest/TestStealthWebGPUDeclaration.cpp`
 - `gfx/wgpu_bindings/src/stealth_webgpu_adapter.rs`
-- `gfx/wgpu_bindings/src/stealth_webgpu_env.rs`
+- `dom/webgpu/StealthAdaptLimitKey.inc.h`
 
 External textures (the host gate): retail Windows exposes GPUDevice.importExternalTexture
 and it works; without the declaration Linux has no such method, because dom.webgpu.external-texture.enabled defaults to false
@@ -77,5 +89,17 @@ off Windows and macOS, and with the pref on gfxPlatform::InitWebGPUConfig force-
 ("not supported on this Operating System"). The pref takes Windows' value on its own line in
 StaticPrefList.yaml, and the force-disable is compiled out (one rewritten line each, in
 removed-budget.json); off Windows the import runs on the generic shared-memory buffer path.
-The same file carries a second hook, of network/proxy: `network.proxy.type` defaults to 0 on Mozilla's own line (a file has one owner, so
-the hunk is carried here; its feature, folder and test are network/proxy).
+
+## Shape
+
+chosen: hooks=22 files=8 removed=3 conflicts=0; declaration born in the wgpu server: hooks=15 files=6 removed=3 conflicts=0; why the declaration is read and refused in the content process, and born in the server a malformed one would take down the GPU process instead, a different result.
+
+The other shape would rewrite features, limits and device type in the `RequestAdapter` message of `gfx/wgpu_bindings/src/server.rs`
+(`process_message`) and drop the hooks of `dom/webgpu/Adapter.cpp` and `dom/webgpu/Instance.cpp`. `Adapter::Adapter` would then fill
+the page's adapter from the answer with no hook. The three declaration prefs would be read, and refused through `StealthRefuse`, in the
+process that runs the wgpu server, which every tab shares.
+
+## Port note
+
+Firefox 160 zeroes the compositor LUID out parameter itself: at that port `StealthWebGPUZeroLuid`, its line in
+`WebGPUParent.cpp` and its gtest are removed.

@@ -1,0 +1,14 @@
+[DEFAULT]
+skip-if = [
+  "os == 'android'",
+]
+
+["test_stealth_speculative_connect_dns_strategy.js"]
+
+["test_stealth_system_proxy_is_off.js"]
+
+["test_stealth_tunnel_timings.js"]
+head = "head_channels.js"
+support-files = [
+  "client-cert.p12",
+]

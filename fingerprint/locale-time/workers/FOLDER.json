@@ -1,3 +1,7 @@
 {
- "relation": "product"
+ "relation": "product",
+ "on": [
+  "pref:stealthfox.language.containers",
+  "pref:stealthfox.timezone.containers"
+ ]
 }

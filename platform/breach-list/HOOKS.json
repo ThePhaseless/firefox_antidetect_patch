@@ -1,0 +1,13 @@
+[
+ {
+  "file": "toolkit/components/passwordmgr/BreachAlertsData.sys.mjs",
+  "function": "export class BreachAlertsData {",
+  "kind": "add",
+  "form": "anchor",
+  "line": "ChromeUtils.importESModule(\"resource://gre/modules/juggler/StealthBreachList.sys.mjs\").stealthShareBreachList(BreachAlertsData);  // STEALTH-HOOK(platform/breach-list)",
+  "test": "node:juggler/tests/a_closed_window_leaves_no_breach_list_behind.test.mjs#twenty windows that closed left one listener, one reading of the list and no instance",
+  "anchor": "the last line of the module, after `export class BreachAlertsData`",
+  "why": "the class is handed to our module after its body, because the list must be shared before any window makes its instance",
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51596298103"
+ }
+]

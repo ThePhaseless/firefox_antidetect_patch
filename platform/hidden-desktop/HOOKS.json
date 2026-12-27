@@ -1,15 +1,11 @@
 [
  {
   "file": "dom/media/webrtc/moz.build",
-  "function": "EXPORTS.mozilla.media.webrtc += [",
+  "function": "SOURCES += [",
   "kind": "add",
   "form": "registration",
   "line": "TEST_DIRS += [\"tests/gtest\"]  # STEALTH-HOOK(platform/hidden-desktop)",
-  "test": "gtest:StealthWindowInputDesktop.OnlyAWindowOfThisProcessOnAnotherDesktopIsOff",
-  "quiet_anchor_why": {
-   "kind": "deferred",
-   "quieter": "dom/media/webrtc/moz.build:]"
-  }
+  "test": "gtest:StealthWindowInputDesktop.OnlyAWindowOfThisProcessOnAnotherDesktopIsOff"
  },
  {
   "file": "third_party/libwebrtc/modules/desktop_capture/cropping_window_capturer_win.cc",
@@ -25,7 +21,7 @@
   "kind": "add",
   "form": "anchor",
   "line": "  if (mozilla::StealthIsOffInputDesktop(selected)) return false;  // STEALTH-HOOK(platform/hidden-desktop)",
-  "test": "gtest:StealthWindowInputDesktop.OnlyAWindowOfThisProcessOnAnotherDesktopIsOff",
+  "test": "wrapper:tests/test_hidden_desktop.py::test_hidden_desktop_takes_the_window_off_screen_but_keeps_rendering",
   "anchor": "if (!window_capture_helper_.IsWindowVisibleOnCurrentDesktop(selected)) { return false; }",
   "why": "The hook needs `selected`, the local Mozilla computes from GetWindowToCapture() (private, not cheap to call again), and it must run after the visibility check and before the layered-window check so the order of the Windows calls is Mozilla's. A guard in the head of the function cannot name `selected`; the function has several early returns, so a function wrap would not give the same order."
  }

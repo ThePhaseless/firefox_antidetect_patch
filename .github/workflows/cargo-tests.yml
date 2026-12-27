@@ -169,11 +169,23 @@ jobs:
       - name: Keep the junit (this leg's part of junit-cargo)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_1
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
         with:
           name: junitpart-cargo-${{ matrix.leg }}
           path: junit-cargo
           if-no-files-found: ignore
           retention-days: 14
+      - name: Keep the junit (this leg's part of junit-cargo) (second attempt)
+        if: always() && steps.upload_1.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junitpart-cargo-${{ matrix.leg }}
+          path: junit-cargo
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
       - name: Verdict - the tests of ours ran, every one passed, none below its floor
         if: always()
         run: |
@@ -186,11 +198,23 @@ jobs:
       - name: Keep the log
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_2
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
         with:
           name: cargo-tests-${{ matrix.leg }}
           path: gfx/wr/cargo-test.log
           if-no-files-found: ignore
           retention-days: 14
+      - name: Keep the log (second attempt)
+        if: always() && steps.upload_2.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cargo-tests-${{ matrix.leg }}
+          path: gfx/wr/cargo-test.log
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
 
   # THE ARTIFACT `junit-cargo`, one for the run (an artifact name is one per run, and the two legs cannot both write it): the legs' parts, put together as
   # junit-cargo/<leg>/<binary>.xml. The judge reads `junit-*` folders by their name, so a part is named `junitpart-*`, which it does not read. This job
@@ -213,8 +237,20 @@ jobs:
       - name: Keep junit-cargo
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_1
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
         with:
           name: junit-cargo
           path: junit-cargo
           if-no-files-found: ignore
           retention-days: 14
+      - name: Keep junit-cargo (second attempt)
+        if: always() && steps.upload_1.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junit-cargo
+          path: junit-cargo
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true

@@ -4,9 +4,10 @@
 
 /* STEALTH-HOOK(fingerprint/webrtc/declared-network)
  *
- * The two functions of ours that nICEr's own sources call (addrs.cpp, ice_ctx.cpp), declared with nothing but the
- * struct names of nICEr: no <set>, no NSPR, no path out of nICEr's own include directories. The definitions are in
- * dom/media/webrtc/transport/nr_stealth_network.cpp (see nr_stealth_network.h for the declared network).
+ * The functions of ours that nICEr's own sources call (addrs.cpp, ice_ctx.cpp), declared with nothing
+ * but the struct names of nICEr: no <set>, no NSPR, no path out of nICEr's own include directories. The definitions are in
+ * dom/media/webrtc/transport/nr_stealth_network.cpp (see nr_stealth_network.h for the declared network) and, for the
+ * guard of the exit's IPv6 address, in dom/media/webrtc/transport/StealthExitReflex.cpp.
  *
  * nICEr is C++ and its headers are not wrapped in extern "C"; the definitions are, so the declarations are too.
  */
@@ -20,8 +21,11 @@ extern "C" {
 
 struct nr_local_addr_;
 struct nr_ice_ctx_;
+struct nr_transport_addr_;
 
-/* R1: the interface list, from STEALTHFOX_WEBRTC_NETWORK, with this process's temporary identifier. */
+/* R1: the interface list, from STEALTHFOX_WEBRTC_NETWORK. With v6=1 it holds a placeholder for the IPv6 address, the
+ * unspecified address `::`: nr_stealth_exit_addrs_guard gives it the address of the exit, or gives the address of its exit to a
+ * context whose road has IPv6 when the launch's list holds none. */
 int nr_stealth_declared_addrs(struct nr_local_addr_* addrs, int maxaddrs, int* count);
 
 /* R2: the default address of a family, with no route probe. Always answers (returns 1): *status is the status of
@@ -40,6 +44,16 @@ int nr_stealth_declared_addrs(struct nr_local_addr_* addrs, int maxaddrs, int* c
  * and stays: a request for IPv6 on a machine without IPv6 has no answer, never the IPv4 address. */
 int nr_stealth_default_local_address_guard(struct nr_ice_ctx_* ctx, int ip_version, struct nr_local_addr_* addrs,
                                            int addr_ct, struct nr_local_addr_* addrp, int* status);
+
+/* The IPv6 host address is the address of the exit, as on a retail Windows PC (where it is the public address of the
+ * adapter). nr_ice_set_local_addresses, first statement: the guard makes the list the PeerConnection of `ctx` gathers on,
+ * before nICEr's filter judges it (so the filter judges the true address). The IPv6 entry is a fact of the road of the
+ * context of the PeerConnection: with IPv6 on that road the list has the address of its exit that the road carries, in the place
+ * of the placeholder or added after the IPv4 entries when the launch's list had no placeholder; without IPv6 on the road the
+ * list has none, and neither has it when the road carries no address. The guard then calls
+ * nr_ice_set_local_addresses on that list: *status is the answer and the guard returns 1. When the list stays what it is
+ * it returns 0 and touches nothing; the call it makes itself returns 0 in every case. */
+int nr_stealth_exit_addrs_guard(struct nr_ice_ctx_* ctx, struct nr_local_addr_* addrs, int addr_ct, int* status);
 
 #ifdef __cplusplus
 }  // extern "C"

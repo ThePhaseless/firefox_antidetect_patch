@@ -22,6 +22,8 @@ The results it reads, all of this run's own artifacts, no network:
                          junit-cargo/*.xml                a cargo test:                                           cargo:<crate>::<test path>
                          (junit-py, junit-xpcshell and junit-cargo are read when a run has them; no leg writes them today, so a test of those kinds is red)
 
+`static:build/<script>.py` has no result here: checks.yml runs the script and its `--self-test`, and a red there stops the candidate.
+
 `wrapper:` and `py:` accept `::invariant:<name>` and `::case:<name>`: the case is looked for as the test name or as the id of its parameter.
 
     python3 tools/hook_tests_judge.py --series .series --results results --gtest-reports gtest-reports --junit junit \\
@@ -32,7 +34,7 @@ folder's HOOKS.json and the hook as the `where` of a test row. The verdict line 
 stays as it is. The judge is main's and runs from a sparse checkout of tools/ alone, so the decision files are read from the series it judges
 (failure.use_decisions_of).
 
-Its cases: tools/tests/test_hook_tests_judge.py. Stdlib only; it imports nothing of the Firefox tree (the one file it loads, gtest_run.py, is read for its NOT_ON and NOT_ON_TESTS tables only).
+Its cases: tools/tests/test_hook_tests_judge.py. Stdlib only; it imports nothing of the Firefox tree (the one file it loads, gtest_run.py, is read for its NOT_ON and NOT_ON_TESTS tables only; both come from tools/gtest-suites.json, written by `gtest-list --write`, and none is edited by hand).
 """
 from __future__ import annotations
 
@@ -260,7 +262,8 @@ def filter_matches(gtest_filter: str, full_name: str) -> bool:
 
 def load_not_on(path):
     """-> (NOT_ON, NOT_ON_TESTS) of gtest_run.py: the suites that do not exist on a platform, and the single tests that do not exist there inside a suite that does.
-    From the copy the gtest jobs ran (--gtest-run), else the one of the series this script lives in. A gtest_run.py with no NOT_ON_TESTS (an older line) has none."""
+    Both are derived from tools/gtest-suites.json (`python tools/engine.py gtest-list --write` writes it from the sources of the series): `windows_only` and
+    `linux_only` of a record give NOT_ON, its `windows_only_tests` and `linux_only_tests` give NOT_ON_TESTS. From the copy the gtest jobs ran (--gtest-run), else the one of the series this script lives in. A gtest_run.py with no NOT_ON_TESTS (an older line) has none."""
     path = Path(path) if path else Path(__file__).resolve().parents[1] / "platform" / "ci" / "src" / "scripts" / "ci" / "gtest_run.py"
     spec = importlib.util.spec_from_file_location("gtest_run_for_judge", str(path))
     module = importlib.util.module_from_spec(spec)
@@ -295,19 +298,20 @@ def judge_gtest(rest: str, res: Results, ctx: dict):
     legs = [p for p in PLATFORMS if suite not in ctx["not_on"].get(p, ())]
     if not legs:
         return fail(ref, "the suite %s exists on no platform (NOT_ON of gtest_run.py)" % suite,
-                    "delete %s from NOT_ON in platform/ci/src/scripts/ci/gtest_run.py if it is built on a platform, or name a suite that exists" % suite, RULE)
+                    "do not edit NOT_ON of gtest_run.py: the sources decide (tools/gtest-suites.json, written by `python tools/engine.py gtest-list --write`); name a suite that is built on a platform, or make the sources build %s" % suite, RULE)
     reports = res.gtest.get((suite, name), {})
     judged = []
     for platform in legs:
         if "%s.%s" % (suite, name) in ctx["not_on_tests"].get(platform, ()):
             if reports.get(platform):  # the table cannot excuse a test that ran: a stale entry hides a test that exists
                 return fail(ref, "%s.%s is listed as not on the %s leg (NOT_ON_TESTS of gtest_run.py) but ran there" % (suite, name, platform),
-                            "delete %s.%s from NOT_ON_TESTS[%r] in platform/ci/src/scripts/ci/gtest_run.py: the test exists on that leg" % (suite, name, platform), RULE)
+                            "do not edit NOT_ON_TESTS of gtest_run.py: the sources decide (tools/gtest-suites.json, written by `python tools/engine.py gtest-list --write`); %s.%s ran on the %s leg, so make "
+                            "the #if or the moz.build condition of its source build it there, and write the file again" % (suite, name, platform), RULE)
             continue
         judged.append(platform)
     if not judged:
         return fail(ref, "the test %s.%s exists on no platform (NOT_ON_TESTS of gtest_run.py)" % (suite, name),
-                    "name a test that exists on a platform, or delete the stale entry of NOT_ON_TESTS in platform/ci/src/scripts/ci/gtest_run.py", RULE)
+                    "name a test that exists on a platform; NOT_ON_TESTS is not edited by hand, the sources decide (tools/gtest-suites.json, written by `python tools/engine.py gtest-list --write`)", RULE)
     for platform in judged:
         if platform not in res.gtest_legs:
             return fail(ref, "the gtest report of the %s leg is not in the run" % platform,
@@ -420,12 +424,14 @@ def judge_ref(ref: str, res: Results, ctx: dict):
         return judge_pytest(kind, rest, res, ctx)
     if kind == "node":
         return judge_node(rest, res, ctx)
+    if kind == "static":
+        return ""   # a static check has no result file: checks.yml, which the candidate calls, runs it and its --self-test, and its red stops the run (`hooks_list.py check` proves that line exists)
     if kind == "xpcshell":
         return judge_xpcshell(rest, res, ctx)
     if kind == "cargo":
         return judge_cargo(rest, res, ctx)
-    return fail(ref, "unknown test reference %r: gtest:, node:, py:, xpcshell:, wrapper: or cargo:" % ref,
-                "write the test of the hook with one of the kinds gtest:, node:, py:, xpcshell:, wrapper: or cargo: (the grammar of tools/hooks_list.py)", RULE)
+    return fail(ref, "unknown test reference %r: gtest:, node:, py:, static:, xpcshell:, wrapper: or cargo:" % ref,
+                "write the test of the hook with one of the kinds gtest:, node:, py:, static:, xpcshell:, wrapper: or cargo: (the grammar of tools/hooks_list.py)", RULE)
 
 
 # --------------------------------------------------------------------------- the verdict
@@ -453,7 +459,7 @@ def judge(series, results=None, gtest_reports=None, junit=None, gtest_filter="",
         problems.append(fail("the HOOKS.json files of the series (--series %s)" % series,
                              "the series names %d test(s), fewer than the %d the judge needs: a judge that judged nothing is not a verdict "
                              "(%d hook(s) have no test, %d are declared untestable)" % (len(memo), min_named, unnamed, untestable),
-                             "give each hook of the series its `test` in its folder's HOOKS.json (gtest:, node:, py:, xpcshell:, wrapper: or cargo:), and point --series at the series checkout", RULE))
+                             "give each hook of the series its `test` in its folder's HOOKS.json (gtest:, node:, py:, static:, xpcshell:, wrapper: or cargo:), and point --series at the series checkout", RULE))
     rows.sort(key=lambda r: (not r[3].startswith("FAIL"),))
     counts = {"tests": len(memo), "failed": sum(1 for v in memo.values() if v), "hooks_without_test": unnamed, "untestable": untestable,
               "result_files": res.files}

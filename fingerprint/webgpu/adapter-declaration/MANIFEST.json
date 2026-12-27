@@ -14,16 +14,14 @@
   "dom/webgpu/StealthWebGPUDeclaration.cpp": "100644",
   "dom/webgpu/StealthWebGPUDeclaration.h": "100644",
   "gfx/tests/gtest/TestStealthWebGPUDeclaration.cpp": "100644",
-  "gfx/wgpu_bindings/src/stealth_webgpu_adapter.rs": "100644",
-  "gfx/wgpu_bindings/src/stealth_webgpu_env.rs": "100644"
+  "gfx/wgpu_bindings/src/stealth_webgpu_adapter.rs": "100644"
  },
  "sha256": {
-  "dom/webgpu/StealthAdaptLimitKey.inc.h": "a3f399ec031be8815bd603c2fb1021b946553cc81858770374a9b4d18f4cbfe1",
-  "dom/webgpu/StealthWebGPUDeclaration.cpp": "5d19da40d7b7a1ef3164e8d5b674f7b54c7a44a2d183783c85f2fe49b8977460",
-  "dom/webgpu/StealthWebGPUDeclaration.h": "9bdebcd7796914cd8cfeabc5f41aaef214b7c12d517f24cad14905b66fe67c78",
-  "gfx/tests/gtest/TestStealthWebGPUDeclaration.cpp": "09bd8d23827bf7b0e7b2f4c8c063c4b102b581448d56c6e4de2a82695d258707",
-  "gfx/wgpu_bindings/src/stealth_webgpu_adapter.rs": "86e0fb2c8843aa9693b9c844f240b927fd8dae913ed82d40d0b2a415479e0c98",
-  "gfx/wgpu_bindings/src/stealth_webgpu_env.rs": "cb30e71ccc0e9484fa06745a5bbd723456beca034bc496b7d0c83d945412dad1"
+  "dom/webgpu/StealthAdaptLimitKey.inc.h": "b29f026939cdd662bbb8dbc57a84b52bb98f671fd3ed01612ee2ade842d2c743",
+  "dom/webgpu/StealthWebGPUDeclaration.cpp": "e7c71be87e316f67ae50bfac8d6ae43857b26acd9e9b48bdabc132525326b1d7",
+  "dom/webgpu/StealthWebGPUDeclaration.h": "9f7cf5f46e9eecc34fbe719e2fa30478f92d87832b74fea13f6644474af3163c",
+  "gfx/tests/gtest/TestStealthWebGPUDeclaration.cpp": "1db447ac6fdf40785ad2d790bc491ae388a41255cfc7ee2b31cafa887ee4afb7",
+  "gfx/wgpu_bindings/src/stealth_webgpu_adapter.rs": "57a1c748a042f8d142e30adf9ffb2296b5e89dd25bd1ce7b14f4e6453f10a4a3"
  },
  "inventory": [
   {
@@ -117,13 +115,13 @@
     "dom.webgpu.external-texture.enabled",
     "zoom.stealth.fpp.hw_seed"
    ],
-   "added": 4,
+   "added": 3,
    "removed": 1,
    "hunks": 2,
    "inline_logic_lines": 2,
    "hookable": "already-hook",
    "anchor": "after #include \"gfxPlatform.h\"; gfxPlatform::InitWebGPUConfig, before the WEBGPU_EXTERNAL_TEXTURE force-disable",
-   "notes": "StealthWebGPUPlatformInit maps the bundled lavapipe (<exe dir>/lavapipe/libvulkan_lvp.so) under the Vulkan loader's name before wgpu opens it, and turns WebGPU off when it cannot (fail closed, never a host driver). The force-disable of WebGPU external textures off Windows and macOS is compiled out: the engine presents Windows on every OS, where the feature is on, and the import runs on the shared-memory buffer path."
+   "notes": "StealthWebGPUPlatformInit only decides at startup: it maps nothing. The first WebGPU server maps the bundled lavapipe (<exe dir>/lavapipe/libvulkan_lvp.so) under the Vulkan loader's name before wgpu opens it (gfx/wgpu_bindings/src/server.rs, stealth_bundled_vulkan), and when it cannot, Vulkan leaves the backends (fail closed, never a host driver). The force-disable of WebGPU external textures off Windows and macOS is compiled out: the engine presents Windows on every OS, where the feature is on, and the import runs on the shared-memory buffer path."
   },
   {
    "file": "gfx/wgpu_bindings/src/server.rs",
@@ -132,9 +130,9 @@
    "prefs": [
     "zoom.stealth.fpp.hw_seed"
    ],
-   "added": 8,
-   "removed": 2,
-   "hunks": 4,
+   "added": 5,
+   "removed": 1,
+   "hunks": 5,
    "inline_logic_lines": 0,
    "hookable": "already-hook",
    "anchor": "after the instance_flags statement of wgpu_server_new (with_env), and after the Windows compositor-LUID block of Message::RequestAdapter; each line declares, in its own block, the path module it calls",

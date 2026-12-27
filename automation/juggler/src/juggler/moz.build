@@ -2,7 +2,8 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-DIRS += ["components", "pipe"]
+# The copy of a response body for Network.getResponseBody (NetworkObserver.js): in every build, it does not rest on WebRTC.
+DIRS += ["bodytee", "components", "framename", "pipe", "scroll"]
 
 # The screencast rests on DesktopCaptureImpl, which dom/media/systemservices
 # only builds when webrtc is in. Without the directory the XPCOM class is not
@@ -11,6 +12,9 @@ DIRS += ["components", "pipe"]
 # this list, so it was never compiled, and the contract id always threw.
 if CONFIG["MOZ_WEBRTC"]:
     DIRS += ["screencast"]
+    # The road of a PeerConnection's UDP rests on the WebRTC transport. Without the directory the contract id is not registered,
+    # and TargetRegistry.js declares no road: a build without WebRTC has no PeerConnection to use one.
+    DIRS += ["exitreflex"]
 
 # Juggler is served from resource://gre/modules/juggler/, never from a chrome
 # package. The parent sends every registered chrome package to each content
@@ -20,7 +24,6 @@ if CONFIG["MOZ_WEBRTC"]:
 # cannot tell which files exist. A renamed package would only move the tell.
 FINAL_TARGET_FILES.modules.juggler += [
     "ChannelEventSink.sys.mjs",
-    "content/JugglerFrameChild.jsm",
     "content/JugglerFrameChild.sys.mjs",
     "ContentMux.js",
     "EarlyProxyHold.js",
@@ -28,14 +31,18 @@ FINAL_TARGET_FILES.modules.juggler += [
     "FrameNavigations.js",
     "GoneContexts.js",
     "Helper.js",
-    "JugglerFrameParent.jsm",
     "JugglerFrameParent.sys.mjs",
+    "LocalStorageReader.js",
+    "LocalStorageWriter.js",
     "NetworkObserver.js",
+    "PersonaLive.js",
     "Say.js",
     "SessionRoute.js",
     "SimpleChannel.js",
     "StealthAtoms.sys.mjs",
+    "StealthBreachList.sys.mjs",
     "StealthCursor.js",
+    "StealthFirstPage.sys.mjs",
     "StrokeBirth.js",
     "TargetRegistry.js",
     "Trace.js",

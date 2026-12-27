@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { fakeIO, fakeBodyTee } from './_engine.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -50,14 +51,19 @@ const { Helper } = load('Helper.js', {
   ChromeUtils: { importESModule: () => ({ EventEmitter }) },
 }, ['Helper']);
 
-const { PageNetwork, NetworkObserver, NetworkRequest, ResponseStorage } = load('NetworkObserver.js', {
-  Components: { classes: {}, interfaces: Ci, utils: {}, results: Cr, manager: {},
-                Constructor: () => function () {} },
+// The bodies are files: IOUtils and PathUtils of the engine, over real files in a folder of their own, written by the copy service.
+const io = fakeIO();
+const bodyTee = fakeBodyTee(io);
+
+const { PageNetwork, NetworkObserver, NetworkRequest, ResponseStorage, BodyFile } = load('NetworkObserver.js', {
+  Components: { classes: { '@mozilla.org/juggler/body-tee;1': { getService: () => bodyTee } }, interfaces: Ci, utils: {}, results: Cr, manager: {} },
   ChromeUtils: { importESModule: () => ({ Helper, NetUtil: {}, ChannelEventSinkFactory: {}, newProxyInfoFor: () => null }) },
   Services: {},
   btoa: text => Buffer.from(text, 'binary').toString('base64'),
   dump: () => {},
-}, ['PageNetwork', 'NetworkObserver', 'NetworkRequest', 'ResponseStorage']);
+  IOUtils: io.IOUtils,
+  PathUtils: io.PathUtils,
+}, ['PageNetwork', 'NetworkObserver', 'NetworkRequest', 'ResponseStorage', 'BodyFile']);
 
 // What a module evaluated in another context answers has that context's prototypes: compared as plain data.
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -68,51 +74,55 @@ function request(requestId, navigationId) {
   return { requestId, navigationId, httpChannel: {}, _fulfilled: false };
 }
 
+// The body goes through the tee of the file of its request, as NetworkRequest does, then is handed to the storage with its length.
+let fileCount = 0;
 function stored(storage, requestId, navigationId, body) {
-  storage.addResponseBody(request(requestId, navigationId), body);
+  const file = new BodyFile(io.PathUtils.join(io.profile, 'page'), `${requestId}-${++fileCount}`, null, { onDataAvailable() {} });
+  file.listener.onDataAvailable(null, { data: body }, 0, body.length);
+  storage.addResponseBody(request(requestId, navigationId), file, body.length);
 }
 
-test('the bodies of the documents a tab left are evicted when the main frame commits a navigation', () => {
+test('the bodies of the documents a tab left are evicted when the main frame commits a navigation', async () => {
   const storage = new ResponseStorage(100 * MB, 10 * MB);
   stored(storage, '1', 'nav-A', 'document A');
   stored(storage, '2', undefined, 'a stylesheet of A');
   stored(storage, '3', 'nav-B', 'document B');
   assert.equal(storage._totalSize, 'document A'.length + 'a stylesheet of A'.length + 'document B'.length);
   storage.evictBeforeNavigation('nav-B');
-  assert.deepEqual(plain(storage.getBase64EncodedResponse('1')), { base64body: '', evicted: true });
-  assert.deepEqual(plain(storage.getBase64EncodedResponse('2')), { base64body: '', evicted: true });
-  assert.equal(storage.getBase64EncodedResponse('3').base64body, Buffer.from('document B').toString('base64'),
+  assert.deepEqual(plain(await storage.getBase64EncodedResponse('1')), { base64body: '', evicted: true });
+  assert.deepEqual(plain(await storage.getBase64EncodedResponse('2')), { base64body: '', evicted: true });
+  assert.equal((await storage.getBase64EncodedResponse('3')).base64body, Buffer.from('document B').toString('base64'),
       'the document that committed keeps its body');
   assert.equal(storage._totalSize, 'document B'.length, 'the total counts what is still held');
 });
 
-test('a page of the new document asked for after the commit is stored and read as before', () => {
+test('a page of the new document asked for after the commit is stored and read as before', async () => {
   const storage = new ResponseStorage(100 * MB, 10 * MB);
   stored(storage, '1', 'nav-A', 'document A');
   storage.evictBeforeNavigation('nav-B');
   stored(storage, '2', undefined, 'a script of B');
-  assert.equal(storage.getBase64EncodedResponse('2').base64body, Buffer.from('a script of B').toString('base64'));
-  assert.equal(storage.getBase64EncodedResponse('1').evicted, true);
+  assert.equal((await storage.getBase64EncodedResponse('2')).base64body, Buffer.from('a script of B').toString('base64'));
+  assert.equal((await storage.getBase64EncodedResponse('1')).evicted, true);
 });
 
-test('a commit without a navigation id says nothing about a navigation and evicts nothing', () => {
+test('a commit without a navigation id says nothing about a navigation and evicts nothing', async () => {
   // The agent reports the frame it has just met (a new content process) with no id.
   const storage = new ResponseStorage(100 * MB, 10 * MB);
   stored(storage, '1', 'nav-A', 'document A');
   storage.evictBeforeNavigation(undefined);
-  assert.equal(storage.getBase64EncodedResponse('1').base64body, Buffer.from('document A').toString('base64'));
+  assert.equal((await storage.getBase64EncodedResponse('1')).base64body, Buffer.from('document A').toString('base64'));
   assert.equal(storage._totalSize, 'document A'.length);
 });
 
-test('a restored document, which was never requested, evicts everything stored before it', () => {
+test('a restored document, which was never requested, evicts everything stored before it', async () => {
   const storage = new ResponseStorage(100 * MB, 10 * MB);
   stored(storage, '1', 'nav-A', 'document A');
   storage.evictBeforeNavigation('bfcache-1');
-  assert.equal(storage.getBase64EncodedResponse('1').evicted, true);
+  assert.equal((await storage.getBase64EncodedResponse('1')).evicted, true);
   assert.equal(storage._totalSize, 0);
 });
 
-test("what the new document's requests stored before the commit arrived stays readable", () => {
+test("what the new document's requests stored before the commit arrived stays readable", async () => {
   // A sub-resource has no navigation id of its own, and its body can be stored before the parent hears of the commit.
   const storage = new ResponseStorage(100 * MB, 10 * MB);
   stored(storage, '1', 'nav-A', 'document A');
@@ -121,10 +131,10 @@ test("what the new document's requests stored before the commit arrived stays re
   stored(storage, '3', 'nav-B', 'document B');
   stored(storage, '4', undefined, 'a script of B, early');
   storage.evictBeforeNavigation('nav-B');
-  assert.equal(storage.getBase64EncodedResponse('1').evicted, true);
-  assert.equal(storage.getBase64EncodedResponse('2').evicted, true);
-  assert.equal(storage.getBase64EncodedResponse('3').evicted, undefined);
-  assert.equal(storage.getBase64EncodedResponse('4').base64body, Buffer.from('a script of B, early').toString('base64'));
+  assert.equal((await storage.getBase64EncodedResponse('1')).evicted, true);
+  assert.equal((await storage.getBase64EncodedResponse('2')).evicted, true);
+  assert.equal((await storage.getBase64EncodedResponse('3')).evicted, undefined);
+  assert.equal((await storage.getBase64EncodedResponse('4')).base64body, Buffer.from('a script of B, early').toString('base64'));
   assert.equal(storage._totalSize, 'document B'.length + 'a script of B, early'.length);
 });
 
@@ -136,7 +146,7 @@ test('a navigation that never commits leaves only a bounded number of marks', ()
   assert.equal(storage._navigationStarts.has('aborted-499'), true);
 });
 
-test('the markers of evicted bodies go first when there are too many entries, the oldest first', () => {
+test('the markers of evicted bodies go first when there are too many entries, the oldest first', async () => {
   const storage = new ResponseStorage(100 * MB, 10 * MB, 3);
   stored(storage, '1', 'nav-A', 'body 1');
   stored(storage, '2', 'nav-A', 'body 2');
@@ -144,27 +154,27 @@ test('the markers of evicted bodies go first when there are too many entries, th
   stored(storage, '3', 'nav-B', 'body 3');
   stored(storage, '4', 'nav-B', 'body 4');
   assert.deepEqual(plain([...storage._responses.keys()]), ['2', '3', '4'], 'the oldest marker went, the bodies stayed');
-  assert.equal(storage.getBase64EncodedResponse('3').base64body, Buffer.from('body 3').toString('base64'));
+  assert.equal((await storage.getBase64EncodedResponse('3')).base64body, Buffer.from('body 3').toString('base64'));
   assert.equal(storage._totalSize, 'body 3'.length + 'body 4'.length);
 });
 
-test('with a body in every entry the oldest bodies go, and the total goes down with them', () => {
+test('with a body in every entry the oldest bodies go, and the total goes down with them', async () => {
   const storage = new ResponseStorage(100 * MB, 10 * MB, 3);
   for (let i = 1; i <= 5; i++)
     stored(storage, String(i), 'nav-A', 'body ' + i);
   assert.equal(storage._responses.size, 3, 'entries never pass the cap');
   assert.equal(storage._totalSize, 3 * 'body 1'.length, 'the total counts only the bodies that are held');
-  assert.throws(() => storage.getBase64EncodedResponse('1'), /is not found/);
-  assert.equal(storage.getBase64EncodedResponse('5').base64body, Buffer.from('body 5').toString('base64'));
+  await assert.rejects(() => storage.getBase64EncodedResponse('1'), /is not found/);
+  assert.equal((await storage.getBase64EncodedResponse('5')).base64body, Buffer.from('body 5').toString('base64'));
 });
 
-test('a response over the size of one response is a marker and counts against the cap of entries', () => {
+test('a response over the size of one response is a marker and counts against the cap of entries', async () => {
   const storage = new ResponseStorage(100 * MB, 4, 2);
   stored(storage, '1', 'nav-A', 'too long for one');
   stored(storage, '2', 'nav-A', 'again too long');
   stored(storage, '3', 'nav-A', 'ok');
   assert.equal(storage._responses.size, 2);
-  assert.equal(storage.getBase64EncodedResponse('3').base64body, Buffer.from('ok').toString('base64'));
+  assert.equal((await storage.getBase64EncodedResponse('3')).base64body, Buffer.from('ok').toString('base64'));
 });
 
 test('PageNetwork passes the commit of the main frame to its response storage', () => {
@@ -208,16 +218,18 @@ function handler() {
   const emitted = [];
   const committed = [];
   const pageHandler = Object.create(PageHandler.prototype);
+  pageHandler._repliesHeld = new Set();
   pageHandler._session = { emitEvent: (name, params) => emitted.push([name, params.frameId]) };
   pageHandler._pageNetwork = { onMainFrameNavigationCommitted: id => committed.push(id) };
   // The frames the client has been told of: a frame's events leave once it is announced.
   pageHandler._reportedFrameIds = new Set([mainFrameId, subframeId]);
   pageHandler._droppedFrameIds = new Set();
   pageHandler._frameEventsBeforeFrame = new Map();
-  pageHandler._eventsAfterName = new Map();
   pageHandler._liveFrameIds = new Set();
   pageHandler._parentOfFrame = new Map();
   pageHandler._heldBackFrames = new Map();
+  // A page with no change of process in flight: it has no gate to tell.
+  pageHandler._pageTarget = {};
   return { pageHandler, emitted, committed };
 }
 

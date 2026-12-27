@@ -36,18 +36,30 @@ table that cannot be read in the candidate is RED, unless it could not be read i
 DECLARED IMPORTS. A new call into the host that the series makes on purpose is declared in scripts/ci/ab_intended_imports.json (next to this script; --intended
 <json> reads another file): one row per import, {os: linux|windows, library: the string this gate records (a PE: the DLL in lower case; an ELF: the library the
 version names, "" for an unversioned symbol), symbol, folder: the series folder, source: "<tree path>" (the FILE, never a line: a line moves with every edit
-of the file, and a ":<n>" suffix is refused), why: why no host value reaches a page}. A new host import is accepted (reported as "declared", with its source,
+of the file, and a ":<n>" suffix is refused), why: why no host value reaches a page, and optionally
+via: the function the cited file calls, when the symbol is a call of libm.so.6 inside the math implementation the build links that function to (powf ->
+fdlibm_powf -> scalbnf)}. In the Firefox tree the chain is read too (the #define of the math override and the fdlibm file); the series holds neither file, so
+there the row proves only the call of `via`. A new host import is accepted (reported as "declared", with its source,
 the line numbers where the call is, and why) only when a row has its os, library and symbol AND the cited file holds a call of the symbol on any line (the
-symbol, then "(", "::" before it allowed). The file is read from where this script lies: in the series (<root>/platform/ci/src/scripts/ci) at
+symbol, then "(", "::" before it allowed; the symbol without its version and without glibc's __isoc99_ rename, or `via`). The file is read from where this script lies: in the series (<root>/platform/ci/src/scripts/ci) at
 <root>/<folder>/src/<tree path>, in the Firefox tree (<root>/scripts/ci) at <root>/<tree path>. A row whose file is missing or holds no call of the symbol is RED
 (and its import stays red); a row is STALE, RED too, when its import is new in no binary of the candidate (new: in a binary whose bytes changed, an import its published version lacks) while the
 PUBLISHED package already has it (in any binary of that OS): the declaration accepts nothing any more, the row goes. An import that is new in one binary keeps its row
 even when another published binary already imports the same symbol.
-Every `compare` run from the command line also lists, for the pm's read, the rows of the file in use that origin/main's copy of the file lacks (same os, library,
-symbol): a GitHub "::notice title=declared by this branch" header (the count, 0 included) and one "::notice" line per row (os, library, symbol, source, why), and
-the same list in the --summary file under "declared by this branch". origin/main's copy is read with git from the repository that holds the file in use; with
---intended naming another file, the comparison is against origin/main's copy of the DEFAULT file's path. Where origin/main is not in that checkout, or has no such
-file, every row counts and the header says why. It is information only: it changes neither the verdict nor the exit code.
+CLASS ROWS. A build setting of ours that changes many imports at once is declared by one row: {os: linux, library: the library of the class, runtime:
+"cxx-old-abi", floor: {version namespace: highest version}, also: [{library, symbol}], folder, source: the file that holds the setting, why}. cxx-old-abi is
+MOZ_STDCXX_COMPAT=1: the row is valid only while its cited file holds "export MOZ_STDCXX_COMPAT=1". It accepts (1) a new import of its library whose
+version is not above the floor (the floor is the libstdc++ of the oldest system the package is meant to start on, so what raises it is red), (2) a new
+unversioned import that the same binary had under its C++11-ABI name, and (3) an import of its closed list `also` that the published package already has in
+some binary. It stands only while the change of ABI lasts: once the published package imports no C++11-ABI name from the library, the row accepts nothing. A class
+row that accepts nothing is stale. A cxx-old-abi row speaks of libstdc++.so.6 and of the version namespaces GLIBCXX and CXXABI only.
+Every `compare` run from the command line also lists, for the pm's read, the rows of the file in use that main's copy of the file lacks (same os, library,
+symbol; a class row also by its floor and its closed list): a GitHub "::notice title=declared by this branch" header (the count, 0 included) and one "::notice" line per row (os, library, symbol, source, why), and
+the same list in the --summary file under "declared by this branch". Main is the commit given by --main-commit, whose default is the environment variable SERIES_MAIN
+(a full lower-case 40-hex sha either way, else exit 2; empty or absent = no main commit): the commit of main the run pinned once, never the name main read when this
+step runs. Its copy is read with git (`<sha>:<path>`) from the repository that holds the file in use; with --intended naming another file, the comparison is against
+main's copy of the DEFAULT file's path. Without --main-commit and SERIES_MAIN, where that commit is not in the checkout, or where it has no such file, every row counts
+and the header says why. It is information only: it changes neither the verdict nor the exit code.
 The rows and the lines they cite belong to the NEWER side of a comparison: --rows-at <commit> (the series commit of the newer side) reads the rows with git, from
 the series checkout this script lies in, as <commit>:platform/ci/src/scripts/ci/ab_intended_imports.json, and each cited file as <commit>:<folder>/src/<tree path>,
 never from the working tree (the call is searched on any line of that file, rows cite the file only); a commit that is not in that checkout, or a commit without the rows file, exits 2 (never an empty list); a cited file the commit lacks
@@ -72,7 +84,17 @@ whose section of the patch differs between the two commits. A package file is ex
      published package was sanitized by the older version. The candidate's line must carry the template at every such place, so a line that keeps a host
      home, or differs in anything else, stays red. The report says it ("sanitized_homes": the lines, and "explained": scripts/linux_sanitize.py).
 A file ADDED to the package is explained by the same rule (the new file of ours that the series adds, named by its source: StealthAtoms.sys.mjs under
-juggler/, StealthLaunchCounterLoader.sys.mjs in browser/components/): it is then reported with its source and is not red; an added file that no source maps to is red.
+juggler/, StealthLaunchCounter.sys.mjs in browser/components/): it is then reported with its source and is not red; an added file that no source maps to is red.
+Three records are explained by their content, never by their name alone:
+  6. greprefs.js (generated by the preprocessor): every line it gains or loses is, word for word, a pref line that a source one of its //@line markers names
+     gains or loses the same way (a pref that got a new line there has one here too), a marker of a file the series changed (its lines moved) or blank
+  7. a file that is gone from fonts/: its name is in the install manifest (browser/fonts/StealthFonts.mozbuild) of the published series commit and not in the
+     candidate's. A file that is gone from anywhere else: a source of ours that would explain it by rule 1 or 2 was DELETED between the two series commits (the
+     tree path is under no folder's src/ any more: a move between folders is no deletion). Any other file that is gone is red
+  8. precomplete: the lines it gains and loses are exactly the loose files and directories the package gains and loses, each of them explained; a file that a
+     packaging script of the series copies into the staged package (cp ... "$STAGING/<name>") comes after precomplete is written, so no line is due for it
+  9. components.manifest (the build concatenates the *.manifest files): every line it gains is a line that a *.manifest source of ours gained between the two
+     commits, every line it loses one that such a source lost, as many times; lines that only changed place are red
 A changed source that maps to nothing is no reason: a package file that changed and that no source maps to is red. A hooks.patch is named by its files,
 not by its hunks: a section that changed explains its whole file. An explained file always says which source explained it: "explained" is the list of
 those sources (empty when none does), and the report and the summary print it: "(explained by <source>, <source>)".
@@ -80,6 +102,7 @@ those sources (empty when none does), and the report and the summary print it: "
 from __future__ import annotations
 
 import argparse
+import collections
 import difflib
 import hashlib
 import json
@@ -366,6 +389,13 @@ def _is_system_pe(name: str) -> bool:
 
 INTENDED_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ab_intended_imports.json")
 INTENDED_KEYS = ("os", "library", "symbol", "folder", "source", "why")
+# A CLASS row declares every import that one build setting of ours brings, not one symbol: {os, library, runtime, floor, also, folder, source, why}.
+CLASS_KEYS = ("os", "library", "runtime", "floor", "also", "folder", "source", "why")
+CLASS_SYMBOL = "*"  # what a class row carries as "symbol" after parsing, so that every list of rows reads it like any other
+# runtime -> the line its cited file must hold (not in a comment)
+CLASS_RUNTIMES = {"cxx-old-abi": re.compile(r"^[^#\n]*export MOZ_STDCXX_COMPAT=1\b", re.M)}
+CXX_RUNTIME, CXX_NAMESPACES = "libstdc++.so.6", ("GLIBCXX", "CXXABI")  # the only library and version namespaces a class row of the C++ runtime speaks of
+CXX11_NAMES = ("__cxx11", "B5cxx11")  # what a mangled name of the C++11 ABI carries
 INTENDED_NAME = "scripts/ci/ab_intended_imports.json"
 
 
@@ -378,13 +408,78 @@ def parse_intended(text: str, label: str) -> list:
     if not isinstance(rows, list):
         raise ValueError("%s: a list of rows is expected" % label)
     for i, row in enumerate(rows):
-        if (not isinstance(row, dict) or set(row) != set(INTENDED_KEYS) or not all(isinstance(row[k], str) for k in INTENDED_KEYS)
-                or row["os"] not in ("linux", "windows") or not row["symbol"] or not row["why"].strip()):
+        if isinstance(row, dict) and "runtime" in row:
+            problem = class_problem(row)
+            if problem:
+                raise ValueError("%s: row %d: %s" % (label, i, problem))
+            row["symbol"] = CLASS_SYMBOL
+        elif (not isinstance(row, dict) or set(row) - {"via"} != set(INTENDED_KEYS) or not all(isinstance(v, str) and v for k, v in row.items() if k == "via")
+              or not all(isinstance(row[k], str) for k in INTENDED_KEYS)
+              or row["os"] not in ("linux", "windows") or not row["symbol"] or row["symbol"] == CLASS_SYMBOL or not row["why"].strip()):
             raise ValueError("%s: row %d needs exactly %s (os linux or windows, a symbol, a why)" % (label, i, ", ".join(INTENDED_KEYS)))
         problem = source_problem(row["source"], row["folder"])
         if problem:
             raise ValueError("%s: row %d: %s" % (label, i, problem))
     return rows
+
+
+def class_problem(row: dict):
+    """None when `row` is a complete class row, else the sentence that says what it needs."""
+    if (set(row) != set(CLASS_KEYS) or not all(isinstance(row[k], str) for k in ("os", "library", "runtime", "folder", "source", "why"))
+            or row["os"] != "linux" or not row["library"] or not row["why"].strip()):
+        return "a class row needs exactly %s (os linux, a library, a why)" % ", ".join(CLASS_KEYS)
+    if row["runtime"] not in CLASS_RUNTIMES:
+        return "no runtime %r; fix: one of %s" % (row["runtime"], ", ".join(CLASS_RUNTIMES))
+    floor, also = row["floor"], row["also"]
+    if not isinstance(floor, dict) or not floor or not all(isinstance(v, str) and re.fullmatch(r"\d+(\.\d+)*", v) for v in floor.values()):
+        return "floor needs {version namespace: highest version}"
+    if row["library"] != CXX_RUNTIME or set(floor) - set(CXX_NAMESPACES):
+        return "a %s row speaks of %s and of the version namespaces %s only" % (row["runtime"], CXX_RUNTIME, ", ".join(CXX_NAMESPACES))
+    if not isinstance(also, list) or not all(isinstance(a, dict) and set(a) == {"library", "symbol"} and all(isinstance(v, str) for v in a.values()) for a in also):
+        return "also needs a list of {library, symbol}"
+    return None
+
+
+def within_floor(symbol: str, floor: dict) -> bool:
+    """True when the version of "name@NS_1.2.3" is one of the namespaces of `floor` and not above it."""
+    namespace, _, number = symbol.partition("@")[2].rpartition("_")
+    if namespace not in floor or not re.fullmatch(r"\d+(\.\d+)*", number):
+        return False
+    return [int(x) for x in number.split(".")] <= [int(x) for x in floor[namespace].split(".")]
+
+
+def _template_end(name: str, pos: int) -> int:
+    """The index after the template arguments that start at name[pos] ("I" ... "E"), in a mangled C++ name; -1 when they do not close."""
+    depth = 0
+    while pos < len(name):
+        digits = re.match(r"\d+", name[pos:])
+        if digits:
+            pos += len(digits[0]) + int(digits[0])
+            continue
+        depth += {"I": 1, "N": 1, "E": -1}.get(name[pos], 0)
+        pos += 1
+        if depth == 0:
+            return pos
+    return -1
+
+
+def old_abi_name(name: str) -> str:
+    """The mangled name that `name`, compiled with the C++11 ABI of libstdc++, has with the old one (_GLIBCXX_USE_CXX11_ABI=0): the [abi:cxx11] tag goes,
+    and a std::__cxx11::X<...> is std::X<...>, which the mangling writes without its N ... E."""
+    name = name.replace("B5cxx11", "")
+    while "NSt7__cxx11" in name:
+        start = name.index("NSt7__cxx11")
+        pos = start + len("NSt7__cxx11")
+        length = re.match(r"\d+", name[pos:])
+        if not length:
+            break
+        end = pos + len(length[0]) + int(length[0])
+        if name[end:end + 1] == "I":
+            end = _template_end(name, end)
+        if end < 0 or name[end:end + 1] != "E":
+            break
+        name = name[:start] + "St" + name[pos:end] + name[end + 1:]
+    return name
 
 
 def load_intended(path: str = None) -> list:
@@ -442,6 +537,32 @@ def source_problem(source: str, folder: str = ""):
     return None
 
 
+C_LIKE = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".m", ".mm", ".rs", ".js", ".mjs", ".java", ".idl"}
+# a string or a character literal is matched first, so that a // or a /* inside one stays code
+_COMMENT_OR_LITERAL = re.compile(r""""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])'|//[^\n]*|/\*.*?\*/""", re.DOTALL)
+
+
+def without_comments(text: str) -> str:
+    """The text of a C-like file with every comment blanked, the line numbers kept."""
+    return _COMMENT_OR_LITERAL.sub(lambda m: "\n" * m.group().count("\n") + " " if m.group().startswith("/") else m.group(), text)
+
+
+def chain_problem(row: dict, root: Path, in_series: bool) -> str:
+    """Why a `via` row cannot stand, or None: only a libm call hides inside the implementation of a math function, and in the Firefox tree the chain is read."""
+    via, symbol = row["via"], row["symbol"].split("@", 1)[0]
+    if row["library"] != "libm.so.6":
+        return "via is for a call of libm.so.6 inside a math function, not for %s" % (row["library"] or "an unversioned symbol")
+    if in_series:
+        return None  # the series holds neither Mozilla's math override nor fdlibm
+    override = Path(root, "modules/fdlibm/inexact-math-override/math.h")
+    if not override.is_file() or not re.search(r"^#define\s+%s\s+fdlibm_%s\b" % (re.escape(via), re.escape(via)), override.read_text(encoding="utf-8"), re.M):
+        return "%s does not rename %s to fdlibm_%s" % ("modules/fdlibm/inexact-math-override/math.h", via, via)
+    files = sorted(Path(root, "modules/fdlibm/src").glob("?_%s.cpp" % via))
+    if not any(re.search(r"(?<![A-Za-z0-9_])%s\s*\(" % re.escape(symbol), without_comments(f.read_text(encoding="utf-8", errors="replace"))) for f in files):
+        return "no fdlibm file of %s calls %s(" % (via, symbol)
+    return None
+
+
 def find_row(row: dict, source: tuple = None) -> tuple:
     """([the 1-based line numbers of the calls of the row's symbol in its cited file], None), or ([], what was found: a sentence). source: (root, in_series) of
     the files on disk, or (root, True, commit): the file is read with git from the series checkout `root` at that commit, never from the working tree."""
@@ -460,10 +581,22 @@ def find_row(row: dict, source: tuple = None) -> tuple:
         return [], "the file %s is not there" % where
     else:
         text = path.read_text(encoding="utf-8", errors="replace")
-    call = re.compile(r"(?<![A-Za-z0-9_])%s\s*\(" % re.escape(row["symbol"]))
+    if "runtime" in row:
+        wanted = CLASS_RUNTIMES[row["runtime"]]
+        found = [n for n, line in enumerate(text.splitlines(), 1) if wanted.search(line)]
+        return (found, None) if found else ([], "no line of %s sets MOZ_STDCXX_COMPAT=1" % where)
+    # the source calls the function by its plain name: the binary's symbol has a version, and glibc's headers rename the scanf family (__isoc99_sscanf)
+    name = row.get("via") or re.sub(r"^__isoc(99|23)_", "", row["symbol"].split("@", 1)[0])
+    if row.get("via"):
+        problem = chain_problem(row, root, series)
+        if problem:
+            return [], problem
+    call = re.compile(r"(?<![A-Za-z0-9_])%s\s*\(" % re.escape(name))
+    if Path(tree).suffix.lower() in C_LIKE:
+        text = without_comments(text)
     found = [n for n, line in enumerate(text.splitlines(), 1) if call.search(line)]
     if not found:
-        return [], "no line of %s calls %s(" % (where, row["symbol"])
+        return [], "no line of %s calls %s(" % (where, name)
     return found, None
 
 
@@ -544,26 +677,61 @@ def linkage_ab(published: dict, candidate: dict, intended=(), source: tuple = No
             provider = pe_provider
         changed.append((path, os_name, provider, before, after))
         fresh |= {(os_name, lib, sym) for lib, sym in after - before}
-    usable = {}
+    usable, classes, refused = {}, [], {}  # refused: by OS, why its class row cannot stand
     for row in intended:
         lines, found = find_row(row, source)
         key = (row["os"], row["library"], row["symbol"])
         if found:
             out["intended_invalid"].append(dict(row, found=found))
+            if "runtime" in row:
+                refused[row["os"]] = "the class row is refused: " + found
+        elif "runtime" in row:
+            classes.append(dict(row, lines=lines))
         elif (row["library"], row["symbol"]) in held[row["os"]] and key not in fresh:
             out["intended_stale"].append(dict(row))  # the published package imports it and no binary of the candidate gains it: the row accepts nothing any more
         else:
             usable[key] = dict(row, lines=lines)
+    used = set()  # the class rows (by index) that accepted an import
+
+    def class_row(os_name: str, lib: str, sym: str, gone: set):
+        """(row, None) when a class row accepts the import, else (None, which of its rules it breaks); (None, None) with no class row for the OS."""
+        why = refused.get(os_name)
+        for i, row in enumerate(classes):
+            if row["os"] != os_name:
+                continue
+            if not any(l == row["library"] and any(n in s for n in CXX11_NAMES) for l, s in held[os_name]):
+                broken = "the change of ABI is over: the published package imports no C++11-ABI name from %s" % row["library"]
+            elif lib == row["library"]:
+                floor = ", ".join("%s %s" % kv for kv in sorted(row["floor"].items()))
+                broken = None if within_floor(sym, row["floor"]) else "above the floor or outside it (%s)" % floor
+            elif not lib:  # the same function of the same binary, under the name of the old ABI
+                broken = None if sym in gone else "unversioned with no twin: this binary loses no C++11-ABI name of it"
+            elif {"library": lib, "symbol": sym} not in row["also"]:
+                broken = "not in the closed list of the class row"
+            else:
+                broken = None if (lib, sym) in held[os_name] else "in the closed list, but no binary of the published package imports it from %s" % lib
+            if broken is None:
+                used.add(i)
+                return row, None
+            why = broken
+        return None, why
+
     for path, os_name, provider, before, after in changed:
+        gone = {old_abi_name(s) for lib, s in before - after if not lib and old_abi_name(s) != s}
         for lib, sym in sorted(after - before):
             entry = {"path": path, "library": lib, "symbol": sym, "provider": provider(lib, sym)}
             row = usable.get((os_name, lib, sym))
+            if entry["provider"] is None and not row:
+                row, broken = class_row(os_name, lib, sym, gone)
+                if broken:
+                    entry["class_rule"] = broken
             if entry["provider"] is None and row:
                 entry["declared"] = {k: row[k] for k in ("folder", "source", "why", "lines")}
                 out["declared_imports"].append(entry)
             out["new_imports"].append(entry)
         for lib, sym in sorted(before - after):
             out["gone_imports"].append({"path": path, "library": lib, "symbol": sym})
+    out["intended_stale"] += [{k: v for k, v in row.items() if k != "lines"} for i, row in enumerate(classes) if i not in used and held[row["os"]]]  # accepts nothing any more
     out["red"] = {
         "new_host_import": [r for r in out["new_imports"] if r["provider"] is None and "declared" not in r],
         "new_host_library": [r for r in out["new_needed"] if r["provider"] is None],
@@ -694,7 +862,160 @@ def explain(series: str, old: str, new: str) -> dict:
             sources |= {f for f in set(before) | set(after) if before.get(f) != after.get(f)}
         elif "/src/" in path:
             sources.add(path.split("/src/", 1)[1])
-    return {"from": old, "to": new, "changed_files_of_the_series": len(names), "sources": sorted(sources)}
+    prefs, fonts = changed_prefs(series, old, new, names), removed_fonts(series, old, new)
+    return {"from": old, "to": new, "changed_files_of_the_series": len(names), "sources": sorted(sources), "prefs": prefs, "removed_fonts": fonts, "staged": staged_files(series, new),
+            "removed_sources": removed_sources(series, old, new), "manifests": changed_manifests(series, old, new, names)}
+
+
+# ---------------------------------------------------------------- what a source declares, for the package files the build generates from it
+
+PREF_LINE = re.compile(r'\s*(?:pref|user_pref|sticky_pref|lockPref)\(\s*"([^"]+)"')
+GENERATED_MARKER = re.compile(r'//@line \d+ "\$SRCDIR/([^"]+)"')
+FONT_MANIFEST = "browser/fonts/StealthFonts.mozbuild"
+_FONT_LIST = re.compile(r"FINAL_TARGET_FILES\.fonts \+= \[(.*?)\]", re.S)
+
+
+def _changed_lines(before: list, after: list) -> list:
+    a, b = collections.Counter(before), collections.Counter(after)
+    return list((a - b).elements()) + list((b - a).elements())
+
+
+def changed_prefs(series: str, old: str, new: str, names) -> dict:
+    """{tree path: {"added": [...], "removed": [...]}}: the pref definition lines (stripped) that the source gains and loses between the two series commits. A
+    hooks.patch is a patch on Mozilla's file, so the file gains what the patch newly adds or no longer removes."""
+    out = {}
+
+    def add(tree, gained, lost):
+        for side, lines in (("added", gained), ("removed", lost)):
+            found = [l.strip() for l in lines.elements() if PREF_LINE.match(l)]
+            if found:
+                out.setdefault(tree, {"added": [], "removed": []})[side] += found
+
+    for path in names:
+        if posixpath.basename(path) == "hooks.patch":
+            before, after = _sections(_git(series, "show", "%s:%s" % (old, path))), _sections(_git(series, "show", "%s:%s" % (new, path)))
+            for tree in set(before) | set(after):
+                was, now = ({s: collections.Counter(l[1:] for l in side.get(tree, "").splitlines() if l[:1] == s and l[:3] not in ("+++", "---")) for s in "+-"}
+                            for side in (before, after))
+                add(tree, (now["+"] - was["+"]) + (was["-"] - now["-"]), (was["+"] - now["+"]) + (now["-"] - was["-"]))
+        elif "/src/" in path and path.endswith(".js"):  # a pref file; a font or another binary file of the series is not text
+            a, b = (collections.Counter(_git(series, "show", "%s:%s" % (c, path)).splitlines()) for c in (old, new))
+            add(path.split("/src/", 1)[1], b - a, a - b)
+    return out
+
+
+def fonts_of(series: str, commit: str) -> set:
+    """The font files the install manifest of the series installs at a commit."""
+    out = set()
+    for path in _git(series, "ls-tree", "-r", "--name-only", commit).splitlines():
+        if path.endswith("/src/" + FONT_MANIFEST):
+            text = "\n".join(l.split("#", 1)[0] for l in _git(series, "show", "%s:%s" % (commit, path)).splitlines())  # comments go first: one may hold a "]"
+            for block in _FONT_LIST.findall(text):
+                out |= set(re.findall(r'"([^"]+)"', block))
+    return out
+
+
+def removed_fonts(series: str, old: str, new: str) -> list:
+    """The font files the older manifest installs and the newer one does not; [] when the newer manifest cannot be read."""
+    now = fonts_of(series, new)
+    return sorted(fonts_of(series, old) - now) if now else []
+
+
+def removed_sources(series: str, old: str, new: str) -> list:
+    """The tree paths that have a file of ours under some <folder>/src/ at the older commit and under none at the newer; [] when the newer tree cannot be read."""
+    before, now = ({p.split("/src/", 1)[1] for p in _git(series, "ls-tree", "-r", "--name-only", c).splitlines() if "/src/" in p} for c in (old, new))
+    return sorted(before - now) if now else []
+
+
+def changed_manifests(series: str, old: str, new: str, names) -> dict:
+    """{tree path: {"added": [...], "removed": [...]}}: the lines (stripped) that a *.manifest source of ours gains and loses between the two series commits."""
+    out = {}
+    for path in names:
+        if "/src/" in path and path.endswith(".manifest"):
+            a, b = (collections.Counter(l.strip() for l in _git(series, "show", "%s:%s" % (c, path)).splitlines() if l.strip()) for c in (old, new))
+            out[path.split("/src/", 1)[1]] = {"added": sorted((b - a).elements()), "removed": sorted((a - b).elements())}
+    return out
+
+
+STAGED_COPY = re.compile(r'^\s*cp\s+(?:-\S+\s+)*\S+\s+"?\$STAGING/([^"\s*]+[^"\s*/])"?\s*$', re.M)
+
+
+def staged_files(series: str, commit: str) -> list:
+    """The files that a packaging script of the series copies by name into the staged package at a commit."""
+    out = set()
+    for path in _git(series, "ls-tree", "-r", "--name-only", commit).splitlines():
+        if posixpath.basename(path).startswith("package_") and path.endswith(".sh"):
+            out |= set(STAGED_COPY.findall(_git(series, "show", "%s:%s" % (commit, path))))
+    return sorted(out)
+
+
+def greprefs_explained(old: bytes, new: bytes, prefs: dict, sources=()) -> list:
+    """The generating sources (those the //@line markers of greprefs.js name) that account for every differing line; [] when one line has none. A pref line is
+    accounted for when a generator gains (or loses) that very line; a pref the package loses and a generator gives a new line must have one in the package too,
+    and the other way round. A differing marker names a changed source of the series."""
+    a, b = _text(old), _text(new)
+    generators = {m.group(1) for m in map(GENERATED_MARKER.match, a + b) if m}
+    left = {side: {g: collections.Counter(prefs.get(g, {}).get(side, ())) for g in generators} for side in ("added", "removed")}
+    names = {side: {PREF_LINE.match(l).group(1) for c in left[side].values() for l in c} for side in left}
+    seen = {"added": set(), "removed": set()}
+    by = set()
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        for side, line in [("removed", l) for l in a[i1:i2]] + [("added", l) for l in b[j1:j2]]:
+            line = line.strip()
+            if not line:
+                continue
+            marker = GENERATED_MARKER.fullmatch(line)
+            if marker:
+                if marker.group(1) not in sources:
+                    return []
+                by.add(marker.group(1))
+                continue
+            found = next((g for g in sorted(generators) if left[side][g][line] > 0), None)
+            if found is None:
+                return []
+            left[side][found][line] -= 1
+            seen[side].add(PREF_LINE.match(line).group(1))
+            by.add(found)
+    if (seen["removed"] & names["added"]) - seen["added"] or (seen["added"] & names["removed"]) - seen["removed"]:
+        return []
+    return sorted(by)
+
+
+def components_explained(old: bytes, new: bytes, manifests: dict) -> list:
+    """The *.manifest sources that account for every line components.manifest gains or loses; [] when one line has none, or no line is gained or lost."""
+    a, b = (collections.Counter(l.strip() for l in _text(data) if l.strip()) for data in (old, new))
+    by = set()
+    for side, lines in (("added", b - a), ("removed", a - b)):
+        left = {source: collections.Counter(m[side]) for source, m in manifests.items()}
+        for line in lines.elements():
+            found = next((source for source in sorted(left) if left[source][line] > 0), None)
+            if found is None:
+                return []
+            left[found][line] -= 1
+            by.add(found)
+    return sorted(by)
+
+
+def _directories(entries) -> set:
+    out = set()
+    for path in entries:
+        if "!" not in path:
+            out.update("/".join(path.split("/")[:n]) + "/" for n in range(1, len(path.split("/"))))
+    return out
+
+
+def precomplete_explained(old: bytes, new: bytes, pub: dict, cand: dict, added: list, missing: list, staged=()) -> bool:
+    """True when the lines precomplete gains and loses are exactly the loose files (and directories) the package gains and loses, each already explained."""
+    if any(not r["explained"] for r in added) or any(r["red"] for r in missing):
+        return False
+    a, b = collections.Counter(_text(old)), collections.Counter(_text(new))
+    was, now = _directories(pub), _directories(cand)
+    lost = ['remove "%s"' % r["path"] for r in missing if "!" not in r["path"]] + ['rmdir "%s"' % d for d in was - now]
+    listed = set(_text(new))
+    gained = ['remove "%s"' % r["path"] for r in added if "!" not in r["path"] and (r["path"] not in staged or 'remove "%s"' % r["path"] in listed)] + ['rmdir "%s"' % d for d in now - was]
+    return bool(lost or gained) and a - b == collections.Counter(lost) and b - a == collections.Counter(gained)
 
 
 # Records one of our builds writes into the package, and the files that build's key reads: a changed source among them explains the record.
@@ -808,7 +1129,7 @@ def unified_diff(old: bytes, new: bytes, cap: int = DIFF_LINES) -> list:
 # ---------------------------------------------------------------- compare
 
 def compare(published: dict, candidate: dict, sources=(), published_archive=None, candidate_archive=None, expect_identical=False,
-            intended=None, source=None, newer_is_release=False) -> dict:
+            intended=None, source=None, newer_is_release=False, prefs=None, removed_fonts=(), staged=(), removed_sources=(), manifests=None) -> dict:
     """The A/B of two lists. The archives (when given) are read for the content of the changed text files: their diff and the proof of build identity.
     intended: the rows of the declared imports (None: the file next to this script); source: (root, in_series) of the files they cite (None: from this script),
     or (root, True, commit) to read them with git at a commit. newer_is_release: the newer side is a sealed release, whose rows can no longer be edited: a stale
@@ -824,7 +1145,10 @@ def compare(published: dict, candidate: dict, sources=(), published_archive=None
         if a is None:
             out["added"].append({"path": path, "kind": b["kind"], "explained": _explained_by(path, sources)})
         elif b is None:
-            out["missing"].append({"path": path, "kind": a["kind"], "explained": _explained_by(path, sources)})
+            folder, name = posixpath.split(path)
+            gone = folder == "fonts" and name in removed_fonts
+            why = [FONT_MANIFEST] if gone else [] if folder == "fonts" else _explained_by(path, removed_sources)
+            out["missing"].append({"path": path, "kind": a["kind"], "explained": why, "red": not why})
         elif a["sha256"] == b["sha256"] and a["kind"] == b["kind"]:
             same += 1
         else:
@@ -844,6 +1168,13 @@ def compare(published: dict, candidate: dict, sources=(), published_archive=None
                 row["sanitized_homes"] = sanitized_homes(old_data[path], new_data[path])
                 if row["sanitized_homes"]:
                     row["explained"] = [SANITIZER_SOURCE]
+        if path in old_data and path in new_data and not row["explained"] and not row["build_identity"]:
+            if posixpath.basename(path.rsplit("!", 1)[-1]) == "greprefs.js":
+                row["explained"] = greprefs_explained(old_data[path], new_data[path], prefs or {}, sources)
+            elif posixpath.basename(path.rsplit("!", 1)[-1]) == "components.manifest":
+                row["explained"] = components_explained(old_data[path], new_data[path], manifests or {})
+            elif path == "precomplete" and precomplete_explained(old_data[path], new_data[path], pub, cand, out["added"], out["missing"], staged):
+                row["explained"] = ["the files the package gains and loses"]
         # green when the build wrote the whole difference (proved by the content) or a source of ours explains it; compiled files are only reported
         row["red"] = not compiled and not row["build_identity"] and not row["explained"]
         if "!" in path:
@@ -855,7 +1186,7 @@ def compare(published: dict, candidate: dict, sources=(), published_archive=None
         else:
             out["changed_non_binary"].append(row)
     links = linkage_ab(published, candidate, load_intended() if intended is None else intended, source)
-    red = {"added": [r for r in out["added"] if not r["explained"]], "missing": out["missing"],
+    red = {"added": [r for r in out["added"] if not r["explained"]], "missing": [r for r in out["missing"] if r["red"]],
            "changed_non_binary_unexplained": [r for r in out["changed_non_binary"] if r["red"]],
            "changed_ja_entry_unexplained": [r for r in out["changed_ja_entry"] if r["red"]]}
     red.update(links.pop("red"))
@@ -921,7 +1252,7 @@ def summary(report: dict, limit: int = 40) -> str:
                         mark = "  (declared: %s (line%s %s), series folder %s: %s)" % (row["declared"]["source"], "s" if len(at) > 1 else "", ", ".join(map(str, at)),
                                                                                      row["declared"]["folder"], row["declared"]["why"])
                     else:
-                        mark = host
+                        mark = host + ("; class row: " + row["class_rule"] if row.get("class_rule") else "")
                 else:
                     mark = "  (reported)"
             lines.append("  %-16s %s: %s%s" % (label, row["path"], what, mark))
@@ -956,12 +1287,19 @@ def _repo_path(file: str):
     return None if prefix is None else prefix.strip() + os.path.basename(file)
 
 
-def declared_by_branch(rows: list, used: str = None, at: tuple = None) -> tuple:
-    """(new_rows, header, label): the rows of `rows` (read from the file `used`, INTENDED_FILE by default) that origin/main's copy of the file lacks (same os,
-    library, symbol), and the header line. The copy is read with git from the repository that holds `used`, at the path of the DEFAULT file relative to
-    the root of its own repository (the path of `used` itself when it is the default). Without origin/main in that checkout, or without the file there,
-    every row counts and the header says why. `at` = (root, rel): the rows were read with git at a series commit (--rows-at), so origin/main's copy is read from
-    the series checkout `root` at `rel`. Never raises: this is information, not a check."""
+def _row_key(row: dict) -> tuple:
+    """What makes a row the same row on main: a class row (no symbol in the file) accepts what its floor and its closed list say."""
+    return (row["os"], row["library"], row.get("symbol", CLASS_SYMBOL), json.dumps(row.get("floor"), sort_keys=True),
+            json.dumps(sorted((a["library"], a["symbol"]) for a in row.get("also") or ())))
+
+
+def declared_by_branch(rows: list, used: str = None, at: tuple = None, main_commit: str = None) -> tuple:
+    """(new_rows, header, label): the rows of `rows` (read from the file `used`, INTENDED_FILE by default) that main's copy of the file lacks (same os,
+    library, symbol; a class row also by its floor and its closed list), and the header line. Main is `main_commit`, the full sha of the commit of main the run pinned (--main-commit, default the environment variable SERIES_MAIN): its copy is read with git
+    (`<sha>:<path>`) from the repository that holds `used`, at the path of the DEFAULT file relative to the root of its own repository (the path of `used` itself
+    when it is the default). Without a main commit, without that commit in the checkout, or without the file there, every row counts and the header says why.
+    `at` = (root, rel): the rows were read with git at a series commit (--rows-at), so main's copy is read from the series checkout `root` at `rel`.
+    Never raises: this is information, not a check."""
     used = os.path.abspath(used or INTENDED_FILE)
     default = os.path.abspath(INTENDED_FILE)
     rel = _repo_path(default) or INTENDED_NAME
@@ -973,19 +1311,21 @@ def declared_by_branch(rows: list, used: str = None, at: tuple = None) -> tuple:
     reason, known = None, set()
     if _git_out(where, "rev-parse", "--show-toplevel") is None:
         reason = "%s is in no git checkout" % label
-    elif _git_out(where, "rev-parse", "--verify", "--quiet", "origin/main^{commit}") is None:
-        reason = "origin/main is not in this checkout"
+    elif not main_commit:
+        reason = "no main commit was given (--main-commit, or SERIES_MAIN in the environment)"
+    elif _git_out(where, "rev-parse", "--verify", "--quiet", main_commit + "^{commit}") is None:
+        reason = "main's commit %s is not in this checkout" % main_commit
     else:
-        text = _git_out(where, "show", "origin/main:" + rel)
+        text = _git_out(where, "show", main_commit + ":" + rel)
         if text is None:
-            reason = "origin/main has no %s" % rel
+            reason = "main has no %s" % rel
         else:
             try:
-                known = {(r["os"], r["library"], r["symbol"]) for r in json.loads(text)}
+                known = {_row_key(r) for r in json.loads(text)}
             except (ValueError, KeyError, TypeError):
-                reason = "origin/main's %s is not a list of rows" % rel
-    new = [r for r in rows if (r["os"], r["library"], r["symbol"]) not in known]
-    header = "%d rows of %s that origin/main lacks" % (len(new), label)
+                reason = "main's %s is not a list of rows" % rel
+    new = [r for r in rows if _row_key(r) not in known]
+    header = "%d rows of %s that main lacks" % (len(new), label)
     return new, header + (" (%s: every row counts)" % reason if reason else ""), label
 
 
@@ -994,9 +1334,9 @@ def _notice_text(text: str) -> str:
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
-def declared_by_branch_lines(rows: list, used: str = None, at: tuple = None) -> tuple:
+def declared_by_branch_lines(rows: list, used: str = None, at: tuple = None, main_commit: str = None) -> tuple:
     """(notices, plain): the `::notice` lines for the log and the same list as plain lines for the summary file."""
-    new, header, _ = declared_by_branch(rows, used, at)
+    new, header, _ = declared_by_branch(rows, used, at, main_commit)
     items = ["%s %s %s; source %s; why: %s" % (r["os"], r["library"] or "(unversioned)", r["symbol"], r["source"], r["why"]) for r in new]
     notices = ["::notice title=declared by this branch::" + _notice_text(header)] + ["::notice::" + _notice_text(i) for i in items]
     plain = ["declared by this branch: " + header] + ["  - " + i for i in items]
@@ -1048,8 +1388,11 @@ def main(argv=None) -> int:
     p.add_argument("--newer-is-release", action="store_true", help="the newer side is a sealed release: a stale declared import is reported, not red")
     p.add_argument("--rows-at", help="the series commit of the newer side: the declared imports and the lines they cite are read with git at that commit "
                    "from the series checkout this script lies in (excludes --intended)")
-    p.add_argument("--intended", help="the declared host imports (default: %s next to this script); the list of the rows that origin/main lacks "
-                   "compares against origin/main's copy of the DEFAULT file's path, whichever file this names" % os.path.basename(INTENDED_FILE))
+    p.add_argument("--intended", help="the declared host imports (default: %s next to this script); the list of the rows that main lacks "
+                   "compares against main's copy of the DEFAULT file's path, whichever file this names" % os.path.basename(INTENDED_FILE))
+    p.add_argument("--main-commit", help="the commit of main (a full lower-case 40-hex sha, the one the run pinned) whose copy of the declared imports the list of the rows "
+                   "that main lacks is made against; the default is the environment variable SERIES_MAIN (empty or absent: none), checked the same way; "
+                   "with neither, every row counts and the header says why")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "seal-check":
@@ -1070,11 +1413,17 @@ def main(argv=None) -> int:
             text = json.dumps(result, indent=1)
             print("%d files of the series changed, %d tree paths named" % (result["changed_files_of_the_series"], len(result["sources"])))
         else:
-            sources = []
+            explained = {"sources": []}
             if a.explained:
                 with open(a.explained, encoding="utf-8") as f:
-                    sources = json.load(f)["sources"]
+                    explained = json.load(f)
+            sources = explained["sources"]
             source, at = None, None
+            main_commit, from_env = a.main_commit, False
+            if main_commit is None and os.environ.get("SERIES_MAIN"):
+                main_commit, from_env = os.environ["SERIES_MAIN"], True
+            if main_commit is not None and not re.fullmatch(r"[0-9a-f]{40}", main_commit):
+                raise ValueError("%s must be a full lower-case 40-hex sha, got %r" % ("SERIES_MAIN" if from_env else "--main-commit", main_commit))
             if a.rows_at:
                 if a.intended:
                     raise ValueError("--rows-at and --intended exclude each other")
@@ -1088,10 +1437,12 @@ def main(argv=None) -> int:
             result = compare(_load(a.published), _load(a.candidate), sources,
                              a.published_archive or (None if a.published.endswith(".json") else a.published),
                              a.candidate_archive or (None if a.candidate.endswith(".json") else a.candidate), a.expect_identical,
-                             intended=rows, source=source, newer_is_release=a.newer_is_release)
+                             intended=rows, source=source, newer_is_release=a.newer_is_release, prefs=explained.get("prefs"),
+                             removed_fonts=explained.get("removed_fonts", ()), staged=explained.get("staged", ()),
+                             removed_sources=explained.get("removed_sources", ()), manifests=explained.get("manifests"))
             text = json.dumps(result, indent=1)
             print(summary(result))
-            notices, plain = declared_by_branch_lines(rows, a.intended, at)
+            notices, plain = declared_by_branch_lines(rows, a.intended, at, main_commit)
             stale_notices, stale_plain = stale_lines(result)
             print("\n".join(notices + stale_notices))
             if a.summary:

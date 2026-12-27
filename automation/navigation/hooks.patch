@@ -1,5 +1,5 @@
 diff --git a/docshell/base/CanonicalBrowsingContext.cpp b/docshell/base/CanonicalBrowsingContext.cpp
-index 86b2939a83873627e79ec19b87d13008e2e2109d..6ef207fb4a9a5ec3a85e5068c925f7479a0c5ea2 100644
+index 86b2939a83873627e79ec19b87d13008e2e2109d..3866748fb1c6af6b010b14af09c4eaa5ccbbe691 100644
 --- a/docshell/base/CanonicalBrowsingContext.cpp
 +++ b/docshell/base/CanonicalBrowsingContext.cpp
 @@ -75,6 +75,8 @@
@@ -12,14 +12,6 @@ index 86b2939a83873627e79ec19b87d13008e2e2109d..6ef207fb4a9a5ec3a85e5068c925f747
  
  extern mozilla::LazyLogModule gAutoplayPermissionLog;
 @@ -2200,6 +2202,7 @@ void CanonicalBrowsingContext::LoadURI(nsIURI* aURI,
-     (void)SetIsCaptivePortalTab(true);
-   }
- 
-+  StealthNotifyNavigationStarted(this, loadState);  // STEALTH-HOOK(automation/navigation)
-   LoadURI(loadState, true);
- }
- 
-@@ -2225,6 +2228,7 @@ void CanonicalBrowsingContext::FixupAndLoadURIString(
      (void)SetIsCaptivePortalTab(true);
    }
  
@@ -40,7 +32,7 @@ index 20bb1e1a0a5022fa28b753c9c7d6ef6d0354e700..ad4e0ce200ecc5cf0407de06c5fbf63e
  TEST_DIRS += ["test/gtest"]
  
 diff --git a/docshell/base/nsDocShell.cpp b/docshell/base/nsDocShell.cpp
-index 9890b717e687329386006642e8c536f4dd094bd9..0e42c150bf10b9b03f5430dded6a46571d1fd112 100644
+index 9890b717e687329386006642e8c536f4dd094bd9..2a3414510ed9f4fef8f18657c6b9ad33fa955fac 100644
 --- a/docshell/base/nsDocShell.cpp
 +++ b/docshell/base/nsDocShell.cpp
 @@ -262,6 +262,8 @@
@@ -68,42 +60,21 @@ index 9890b717e687329386006642e8c536f4dd094bd9..0e42c150bf10b9b03f5430dded6a4657
      nsCOMPtr<nsIChannel> chan(do_QueryInterface(req));
      UnblockEmbedderLoadEventForFailure();
  
-@@ -12113,9 +12117,12 @@ class OnLinkClickEvent : public CancelableRunnable, public SupportsWeakPtr {
-       if (!mLoadState->HasSourceElement()) {
-         mLoadState->SetSourceElement(mContent->AsElement());
-       }
-+      mStealth.StealthSetRunning(true);  // STEALTH-HOOK(automation/navigation)
+@@ -12116,6 +12120,7 @@ class OnLinkClickEvent : public CancelableRunnable, public SupportsWeakPtr {
        mHandler->OnLinkClickSync(mContent, mLoadState, mNoOpenerImplied,
                                  mTriggeringPrincipal);
-+      mStealth.StealthSetRunning(false);  // STEALTH-HOOK(automation/navigation)
      }
-+    mStealth.Done(mContent);  // STEALTH-HOOK(automation/navigation)
++    mStealth.Done();  // STEALTH-HOOK(automation/navigation)
      return NS_OK;
    }
  
-@@ -12124,6 +12131,7 @@ class OnLinkClickEvent : public CancelableRunnable, public SupportsWeakPtr {
-     // Don't clear mLoadState, etc. here since this can be called
-     // from the OnLinkClickSync() above, and we might be holding
-     // the last references to them.
-+    mStealth.StealthCancelled(mContent);  // STEALTH-HOOK(automation/navigation)
-     return NS_OK;
-   }
- 
-@@ -12133,6 +12141,7 @@ class OnLinkClickEvent : public CancelableRunnable, public SupportsWeakPtr {
+@@ -12133,6 +12138,7 @@ class OnLinkClickEvent : public CancelableRunnable, public SupportsWeakPtr {
    RefPtr<nsDocShellLoadState> mLoadState;
    nsCOMPtr<nsIPrincipal> mTriggeringPrincipal;
    bool mNoOpenerImplied;
-+  StealthLinkClickAfter mStealth;  // STEALTH-HOOK(automation/navigation)
++  StealthPlannedNavigation mStealth{mContent};  // STEALTH-HOOK(automation/navigation)
    bool mCancelled = false;
  };
- 
-@@ -12174,6 +12183,7 @@ Result<RefPtr<OnLinkClickEvent>, nsresult> nsDocShell::OnLinkClickWithLoadState(
-   RefPtr<nsIRunnable> runnable = ev;
-   nsresult rv = Dispatch(runnable.forget());
-   NS_ENSURE_SUCCESS(rv, Err(rv));
-+  StealthLinkClickBefore(aContent);  // STEALTH-HOOK(automation/navigation)
-   return ev;
- }
  
 diff --git a/docshell/base/test/gtest/moz.build b/docshell/base/test/gtest/moz.build
 index aedd997bccbb025c0cb24e201c307058b7935a6d..8614ee3d2989b30617b4bc71eda82cb6af20bb19 100644
@@ -116,65 +87,8 @@ index aedd997bccbb025c0cb24e201c307058b7935a6d..8614ee3d2989b30617b4bc71eda82cb6
 +include("stealth.build")  # STEALTH-HOOK(automation/navigation)
  
  FINAL_LIBRARY = "xul-gtest"
-diff --git a/netwerk/base/LoadInfo.cpp b/netwerk/base/LoadInfo.cpp
-index 9d64a00363fcfcdd6f2d99c40b085b0651f7b0b7..d388062891c25c59593b899d36094011d8a298f8 100644
---- a/netwerk/base/LoadInfo.cpp
-+++ b/netwerk/base/LoadInfo.cpp
-@@ -53,6 +53,8 @@
- #include "nsRedirectHistoryEntry.h"
- #include "nsSandboxFlags.h"
- 
-+#include "StealthLoadInfo.h"  // STEALTH-HOOK(automation/navigation)
-+
- using namespace mozilla::dom;
- 
- namespace mozilla::net {
-@@ -760,6 +762,7 @@ LoadInfo::LoadInfo(const LoadInfo& rhs)
-       mSchemelessInput(rhs.mSchemelessInput),
-       mUserNavigationInvolvement(rhs.mUserNavigationInvolvement),
-       mSkipHTTPSUpgrade(rhs.mSkipHTTPSUpgrade) {
-+  StealthLoadInfoCopied(this, rhs.mJugglerLoadIdentifier);  // STEALTH-HOOK(automation/navigation)
- }
- 
- LoadInfo::LoadInfo(
-diff --git a/netwerk/base/LoadInfo.h b/netwerk/base/LoadInfo.h
-index a6a44ac715a637ddf1cc5c23ff0dd8440dd45eaf..c484cfb3a4ac79deac613c8c711b8b716ba33f91 100644
---- a/netwerk/base/LoadInfo.h
-+++ b/netwerk/base/LoadInfo.h
-@@ -517,6 +517,7 @@ class LoadInfo final : public nsILoadInfo {
- 
-   dom::UserNavigationInvolvement mUserNavigationInvolvement =
-       dom::UserNavigationInvolvement::None;
-+  uint64_t mJugglerLoadIdentifier = 0;  // STEALTH-HOOK(automation/navigation)
- 
-   bool mSkipHTTPSUpgrade = false;
- };
-diff --git a/netwerk/base/moz.build b/netwerk/base/moz.build
-index 55fd5a35e3ca508fe805649f39f2cea47239fa6a..30e745c90cfcaf80d9469bb02dd07ee1b641be1f 100644
---- a/netwerk/base/moz.build
-+++ b/netwerk/base/moz.build
-@@ -258,6 +258,7 @@ UNIFIED_SOURCES += [
-     "TRRLoadInfo.cpp",
- ]
- UNIFIED_SOURCES += ["StealthIPv6Literal.cpp"]  # STEALTH-HOOK(network/ipv6-literal)
-+UNIFIED_SOURCES += ["StealthLoadInfo.cpp"]  # STEALTH-HOOK(automation/navigation)
- UNIFIED_SOURCES += ["StealthSocksCredentials.cpp"]  # STEALTH-HOOK(network/socks)
- 
- if CONFIG["FUZZING"]:
-diff --git a/netwerk/base/nsILoadInfo.idl b/netwerk/base/nsILoadInfo.idl
-index a3e7384515b976681d9e12318cbc1156415a9a50..58ff528d032b9da7fd40c0031e06a306b3786f87 100644
---- a/netwerk/base/nsILoadInfo.idl
-+++ b/netwerk/base/nsILoadInfo.idl
-@@ -1734,6 +1734,7 @@ interface nsILoadInfo : nsISupports
-    * When true, this load will never be upgraded to HTTPS.
-    */
-   [infallible] attribute boolean skipHTTPSUpgrade;
-+  [infallible] attribute unsigned long long jugglerLoadIdentifier;  // STEALTH-HOOK(automation/navigation)
- 
-   /**
-    * see https://html.spec.whatwg.org/#user-navigation-involvement
 diff --git a/netwerk/ipc/DocumentLoadListener.cpp b/netwerk/ipc/DocumentLoadListener.cpp
-index 10b16322a4a55f7c5d4459489a70347ee1debc4f..75549cdd5fd5a17c645174ed7154f0543dff3bbb 100644
+index 10b16322a4a55f7c5d4459489a70347ee1debc4f..eb17439f19bfb219daafacc4f317ca3b578c7965 100644
 --- a/netwerk/ipc/DocumentLoadListener.cpp
 +++ b/netwerk/ipc/DocumentLoadListener.cpp
 @@ -88,6 +88,8 @@
@@ -186,14 +100,14 @@ index 10b16322a4a55f7c5d4459489a70347ee1debc4f..75549cdd5fd5a17c645174ed7154f054
  mozilla::LazyLogModule gDocumentChannelLog("DocumentChannel");
  #define LOG(fmt) MOZ_LOG(gDocumentChannelLog, mozilla::LogLevel::Verbose, fmt)
  
-@@ -206,6 +208,7 @@ static auto CreateDocumentLoadInfo(CanonicalBrowsingContext* aBrowsingContext,
-       aLoadState->HasLoadFlags(nsIWebNavigation::LOAD_FLAGS_FROM_EXTERNAL));
-   loadInfo->SetIsMetaRefresh(aLoadState->IsMetaRefresh());
+@@ -965,6 +967,7 @@ auto DocumentLoadListener::Open(nsDocShellLoadState* aLoadState,
+     mParentChannelListener = nullptr;
+     return nullptr;
+   }
++  StealthSetLoadIdentifier(mChannel, mIsDocumentLoad, mLoadIdentifier);  // STEALTH-HOOK(automation/navigation)
  
-+  loadInfo->SetJugglerLoadIdentifier(aLoadState->GetLoadIdentifier());  // STEALTH-HOOK(automation/navigation)
-   return loadInfo.forget();
- }
- 
+   if (nsCOMPtr<nsIHttpChannel> httpChannel = do_QueryInterface(mChannel)) {
+     // We need to set the partitioned principal to the load state so that we can
 @@ -2375,6 +2378,7 @@ bool DocumentLoadListener::MaybeTriggerProcessSwitch(
  void DocumentLoadListener::TriggerProcessSwitch(
      CanonicalBrowsingContext* aContext,
@@ -202,3 +116,11 @@ index 10b16322a4a55f7c5d4459489a70347ee1debc4f..75549cdd5fd5a17c645174ed7154f054
    MOZ_DIAGNOSTIC_ASSERT(aIsNewTab || aContext->IsOwnedByProcess(
                                           GetContentProcessId(mContentParent)),
                          "not owned by creator process anymore?");
+@@ -2937,6 +2941,7 @@ bool DocumentLoadListener::MaybeHandleLoadErrorWithURIFixup(nsresult aStatus) {
+ 
+   if (isHTTPSFirstFixup) {
+     nsHTTPSOnlyUtils::UpdateLoadStateAfterHTTPSFirstDowngrade(this, loadState);
++    StealthNotifyHttpsFirstFallback(bc, mLoadIdentifier, loadState->GetLoadIdentifier());  // STEALTH-HOOK(automation/navigation)
+   }
+ 
+   // Ensure to set referrer information in the fallback channel equally to the

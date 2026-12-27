@@ -18,9 +18,33 @@
 //! the page asked for. A compositor adapter that was found is left alone, and
 //! so is a page that asked for the fallback itself (it takes the generic path).
 
-#[cfg(windows)]
 extern "C" {
     fn stealth_webgpu_engine_active() -> bool;
+}
+
+#[cfg(target_os = "linux")]
+extern "C" {
+    fn stealth_webgpu_bundled_vulkan() -> bool;
+}
+
+/// Runs in `wgpu_server_new` on the backends it chose, before wgpu looks for a
+/// Vulkan loader. On Linux with the engine on, the bundled Vulkan driver is
+/// mapped here, under the loader's name (dom/webgpu StealthWebGPUDeclaration),
+/// so that wgpu-hal's `dlopen("libvulkan.so.1")` is answered by it. When it
+/// cannot be mapped, Vulkan leaves the backends: no adapter rather than the
+/// host's. Engine off, or another OS: the backends are returned as they came.
+pub(super) fn stealth_bundled_vulkan(backends: wgt::Backends) -> wgt::Backends {
+    #[cfg(target_os = "linux")]
+    {
+        if backends.contains(wgt::Backends::VULKAN)
+            && unsafe { stealth_webgpu_engine_active() }
+            && !unsafe { stealth_webgpu_bundled_vulkan() }
+        {
+            log::warn!("The bundled Vulkan driver cannot be mapped: no Vulkan adapter");
+            return backends.difference(wgt::Backends::VULKAN);
+        }
+    }
+    backends
 }
 
 /// Runs after the server's compositor search in `RequestAdapter`. `result`
@@ -56,6 +80,103 @@ pub(super) fn settle(
     #[cfg(not(windows))]
     {
         let _ = (global, desc, adapter_id, result);
+    }
+}
+
+/// Runs in `RequestDevice` before wgpu sees the page's request. With the
+/// engine on the adapter reports the declared features and limits, and this
+/// host's may be lower: what wgpu gets is cut to the host's, and the limits to
+/// answer with are the ones the page asked for. `None` with the engine off.
+pub(super) fn stealth_device_request<'a>(
+    global: &wgpu_core_remote::global::Global,
+    adapter_id: wgpu_core_remote_types::id::AdapterId,
+    mut desc: wgpu_core_remote_types::DeviceDescriptor<'a>,
+) -> (
+    wgpu_core_remote_types::DeviceDescriptor<'a>,
+    Option<wgt::Limits>,
+) {
+    let asked = cut_to_host(
+        &mut desc.required_features.features_webgpu,
+        &mut desc.required_limits,
+        || {
+            (
+                global.adapter_features(adapter_id).features_webgpu,
+                super::restrict_limits(global.adapter_limits(adapter_id)),
+            )
+        },
+    );
+    (desc, asked)
+}
+
+/// The limits `RequestDevice` answers with: the ones asked for when the
+/// request was cut, the device's own when it was not.
+pub(super) fn stealth_device_answer(asked: Option<wgt::Limits>, made: wgt::Limits) -> wgt::Limits {
+    asked.unwrap_or(made)
+}
+
+/// Engine on: cuts `features` and `limits` to the host's (every "max" limit
+/// down, every "min" up) and returns the limits as a device made from the
+/// uncut request would report them. Engine off: `None`, nothing changed.
+fn cut_to_host(
+    features: &mut wgt::FeaturesWebGPU,
+    limits: &mut wgt::Limits,
+    host: impl FnOnce() -> (wgt::FeaturesWebGPU, wgt::Limits),
+) -> Option<wgt::Limits> {
+    if !unsafe { stealth_webgpu_engine_active() } {
+        return None;
+    }
+    let (host_features, host_limits) = host();
+    let mut asked = limits.clone();
+    *features &= host_features;
+    *limits = limits.clone().or_worse_values_from(&host_limits);
+    normalize_stage_limits(&mut asked);
+    Some(asked)
+}
+
+// STEALTH-MIRROR(webgpu-stage-limits): the steps of "a new device" on the
+// limits of a stage, which wgpu-core applies to the limits it gives a device
+// and keeps private.
+fn normalize_stage_limits(limits: &mut wgt::Limits) {
+    let buffers = limits
+        .max_storage_buffers_per_shader_stage
+        .max(limits.max_storage_buffers_in_vertex_stage)
+        .max(limits.max_storage_buffers_in_fragment_stage);
+    limits.max_storage_buffers_per_shader_stage = buffers;
+    limits.max_storage_buffers_in_vertex_stage = buffers;
+    limits.max_storage_buffers_in_fragment_stage = buffers;
+    let textures = limits
+        .max_storage_textures_per_shader_stage
+        .max(limits.max_storage_textures_in_vertex_stage)
+        .max(limits.max_storage_textures_in_fragment_stage);
+    limits.max_storage_textures_per_shader_stage = textures;
+    limits.max_storage_textures_in_vertex_stage = textures;
+    limits.max_storage_textures_in_fragment_stage = textures;
+}
+
+/// For the gtest StealthWebGPUDeclaration: `cut_to_host` on a request and a
+/// host adapter the test builds. False with the engine off.
+#[no_mangle]
+pub extern "C" fn stealth_wgpu_cut_device_request(
+    features: &mut u64,
+    limits: &mut wgt::Limits,
+    host_features: u64,
+    host_limits: &wgt::Limits,
+    answer: &mut wgt::Limits,
+) -> bool {
+    let mut cut = wgt::FeaturesWebGPU::from_bits_retain(*features);
+    let asked = cut_to_host(&mut cut, limits, || {
+        (
+            wgt::FeaturesWebGPU::from_bits_retain(host_features),
+            host_limits.clone(),
+        )
+    });
+    *features = cut.bits();
+    match asked {
+        Some(asked) => {
+            *answer = asked;
+            true
+        }
+        None => false,
     }
 }
 

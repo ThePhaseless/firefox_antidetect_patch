@@ -17,7 +17,7 @@
  * forgets the context, and `TargetRegistry.proxyRecordFor` asks here after the
  * live contexts. The RESOLVER needs the same, and gets it from the same record:
  * `TargetRegistry._proxiesPresent` lists these ids with the live ones, so
- * network.trr.stealth.contexts never drops an id that had a proxy, and a lookup
+ * network.trr.stealth.roads never drops the entry of a context that had a proxy, and a lookup
  * the context left in flight (a beacon sent as it closed, an OCSP request, a
  * retry) goes over DoH through that proxy, never to the host's resolver. The ids are never reused (ContextualIdentityService counts
  * up), and a record is a handful of strings, so nothing is ever dropped.

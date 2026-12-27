@@ -51,3 +51,10 @@ location, a Wi-Fi scan or a privacy switch.
 
 - `toolkit/components/geolocation/StealthGeolocation.{h,cpp}`, `toolkit/components/geolocation/test/gtest/{TestStealthGeolocation.cpp,
   moz.build}`, and the node tests above.
+
+## Shape
+
+chosen: hooks=10 files=5 removed=1 conflicts=0; values changed on Mozilla's own pref lines: hooks=12 files=5 removed=5 conflicts=0; why the provider prefs are declared by Mozilla and ours may not declare them again, so turning the providers off means rewriting four Mozilla lines.
+
+The other shape drops the include and the anchor in toolkit/components/geolocation/GeolocationService.cpp and rewrites lines of modules/libpref/init/all.js and modules/libpref/init/StaticPrefList.yaml.
+A locked default also cannot be listed in the declared preference changes of a release.

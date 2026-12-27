@@ -5,8 +5,7 @@
 #include "nsISupports.idl"
 
 // Types named by nsIDownloadInterceptor. nsIHelperAppLauncher is defined in
-// nsIExternalHelperAppService.idl, which includes this file, so it can only
-// be forward-declared here.
+// nsIExternalHelperAppService.idl.
 interface nsIFile;
 interface nsIHelperAppLauncher;
 interface nsIRequest;
@@ -17,12 +16,10 @@ webidl BrowsingContext;
  * into a developer-controlled location (Playwright's downloadOptions).
  * Restored from FF146 stealth patch series — not present in vanilla FF150.
  *
- * Stealthfox: nsIExternalHelperAppService.setDownloadInterceptor() installs a
- * Juggler-side download interceptor that takes over download routing (returns
- * a target file from Playwright's downloadOptions). Called from
- * juggler/TargetRegistry.js at constructor time. The setter is declared in
- * nsIExternalHelperAppService.idl because an XPIDL method can only be declared
- * inside its own interface block.
+ * juggler/TargetRegistry.js registers its implementation as the service
+ * "@mozilla.org/juggler/download-interceptor;1" at constructor time: it takes
+ * over download routing (returns a target file from Playwright's
+ * downloadOptions).
  */
 [scriptable, uuid(9a20e9b0-75d0-11ea-bc55-0242ac130003)]
 interface nsIDownloadInterceptor : nsISupports

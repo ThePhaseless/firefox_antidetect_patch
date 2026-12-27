@@ -1,31 +1,40 @@
 [
  {
-  "file": "intl/locale/LocaleService.cpp",
+  "file": "docshell/base/BrowsingContext.cpp",
+  "function": "void BrowsingContext::DidSet(FieldIndex<IDX_LanguageOverride>,",
+  "kind": "add",
+  "form": "anchor",
+  "line": "  StealthAnnounceLanguageOfTheContext(this, aOldValue, languageOverride);  // STEALTH-HOOK(fingerprint/locale-time/language)",
+  "test": "wrapper:tests/test_a_change_of_the_language_in_the_persona_file_is_one_languagechange_in_a_window_and_a_dedicated_worker_e2e.py::test_a_window_hears_one_languagechange_and_reads_the_new_list_in_the_same_handler",
+  "anchor": "the last statement of BrowsingContext::DidSet(FieldIndex<IDX_LanguageOverride>), after the loop that sets the realm locale override of each window",
+  "why": "The languagechange event is said after the field has changed, once per change of the languages a page resolves, and after the sandboxes of the automation have moved; a guard or a wrapped function would run before the field is set or on every call, and a wrapped expression has no later statement to ride on, so the announcement is its own last statement.",
+  "red_on_old": "https://github.com/oss-invisible/playwright/actions/runs/51533639075"
+ },
+ {
+  "file": "dom/base/nsGlobalWindowInner.cpp",
   "function": "",
   "kind": "add",
   "form": "registration",
-  "line": "#include \"mozilla/intl/StealthSessionPrefs.h\"  // STEALTH-HOOK(fingerprint/locale-time/language)",
-  "test": "gtest:Intl_Locale_StealthSystemLocales.TheDeclaredLanguageIsTheRegionalLanguage"
+  "line": "#include \"mozilla/dom/StealthSessionDeclaration.h\"  // STEALTH-HOOK(fingerprint/locale-time/language)",
+  "test": "wrapper:tests/test_a_change_of_the_language_in_the_persona_file_is_one_languagechange_in_a_window_and_a_dedicated_worker_e2e.py::test_a_window_hears_one_languagechange_and_reads_the_new_list_in_the_same_handler"
  },
  {
-  "file": "intl/locale/LocaleService.cpp",
-  "function": "LocaleService::GetRegionalPrefsLocales(nsTArray<nsCString>& aRetVal) {",
-  "kind": "add",
-  "form": "anchor",
-  "line": "    if (StealthDeclaredRegionalPrefsLocales(aRetVal)) return NS_OK;  // STEALTH-HOOK(fingerprint/locale-time/language)",
-  "test": "gtest:Intl_Locale_StealthSystemLocales.WithTheOSLocalesPreferenceTheDeclaredLanguageIsTheOnlyOne",
-  "anchor": "`if (useOSLocales) {` of Mozilla, as its first statement",
-  "why": "the answer is given in the block that runs only when the OS regional preferences are used, before Mozilla's call of OSPreferences::GetRegionalPrefsLocales; OSPreferences has two other callers (Troubleshoot.sys.mjs, TelemetryEnvironment.sys.mjs) that keep the host's value today, so the declaration is not applied at the source, and a guard at the head of GetRegionalPrefsLocales would also answer when the pref is off"
+  "file": "dom/base/nsGlobalWindowInner.cpp",
+  "function": "nsresult nsGlobalWindowInner::Observe(nsISupports* aSubject, const char* aTopic,",
+  "kind": "rewrite",
+  "form": "wrap-expression",
+  "line": "    if (StealthPrefLanguageEventIsTheFields(this, !IsCurrentInnerWindow())) {  // STEALTH-HOOK(fingerprint/locale-time/language)",
+  "removed": "    if (!IsCurrentInnerWindow()) {",
+  "test": "wrapper:tests/test_a_change_of_the_language_in_the_persona_file_is_one_languagechange_in_a_window_and_a_dedicated_worker_e2e.py::test_a_window_hears_one_languagechange_and_reads_the_new_list_in_the_same_handler"
  },
  {
-  "file": "intl/locale/LocaleService.cpp",
-  "function": "LocaleService::GetRegionalPrefsLocales(nsTArray<nsCString>& aRetVal) {",
+  "file": "intl/locale/OSPreferences.cpp",
+  "function": "OSPreferences::GetRegionalPrefsLocales(nsTArray<nsCString>& aRetVal) {",
   "kind": "add",
-  "form": "anchor",
-  "line": "  if (!StealthDeclaredRegionalPrefsLocales(regionalPrefsLocales))  // STEALTH-HOOK(fingerprint/locale-time/language)",
+  "form": "guard",
+  "line": "  if (StealthDeclaredRegionalPrefsLocales(aRetVal)) return NS_OK;  // STEALTH-HOOK(fingerprint/locale-time/language)",
   "test": "gtest:Intl_Locale_StealthSystemLocales.TheDeclaredLanguageIsTheRegionalLanguage",
-  "anchor": "`LocaleService::GetInstance()->GetAppLocaleAsBCP47(appLocale);` of Mozilla",
-  "why": "regionalPrefsLocales is Mozilla's local, declared a few lines above and filled in place by the declaration; the line conditions Mozilla's untouched host query that follows it, so the host is not asked when a language is declared, and a guard at the head of the function would run before the local exists"
+  "red_on_old": "https://github.com/oss-invisible/firefox_antidetect_patch/actions/runs/51511835936"
  },
  {
   "file": "intl/locale/nsLanguageAtomService.cpp",
@@ -42,18 +51,6 @@
   "form": "guard",
   "line": "  if (nsAtom* worker = intl::WorkerLocaleLanguage()) return worker;  // STEALTH-HOOK(fingerprint/locale-time/language)",
   "test": "gtest:Intl_Locale_StealthSystemLocales.TheLanguageAtomServiceAnswersAWorkersDeclaredLanguage"
- },
- {
-  "file": "intl/locale/nsLanguageAtomService.cpp",
-  "function": "nsAtom* nsLanguageAtomService::GetLocaleLanguage() {",
-  "kind": "add",
-  "form": "anchor",
-  "line": "    if ((mLocaleLanguage = intl::SessionLocaleLanguage())) return mLocaleLanguage;  // STEALTH-HOOK(fingerprint/locale-time/language)",
-  "test": "wrapper:tests/test_context_locale_e2e.py::test_text_without_lang_takes_the_language_group_of_the_session_language",
-  "anchor": "if (!mLocaleLanguage) {",
-  "why": "",
-  "exception": "mid-function branch inside Mozilla's lazy init under the write lock: no guard or wrap of the function expresses it without running Mozilla's init first (G31 analysed, G35 approved by the pm)",
-  "pm": "approvato"
  },
  {
   "file": "intl/locale/tests/gtest/moz.build",

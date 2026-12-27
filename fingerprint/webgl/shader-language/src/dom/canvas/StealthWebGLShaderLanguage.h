@@ -45,15 +45,15 @@ Maybe<ShShaderOutput> StealthDeclaredShaderOutput();
 // the pref, even on the driver path, so that the warning for an unknown name
 // fires at every construction of the validator. `aForPage` is the field
 // `WebGLContext::mStealthPerPage`, true only while
-// `WebGLShader::StealthSetObjectCodeForPage` builds the validator of the second
+// `WebGLShader::ObjectCodeForPage` builds the validator of the page's
 // translation.
 ShShaderOutput StealthShaderOutputLanguage(gl::GLContext* gl,
                                            bool aForPage);
 
 // What the PAGE reads as the translated code of a shader
 // (`WebGLContext::GetCompileResult`): the rendering in the declared language if
-// `aShader` has one, otherwise the driver's (`aDriverObjectCode`).
-// Pure: no side effects, no pref read.
+// `aShader` has one, otherwise the driver's (`aDriverObjectCode`). The first
+// read of a shader makes the page's translation.
 const std::string& StealthPageObjectCode(const WebGLShader& aShader,
                                          const std::string& aDriverObjectCode);
 

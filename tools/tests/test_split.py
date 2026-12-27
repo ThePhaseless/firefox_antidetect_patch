@@ -324,3 +324,112 @@ def test_the_plan_of_many_files_is_two_git_commands_not_two_per_file(repo, monke
     monkeypatch.setattr(split.subprocess, "run", lambda *a, **k: calls.append(a[0]) or real(*a, **k))
     plan = split.make_plan(root, base, head, {F: (A, "spoof"), G: (A, "spoof")}, KNOWN, set())
     assert set(plan) == {F, G} and len(calls) == 2, calls
+
+
+# ------------------------------------------------------------------------------------------------ a file of category backport
+
+BP = "platform/backports/upstream-fix"
+BP_KNOWN = KNOWN | {BP}
+BP_ORDER = [BP, B, A]          # SERIES puts a backport before the folders that hook its file
+BP_FILE = "netwerk/t.cpp"
+BP_BASE = "".join("int v%d;\n" % n for n in range(1, 41))
+
+
+def upstream_lines(lines):
+    """What the upstream commit does to the file: two added lines at the top and one rewritten line."""
+    lines = list(lines)
+    lines[lines.index("int v20;\n")] = "int v20 = Upstream();\n"
+    lines[4:4] = ["Upstream1();\n", "Upstream2();\n"]
+    return lines
+
+
+def backport_world(tmp_path, ours):
+    """-> (repository, tag, head, upstream, head text, plan arguments): the head is the upstream commit's change plus `ours`
+    ({line it follows: lines inserted after it}), and `upstream` is a commit of the same tag with the upstream change alone, to compare the
+    patch of the backport with. The last value is the `upstream` argument of make_plan: the added lines of the upstream diff."""
+    root = tmp_path / "firefox"
+    (root / "netwerk").mkdir(parents=True)
+    git(root, "init", "-q")
+    (root / BP_FILE).write_bytes(BP_BASE.encode())
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "tag")
+    tag = git(root, "rev-parse", "HEAD").decode().strip()
+    only = upstream_lines(BP_BASE.splitlines(keepends=True))
+    (root / BP_FILE).write_bytes("".join(only).encode())
+    git(root, "commit", "-q", "-a", "-m", "upstream commit")
+    upstream = git(root, "rev-parse", "HEAD").decode().strip()
+    both = list(only)
+    for after, lines in ours.items():
+        both[both.index(after) + 1:both.index(after) + 1] = lines
+    (root / BP_FILE).write_bytes("".join(both).encode())
+    git(root, "commit", "-q", "-a", "--allow-empty", "-m", "head")
+    head = git(root, "rev-parse", "HEAD").decode().strip()
+    lines = {line for block in split.diff_blocks(root, tag, upstream, BP_FILE) for line in block.new}
+    return root, tag, head, upstream, "".join(both), {BP_FILE: lines}
+
+
+def upstream_diff(root, tag, upstream):
+    return git(root, "diff", "--binary", "--full-index", "--no-renames", tag, upstream, "--", BP_FILE)
+
+
+HOOK = "Hook(); // STEALTH-HOOK(fingerprint/a)\n"
+
+
+def test_a_backport_file_with_a_marked_hook_of_ours_is_split_by_its_marker(tmp_path):
+    root, tag, head, upstream, text, lines = backport_world(tmp_path, {"int v30;\n": [HOOK]})
+    plan = split.make_plan(root, tag, head, {BP_FILE: (BP, "backport")}, BP_KNOWN, {BP}, lines)
+    owned = plan[BP_FILE]
+    assert not isinstance(owned, str), "the file went whole to %s: the line marked fingerprint/a is not A's" % owned
+    assert owned.problems == []
+    assert owned.added == [[BP, BP], [BP], [A]] and owned.removed == [None, BP, None]
+    patches = split.folder_patches(root, tag, head, plan, BP_ORDER)
+    assert patches.problems == [] and set(patches) == {BP, A}
+    assert patches[BP] == upstream_diff(root, tag, upstream), "the patch of the backport is the diff of the upstream commit"
+    assert b"STEALTH-HOOK" not in patches[BP] and b"+Hook(); // STEALTH-HOOK(fingerprint/a)" in patches[A]
+    assert b"+Upstream" not in patches[A] and b"-int v20;" not in patches[A]
+    assert apply_in_order({BP_FILE: BP_BASE}, patches, BP_ORDER)[BP_FILE] == text.encode()
+
+
+def test_a_blank_line_of_ours_between_an_upstream_line_and_a_marked_hook_goes_with_the_hook_not_with_the_backport(tmp_path):
+    root, tag, head, upstream, text, lines = backport_world(tmp_path, {"Upstream2();\n": ["\n", HOOK]})
+    plan = split.make_plan(root, tag, head, {BP_FILE: (BP, "backport")}, BP_KNOWN, {BP}, lines)
+    owned = plan[BP_FILE]
+    assert not isinstance(owned, str), "the file went whole to %s" % owned
+    assert owned.problems == [] and owned.added[0] == [BP, BP, A, A], owned.added
+    patches = split.folder_patches(root, tag, head, plan, BP_ORDER)
+    assert patches.problems == []
+    assert patches[BP] == upstream_diff(root, tag, upstream), "the blank line is not in the diff of the upstream commit"
+    assert apply_in_order({BP_FILE: BP_BASE}, patches, BP_ORDER)[BP_FILE] == text.encode()
+
+
+def test_a_backport_file_without_a_marked_line_stays_whole_in_the_backport_folder(tmp_path):
+    root, tag, head, upstream, text, lines = backport_world(tmp_path, {})
+    plan = split.make_plan(root, tag, head, {BP_FILE: (BP, "backport")}, BP_KNOWN, {BP}, lines)
+    assert plan == {BP_FILE: BP}
+    patches = split.folder_patches(root, tag, head, plan, BP_ORDER)
+    assert patches.problems == [] and set(patches) == {BP}
+    assert patches[BP] == upstream_diff(root, tag, upstream)
+
+
+def test_a_backport_file_without_an_upstream_diff_stays_whole_even_with_a_marker(tmp_path):
+    root, tag, head, upstream, text, lines = backport_world(tmp_path, {"int v30;\n": [HOOK]})
+    assert split.make_plan(root, tag, head, {BP_FILE: (BP, "backport")}, BP_KNOWN, {BP}) == {BP_FILE: BP}
+
+
+def test_a_line_of_ours_that_is_neither_upstreams_nor_marked_nor_in_a_marked_block_is_red(tmp_path):
+    root, tag, head, upstream, text, lines = backport_world(tmp_path, {"int v30;\n": [HOOK], "int v35;\n": ["Loose();\n"]})
+    plan = split.make_plan(root, tag, head, {BP_FILE: (BP, "backport")}, BP_KNOWN, {BP}, lines)
+    text = one(plan[BP_FILE].problems)
+    check_failure(text, BP_FILE + ":39", "untagged change: 1 added line, none with a marker and not in the upstream commit of %s" % BP)
+
+
+def test_the_hook_and_removed_budgets_of_a_backport_folder_have_no_key_for_the_upstream_lines_of_a_file(tmp_path, monkeypatch):
+    import engine
+    (tmp_path / "hook.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "removed.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(engine, "BUDGET", tmp_path / "hook.json")
+    monkeypatch.setattr(engine, "REMOVED_BUDGET", tmp_path / "removed.json")
+    diffs = {engine.budget_key(BP_FILE, BP): {"added": 15, "removed": 2}, engine.budget_key(BP_FILE, A): {"added": 2, "removed": 0}}
+    records = {engine.budget_key(BP_FILE, BP): {"category": "backport"}, engine.budget_key(BP_FILE, A): {"category": "other"}}
+    hook, removed = engine.new_budgets(diffs, records)
+    assert hook == {engine.budget_key(BP_FILE, A): 2} and removed == {}

@@ -1,0 +1,34 @@
+{
+ "modified": [
+  "netwerk/base/moz.build"
+ ],
+ "added": {
+  "juggler/tests/the_model_of_the_engines_rule_answers_as_the_table_of_its_gtest.test.mjs": "100644",
+  "netwerk/base/StealthRoute.cpp": "100644",
+  "netwerk/base/StealthRoute.h": "100644",
+  "netwerk/test/gtest/TestStealthRoute.cpp": "100644",
+  "netwerk/test/gtest/TestStealthRouteOfAConnection.cpp": "100644"
+ },
+ "sha256": {
+  "juggler/tests/the_model_of_the_engines_rule_answers_as_the_table_of_its_gtest.test.mjs": "4bc03930eff81dc95573fcab41db0134f284a30f14125369edd3271564fad315",
+  "netwerk/base/StealthRoute.cpp": "76db7a0c4c8355d501725829e345531273cebddf4c4bf4f3ec24ea0016051e0f",
+  "netwerk/base/StealthRoute.h": "b3a885127cb8fbb88e41015d185198bde2ed53953d9f83899c567961066637a3",
+  "netwerk/test/gtest/TestStealthRoute.cpp": "7b3894121e3d5ed02022a9445411b1844ef8c3582319311a43628d8949c15088",
+  "netwerk/test/gtest/TestStealthRouteOfAConnection.cpp": "faa06704cd5eef352147d974b6584ccd5d42783f38cdbfc78362ee5eb65109aa"
+ },
+ "inventory": [
+  {
+   "file": "netwerk/base/moz.build",
+   "category": "build",
+   "feature": "stealth-route",
+   "prefs": [],
+   "added": 1,
+   "removed": 0,
+   "hunks": 1,
+   "inline_logic_lines": 0,
+   "hookable": "already-hook",
+   "anchor": "UNIFIED_SOURCES of netwerk/base (StealthRoute.cpp, after the StealthSocksCredentials.cpp line of network/socks)",
+   "notes": "Registers StealthRoute.cpp, which holds the one rule of how a destination is reached through a road: who resolves, whether the connection waits for our lookup, whether the proxy receives a name or an address, the families of the line, UDP whole or none, and the absolute form of http:// on an HTTP proxy."
+  }
+ ]
+}

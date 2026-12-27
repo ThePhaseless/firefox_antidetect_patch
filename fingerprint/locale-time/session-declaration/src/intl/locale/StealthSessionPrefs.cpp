@@ -7,6 +7,7 @@
 
 #include "mozilla/StaticMutex.h"
 #include "mozilla/StaticPrefs_juggler.h"
+#include "mozilla/StaticPrefs_stealthfox.h"
 #include "mozilla/ThreadLocal.h"
 #include "mozilla/intl/OSPreferences.h"
 #include "nsAtom.h"
@@ -31,32 +32,162 @@ void OrSessionTimezone(nsAString& aZone) {
   }
 }
 
+// One entry of the containers' zones, "<userContextId>=<IANA zone>", or of
+// their languages, "<userContextId>=<Accept-Language list>".
+struct ContainerZone {
+  uint32_t mUserContextId;
+  nsCString mZone;
+};
+
+// The decimal id of an entry's key: digits only, and a value that fits.
+static bool ParseUserContextId(const nsACString& aKey, uint32_t* aId) {
+  if (aKey.IsEmpty()) {
+    return false;
+  }
+  uint64_t value = 0;
+  for (nsACString::size_type i = 0; i < aKey.Length(); ++i) {
+    const char c = aKey.CharAt(i);
+    if (c < '0' || c > '9') {
+      return false;
+    }
+    value = value * 10 + uint64_t(c - '0');
+    if (value > UINT32_MAX) {
+      return false;
+    }
+  }
+  *aId = uint32_t(value);
+  return true;
+}
+
+// The well-formed entries of the map, in order, the first entry of an id only.
+// The zones' entries are separated by ';', the languages' by '|': a list of
+// languages holds ',' and ';' (q-values) itself.
+static void ParseContainerEntries(const nsACString& aMap, char aSeparator,
+                                  nsTArray<ContainerZone>& aEntries) {
+  nsCCharSeparatedTokenizer entries(aMap, aSeparator);
+  while (entries.hasMoreTokens()) {
+    const nsDependentCSubstring entry(entries.nextToken());
+    const int32_t equals = entry.FindChar('=');
+    if (equals <= 0 || size_t(equals) + 1 >= entry.Length()) {
+      continue;
+    }
+    uint32_t id;
+    if (!ParseUserContextId(Substring(entry, 0, equals), &id)) {
+      continue;
+    }
+    bool seen = false;
+    for (const ContainerZone& known : aEntries) {
+      seen |= known.mUserContextId == id;
+    }
+    if (!seen) {
+      aEntries.AppendElement(
+          ContainerZone{id, nsCString(Substring(entry, equals + 1))});
+    }
+  }
+}
+
+static void ParseContainerZones(const nsACString& aMap,
+                                nsTArray<ContainerZone>& aEntries) {
+  ParseContainerEntries(aMap, ';', aEntries);
+}
+
+bool ContainerTimezone(const nsACString& aMap, uint32_t aUserContextId,
+                       nsAString& aZone) {
+  nsTArray<ContainerZone> entries;
+  ParseContainerZones(aMap, entries);
+  for (const ContainerZone& entry : entries) {
+    if (entry.mUserContextId == aUserContextId) {
+      CopyUTF8toUTF16(entry.mZone, aZone);
+      return true;
+    }
+  }
+  return false;
+}
+
+// The ids whose entry differs between two maps whose entries are separated by
+// aSeparator.
+static void ContainerEntryChanges(const nsACString& aBefore,
+                                  const nsACString& aAfter, char aSeparator,
+                                  nsTArray<uint32_t>& aChanged) {
+  aChanged.Clear();
+  nsTArray<ContainerZone> before;
+  nsTArray<ContainerZone> after;
+  ParseContainerEntries(aBefore, aSeparator, before);
+  ParseContainerEntries(aAfter, aSeparator, after);
+  for (const ContainerZone& entry : before) {
+    const ContainerZone* now = nullptr;
+    for (const ContainerZone& candidate : after) {
+      if (candidate.mUserContextId == entry.mUserContextId) {
+        now = &candidate;
+      }
+    }
+    if (!now || !now->mZone.Equals(entry.mZone)) {
+      aChanged.AppendElement(entry.mUserContextId);
+    }
+  }
+  for (const ContainerZone& entry : after) {
+    if (!aChanged.Contains(entry.mUserContextId)) {
+      bool inBefore = false;
+      for (const ContainerZone& candidate : before) {
+        inBefore |= candidate.mUserContextId == entry.mUserContextId;
+      }
+      if (!inBefore) {
+        aChanged.AppendElement(entry.mUserContextId);
+      }
+    }
+  }
+}
+
+void ContainerTimezoneChanges(const nsACString& aBefore,
+                              const nsACString& aAfter,
+                              nsTArray<uint32_t>& aChanged) {
+  ContainerEntryChanges(aBefore, aAfter, ';', aChanged);
+}
+
+void ContainerLanguageChanges(const nsACString& aBefore,
+                              const nsACString& aAfter,
+                              nsTArray<uint32_t>& aChanged) {
+  ContainerEntryChanges(aBefore, aAfter, '|', aChanged);
+}
+
+void OrContainerTimezone(uint32_t aUserContextId, nsAString& aZone) {
+  if (aZone.IsEmpty()) {
+    auto declared = StaticPrefs::stealthfox_timezone_containers();
+    ContainerTimezone(*declared, aUserContextId, aZone);
+  }
+  OrSessionTimezone(aZone);
+}
+
+bool ContainerLanguage(const nsACString& aMap, uint32_t aUserContextId,
+                       nsACString& aLanguage) {
+  nsTArray<ContainerZone> entries;
+  ParseContainerEntries(aMap, '|', entries);
+  for (const ContainerZone& entry : entries) {
+    if (entry.mUserContextId == aUserContextId) {
+      aLanguage = entry.mZone;
+      return true;
+    }
+  }
+  return false;
+}
+
+void OrContainerLanguage(uint32_t aUserContextId, nsACString& aLanguage) {
+  if (aLanguage.IsEmpty()) {
+    auto declared = StaticPrefs::stealthfox_language_containers();
+    ContainerLanguage(*declared, aUserContextId, aLanguage);
+  }
+  OrSessionLanguage(aLanguage);
+}
+
 void SessionLanguageTag(nsACString& aTag) {
   nsAutoCString list;
   OrSessionLanguage(list);
   PrimaryLanguageTag(list, aTag);
 }
 
-already_AddRefed<nsAtom> SessionLocaleLanguage() {
-  nsAutoCString declared;
-  SessionLanguageTag(declared);
-  if (declared.IsEmpty()) {
-    return nullptr;
-  }
-  ToLowerCase(declared);  // use lowercase for all language atoms
-  return NS_Atomize(declared);
-}
-
-// STEALTHFOX (firefox-50): the regional settings of the machine the session
-// declares, in place of this machine's: its language when one is declared,
-// else what the operating system says. Only the INPUT changes; the rule in
-// LocaleService::GetRegionalPrefsLocales, which keeps the app locale unless
-// the regional language matches it, stays upstream's, because this is an
-// en-US build and a real en-US build on a de-DE machine formats as en-US.
-// Before, the input was the host's, so the same session gave en-GB on an
-// en-GB machine and en-US on any other, in the main runtime's default locale
-// (XPCLocale), the locales date and time inputs render with
-// (GetWebExposedLocales, datetimebox.js) and AppDateTimeFormat.
+// The regional settings of the declared machine are its language. Only the
+// input changes: LocaleService keeps the app locale unless the regional
+// language matches it, and the fonts of text with no `lang` follow this list.
 bool StealthDeclaredRegionalPrefsLocales(nsTArray<nsCString>& aRetVal) {
   nsAutoCString declared;
   SessionLanguageTag(declared);
@@ -150,6 +281,38 @@ void SetWorkerLocaleLanguage(const nsACString& aDeclared) {
 
 nsAtom* WorkerLocaleLanguage() {
   return EnsureWorkerLanguageSlot() ? sWorkerLanguage.get() : nullptr;
+}
+
+// The tags of an Accept-Language list as the page reads them, compared: lower
+// case, "-" for "_", no q-value, no space, no empty entry.
+static void NormalizedLanguageTags(const nsACString& aList,
+                                   nsTArray<nsCString>& aTags) {
+  nsCCharSeparatedTokenizer tokens(aList, ',');
+  while (tokens.hasMoreTokens()) {
+    nsAutoCString tag(tokens.nextToken());
+    int32_t q = tag.FindChar(';');
+    if (q >= 0) {
+      tag.Truncate(q);
+    }
+    tag.Trim(" \t");
+    tag.ReplaceChar('_', '-');
+    ToLowerCase(tag);
+    if (!tag.IsEmpty()) {
+      aTags.AppendElement(tag);
+    }
+  }
+}
+
+bool StealthLanguageChangeAnnounced(const nsACString& aOld,
+                                    const nsACString& aNew) {
+  nsTArray<nsCString> before;
+  NormalizedLanguageTags(aOld, before);
+  if (before.IsEmpty()) {
+    return false;
+  }
+  nsTArray<nsCString> after;
+  NormalizedLanguageTags(aNew, after);
+  return before != after;
 }
 
 void PrimaryLanguageTag(const nsACString& aList, nsACString& aTag) {

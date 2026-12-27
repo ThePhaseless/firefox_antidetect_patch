@@ -29,8 +29,8 @@ def problems(doc: dict) -> list:
     out = []
     if "continue-on-error" in step or "continue-on-error" in str(doc.get("jobs", {}).get("rebuilds", {}).get("continue-on-error", "")):
         out.append("continue-on-error on the step or its job")
-    if "if" in step:
-        out.append("an `if` on the step: it must run on every round")
+    if step.get("if") != "${{ !cancelled() && steps.materialize.outcome == 'success' }}":
+        out.append("the `if` of the step is not the one that only asks for the tree: it must run on every round, after a red step too")
     if "|| true" in run or "set +e" in run or "|| :" in run:
         out.append("the step hides prebuild's exit code")
     if "tools/prebuild.py" not in run:
@@ -46,7 +46,7 @@ def problems(doc: dict) -> list:
     if mat is None or steps.index(step) < mat:
         out.append("the step does not come after `engine.py materialize`")
     base = [s for s in steps if str((s.get("with") or {}).get("path", "")) == ".series-base"]
-    if len(base) != 1 or base[0].get("if") != "github.event_name == 'pull_request'" \
+    if len(base) != 1 or base[0].get("if") != "${{ !cancelled() && steps.materialize.outcome == 'success' && github.event_name == 'pull_request' }}" \
             or base[0]["with"].get("ref") != "${{ github.event.pull_request.base.sha }}" or base[0]["with"].get("persist-credentials") is not False:
         out.append("the base series is not a checkout of the pull request's base commit into .series-base, on a pull request only")
     elif names.index(STEP) < steps.index(base[0]):
@@ -64,7 +64,7 @@ def cases() -> list:
     def add(name, ok):
         out.append((name, bool(ok)))
 
-    add("prebuild: the job `rebuilds` of checks.yml runs the step and it binds (no continue-on-error, no `|| true`, no `if`, --head engine, --base on a pull request)",
+    add("prebuild: the job `rebuilds` of checks.yml runs the step and it binds (no continue-on-error, no `|| true`, no `if` but the tree's, --head engine, --base on a pull request)",
         problems(doc) == [])
     step = next((s for s in doc["jobs"]["rebuilds"]["steps"] if s.get("name") == STEP), {})
     add("prebuild: the base is applied by the base's own engine.py, with the same tag, into a branch of `source`",
@@ -77,7 +77,8 @@ def cases() -> list:
     run_line = "python .series/tools/prebuild.py \"${args[@]}\""
     add("prebuild: red on a step with continue-on-error", mutate("      - name: %s\n" % STEP, "      - name: %s\n        continue-on-error: true\n" % STEP) != [])
     add("prebuild: red on a step with `|| true`", mutate(run_line, run_line + " || true") != [])
-    add("prebuild: red on a step with an `if`", mutate("      - name: %s\n" % STEP, "      - name: %s\n        if: always()\n" % STEP) != [])
+    guard = "      - name: %s\n        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}\n" % STEP
+    add("prebuild: red on a step with another `if`", guard in text and mutate(guard, "      - name: %s\n        if: always()\n" % STEP) != [])
     add("prebuild: red on a step without --base on a pull request", mutate("args+=(--base prebuild-base)", "true") != [])
     add("prebuild: red on a step that does not read the tree materialized here", mutate("--head engine", "--head main") != [])
     add("prebuild: red on a workflow without the step", problems({"jobs": {"rebuilds": {"steps": []}}}) != [])

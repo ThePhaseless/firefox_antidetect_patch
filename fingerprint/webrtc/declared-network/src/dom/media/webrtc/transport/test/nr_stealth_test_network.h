@@ -19,7 +19,7 @@
 inline void StealthDeclareTestNetwork() {
   const char* declared = getenv("STEALTHFOX_WEBRTC_NETWORK");
   if (!declared || !*declared) {
-    setenv("STEALTHFOX_WEBRTC_NETWORK", "v4=192.168.10.20;v6=0;p6=", 1);
+    setenv("STEALTHFOX_WEBRTC_NETWORK", "v4=192.168.10.20;v6=0", 1);
   }
 }
 

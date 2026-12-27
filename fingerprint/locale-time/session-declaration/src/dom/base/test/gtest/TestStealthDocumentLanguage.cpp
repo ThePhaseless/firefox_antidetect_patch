@@ -165,4 +165,49 @@ TEST(StealthDocumentLanguage, ARealmCreatedOnAWorkerThreadDeclaresTheThreadsLang
   EXPECT_EQ(intl::WorkerLocaleLanguage(), nullptr);
 }
 
+// `languagechange` is said once per change of the languages a page resolves, as
+// a retail Firefox says it, and never for a list that resolves to the same
+// languages (intl::StealthLanguageChangeAnnounced).
+TEST(StealthLanguageChange, AChangeOfTheListIsAnnounced)
+{
+  EXPECT_TRUE(intl::StealthLanguageChangeAnnounced("it-IT, it, en-US, en"_ns,
+                                                   "ja-JP, ja, en-US, en"_ns));
+  // The same tags in another order are another list: navigator.languages[0] moves.
+  EXPECT_TRUE(intl::StealthLanguageChangeAnnounced("it-IT, en-US"_ns,
+                                                   "en-US, it-IT"_ns));
+  // A tag more, a tag less.
+  EXPECT_TRUE(
+      intl::StealthLanguageChangeAnnounced("it-IT"_ns, "it-IT, en-US"_ns));
+  EXPECT_TRUE(
+      intl::StealthLanguageChangeAnnounced("it-IT, en-US"_ns, "it-IT"_ns));
+  // A list cleared: the page falls back to something else.
+  EXPECT_TRUE(intl::StealthLanguageChangeAnnounced("it-IT"_ns, ""_ns));
+}
+
+TEST(StealthLanguageChange, AListThatResolvesToTheSameLanguagesIsNotAChange)
+{
+  // The same list spelled with other spaces, q-values, case or "_".
+  EXPECT_FALSE(intl::StealthLanguageChangeAnnounced(
+      "it-IT, it, en-US, en"_ns, "it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7"_ns));
+  EXPECT_FALSE(
+      intl::StealthLanguageChangeAnnounced("it-IT, it"_ns, " it-it ,IT "_ns));
+  EXPECT_FALSE(
+      intl::StealthLanguageChangeAnnounced("it-IT, it"_ns, "it_IT, it"_ns));
+  // The same list.
+  EXPECT_FALSE(
+      intl::StealthLanguageChangeAnnounced("de-DE, de"_ns, "de-DE, de"_ns));
+  // Empty entries are no languages.
+  EXPECT_FALSE(
+      intl::StealthLanguageChangeAnnounced("de-DE, ,de"_ns, "de-DE,de"_ns));
+}
+
+TEST(StealthLanguageChange, ABirthIsNotAChange)
+{
+  // BrowsingContext::Attach seeds the field of a context born empty: nobody
+  // listens and nothing changed.
+  EXPECT_FALSE(intl::StealthLanguageChangeAnnounced(""_ns, "it-IT, it"_ns));
+  EXPECT_FALSE(intl::StealthLanguageChangeAnnounced("  "_ns, "it-IT, it"_ns));
+  EXPECT_FALSE(intl::StealthLanguageChangeAnnounced(""_ns, ""_ns));
+}
+
 }  // namespace mozilla::dom

@@ -272,7 +272,11 @@ class WatchdogTest(unittest.TestCase):
         # watchdog, because the only urlretrieve of the file is the call the
         # hook line hands to it.
         with open(os.path.join(VSDIR, "vsdownload.py"), encoding="utf-8") as f:
-            lines = [l for l in f.read().splitlines() if "urllib.request.urlretrieve(" in l]
+            source = f.read().splitlines()
+        # The call below fails at run time without this import, and nothing
+        # else reads vsdownload.py's imports.
+        self.assertTrue(any(l.startswith("from stealth_download_watchdog import stealth_urlretrieve") for l in source))
+        lines = [l for l in source if "urllib.request.urlretrieve(" in l]
         self.assertEqual(len(lines), 1)
         self.assertIn("stealth_urlretrieve(payload, destname, fileid, download=", lines[0])
 

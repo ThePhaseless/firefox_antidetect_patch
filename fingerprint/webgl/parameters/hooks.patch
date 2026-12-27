@@ -1,5 +1,5 @@
 diff --git a/dom/canvas/ClientWebGLContext.cpp b/dom/canvas/ClientWebGLContext.cpp
-index dade7ffd84008eebcddab3a0a7efd06a8bb768de..7b080959204afd7be594d6ea1bc7e64da550aae5 100644
+index 097d20229785c61c89dc5c7e4c22799c48fb7c12..3d48a2ad2c81657555de8a3d3c5407ab50337e82 100644
 --- a/dom/canvas/ClientWebGLContext.cpp
 +++ b/dom/canvas/ClientWebGLContext.cpp
 @@ -46,6 +46,7 @@
@@ -7,10 +7,19 @@ index dade7ffd84008eebcddab3a0a7efd06a8bb768de..7b080959204afd7be594d6ea1bc7e64d
  #include "nsDisplayList.h"
  
 +#include "StealthWebGLParams.h"  // STEALTH-HOOK(fingerprint/webgl/parameters)
- #include "StealthWebGLReadback.h"  // STEALTH-HOOK(fingerprint/canvas/noise-projection)
- 
  namespace mozilla {
-@@ -2173,6 +2174,7 @@ Maybe<std::string> ClientWebGLContext::GetString(const GLenum pname) {
+ 
+ namespace webgl {
+@@ -924,7 +925,7 @@ bool ClientWebGLContext::CreateHostContext(const uvec2& requestedSize) {
+       mFwdTransactionTracker = nullptr;
+     }
+ 
+-    if (!outOfProcess->SendInitialize(initDesc, &notLost.info)) {
++    if (!outOfProcess->SendInitialize(StealthWithDeclaredLimits(initDesc), &notLost.info)) {  // STEALTH-HOOK(fingerprint/webgl/parameters)
+       return Err("WebGL actor Initialize failed");
+     }
+ 
+@@ -2169,6 +2170,7 @@ Maybe<std::string> ClientWebGLContext::GetString(const GLenum pname) {
  void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
                                        JS::MutableHandle<JS::Value> retval,
                                        ErrorResult& rv, const bool debug) {
@@ -18,7 +27,7 @@ index dade7ffd84008eebcddab3a0a7efd06a8bb768de..7b080959204afd7be594d6ea1bc7e64d
    const FuncScope funcScope(*this, "getParameter");
    retval.setNull();
    RefPtr<webgl::NotLostData> notLost(mNotLost);
-@@ -2181,6 +2183,7 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
+@@ -2177,6 +2179,7 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
    }
    const auto& limits = Limits();
    const auto& state = State();
@@ -26,7 +35,7 @@ index dade7ffd84008eebcddab3a0a7efd06a8bb768de..7b080959204afd7be594d6ea1bc7e64d
  
    // -
  
-@@ -3023,6 +3026,7 @@ ClientWebGLContext::GetShaderPrecisionFormat(const GLenum shadertype,
+@@ -3019,6 +3022,7 @@ ClientWebGLContext::GetShaderPrecisionFormat(const GLenum shadertype,
    if (!notLost) {
      return nullptr;
    }
@@ -34,6 +43,48 @@ index dade7ffd84008eebcddab3a0a7efd06a8bb768de..7b080959204afd7be594d6ea1bc7e64d
  
    const auto& shaderPrecisions = *notLost->info.shaderPrecisions;
    const auto args =
+diff --git a/dom/canvas/WebGLContext.cpp b/dom/canvas/WebGLContext.cpp
+index ee2efa6b904273b7cc10a1a0c91515a93d9c15f4..5dae4fdc9ec9f882b88306777d2d2c3d3cc3eddb 100644
+--- a/dom/canvas/WebGLContext.cpp
++++ b/dom/canvas/WebGLContext.cpp
+@@ -60,6 +60,8 @@
+ #include "nsServiceManagerUtils.h"
+ #include "prenv.h"
+ 
++#include "StealthWebGLParams.h"  // STEALTH-HOOK(fingerprint/webgl/parameters)
++
+ // Local
+ #include "CanvasUtils.h"
+ #include "ClientWebGLContext.h"
+@@ -143,6 +145,7 @@ WebGLContext::WebGLContext(HostWebGLContext* host,
+       mPrincipalKey(desc.principalKey),
+       mContextLossHandler(this),
+       mRequestedSize(desc.size) {
++  StealthAdoptDeclaredLimits(mStealthDeclared, desc);  // STEALTH-HOOK(fingerprint/webgl/parameters)
+   if (host) {
+     host->mContext = this;
+   }
+diff --git a/dom/canvas/WebGLContext.h b/dom/canvas/WebGLContext.h
+index c05f835489beab0ef0ac3d7581223930b5d6cec8..00fa0ad9e4f2416c990ab376465926563b85a51a 100644
+--- a/dom/canvas/WebGLContext.h
++++ b/dom/canvas/WebGLContext.h
+@@ -973,6 +973,8 @@ class WebGLContext : public VRefCounted, public SupportsWeakPtr {
+   uint32_t mGLMaxProgramTexelOffset = 0;
+   uint32_t mGLMaxVertexUniformBlocks = 0;
+   uint32_t mGLMaxFragmentUniformBlocks = 0;
++  friend void StealthDeclareContextLimits(WebGLContext&);  // STEALTH-HOOK(fingerprint/webgl/parameters)
++  friend void StealthDeclareLimits(const WebGLContext&, webgl::Limits*);  // STEALTH-HOOK(fingerprint/webgl/parameters)
+ 
+  public:
+   auto GLMaxDrawBuffers() const { return mLimits->maxColorDrawBuffers; }
+@@ -995,6 +997,7 @@ class WebGLContext : public VRefCounted, public SupportsWeakPtr {
+   uint32_t mGLMaxRenderbufferSize = 0;
+ 
+  public:
++  std::array<uint32_t, 22> mStealthDeclared = {};  // STEALTH-HOOK(fingerprint/webgl/parameters)
+   const auto& Limits() const { return *mLimits; }
+   auto MaxVertexAttribs() const { return mLimits->maxVertexAttribs; }
+   auto GLMaxTextureUnits() const { return mLimits->maxTexUnits; }
 diff --git a/dom/canvas/WebGLContextExtensions.cpp b/dom/canvas/WebGLContextExtensions.cpp
 index d2896172e45e04f85f0588905a0d8f5b475fd717..c2aed2f95f699ab5496de6d4ca1e45e05a60c801 100644
 --- a/dom/canvas/WebGLContextExtensions.cpp
@@ -138,7 +189,7 @@ index 2f5cd91a97a863ce6c164906c1316270bfa67a96..e4db4ee4dc06838945035a180ef4eaa3
  
    if (origin != LOCAL_GL_LOWER_LEFT && origin != LOCAL_GL_UPPER_LEFT) {
 diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValidate.cpp
-index 2d8a66a1f8cddcbb238c7ee83da65089f03f625c..36901650e527dff31672c9f128e3f6c6118420fa 100644
+index 2d8a66a1f8cddcbb238c7ee83da65089f03f625c..a6566dfba411f88b39431b251330d41df2aa93ad 100644
 --- a/dom/canvas/WebGLContextValidate.cpp
 +++ b/dom/canvas/WebGLContextValidate.cpp
 @@ -25,6 +25,8 @@
@@ -173,8 +224,63 @@ index 2d8a66a1f8cddcbb238c7ee83da65089f03f625c..36901650e527dff31672c9f128e3f6c6
  
    AssertUintParamCorrect(gl, LOCAL_GL_STENCIL_VALUE_MASK,
                           mStencilValueMaskFront);
+@@ -528,6 +531,7 @@ bool WebGLContext::InitAndValidateGL(FailureReason* const out_failReason) {
+     return false;
+   }
+ 
++  StealthDeclareContextLimits(*this);  // STEALTH-HOOK(fingerprint/webgl/parameters)
+   // OpenGL core profiles remove the default VAO object from version
+   // 4.0.0. We create a default VAO for all core profiles,
+   // regardless of version.
+diff --git a/dom/canvas/WebGLProgram.cpp b/dom/canvas/WebGLProgram.cpp
+index 39a20304195b204fb8d51aea1e3139b265735e31..3df1ee08a3e06210b239d780d0c7275a547a880a 100644
+--- a/dom/canvas/WebGLProgram.cpp
++++ b/dom/canvas/WebGLProgram.cpp
+@@ -20,6 +20,8 @@
+ #include "mozilla/gfx/Logging.h"
+ #include "nsPrintfCString.h"
+ 
++#include "StealthWebGLParams.h"  // STEALTH-HOOK(fingerprint/webgl/parameters)
++
+ namespace mozilla {
+ 
+ static bool IsShadowSampler(const GLenum elemType) {
+@@ -867,6 +869,8 @@ bool WebGLProgram::ValidateForLink() {
+     }
+   }
+ 
++  if (StealthWebGLSamplerLimitExceeded(*mContext, *mVertShader, *mFragShader, mLinkLog, SamplerBaseType)) return false;  // STEALTH-HOOK(fingerprint/webgl/parameters)
++
+   return true;
+ }
+ 
+@@ -1102,6 +1106,7 @@ bool WebGLProgram::ValidateAfterTentativeLink(
+       default:
+         MOZ_CRASH("`bufferMode`");
+     }
++    StealthDeclareTfComponents(*mContext, linkInfo->transformFeedbackBufferMode, maxComponentsPerIndex);  // STEALTH-HOOK(fingerprint/webgl/parameters)
+ 
+     std::vector<size_t> componentsPerVert;
+     for (const auto& cur : activeTfVaryings) {
+diff --git a/dom/canvas/WebGLTypes.h b/dom/canvas/WebGLTypes.h
+index 8fe59e0bb18af21c7457884c5fbf1e9e33ef01d5..01a51d691d6ae7c255162f64fd188d867f1c95f3 100644
+--- a/dom/canvas/WebGLTypes.h
++++ b/dom/canvas/WebGLTypes.h
+@@ -632,10 +632,12 @@ struct InitContextDesc final {
+   std::array<uint8_t, 2> _padding;
+   uint32_t principalKey = 0;
+   uvec2 size = {};
++  std::array<uint32_t, 22> stealthDeclared = {};  // STEALTH-HOOK(fingerprint/webgl/parameters)
+   WebGLContextOptions options;
+ 
+   auto MutTiedFields() {
+     return std::tie(isWebgl2, resistFingerprinting, _padding, principalKey,
++                    stealthDeclared,  // STEALTH-HOOK(fingerprint/webgl/parameters)
+                     size, options);
+   }
+ };
 diff --git a/dom/canvas/gtest/moz.build b/dom/canvas/gtest/moz.build
-index 9c90b6fa7791ac30f5c860553da2b85563bb1cd3..0deb32986fd66632ef1eb8ed51171ed0a4481a69 100644
+index 2f92033ccbbb6d82deae86ed7f7a72a2f3a78a62..1fd2ec94d9cf457ba91565e63dc71758fc8d176e 100644
 --- a/dom/canvas/gtest/moz.build
 +++ b/dom/canvas/gtest/moz.build
 @@ -12,6 +12,7 @@ UNIFIED_SOURCES += [
@@ -182,17 +288,17 @@ index 9c90b6fa7791ac30f5c860553da2b85563bb1cd3..0deb32986fd66632ef1eb8ed51171ed0
      "TestWebGLTextureUploadInit.cpp",
  ]
 +UNIFIED_SOURCES += ["TestStealthWebGLParams.cpp"]  # STEALTH-HOOK(fingerprint/webgl/parameters)
- UNIFIED_SOURCES += ["TestStealthCanvasPageSnapshot.cpp"]  # STEALTH-HOOK(fingerprint/canvas/text-metrics)
+ LOCAL_INCLUDES += ["/third_party/angle/include"]  # STEALTH-HOOK(fingerprint/webgl/interpolator-noise)
+ SOURCES += ["TestStealthInterpolatorNoise.cpp"]  # STEALTH-HOOK(fingerprint/webgl/interpolator-noise)
  
- include("/ipc/chromium/chromium-config.mozbuild")
 diff --git a/dom/canvas/moz.build b/dom/canvas/moz.build
-index 175c23cd389b6ac8205c399192b3988aa023de80..6635d1ba060ea11a60e04518114cac9a5f569c14 100644
+index e150e406ad74bbe3dc02563b96344e8095ba6b7e..5d244ada47a92806cc7443adf629c025ee8aab16 100644
 --- a/dom/canvas/moz.build
 +++ b/dom/canvas/moz.build
-@@ -167,6 +167,7 @@ UNIFIED_SOURCES += [
-     "WebGLVertexArrayFake.cpp",
+@@ -165,6 +165,7 @@ UNIFIED_SOURCES += [
      "WebGLVertexArrayGL.cpp",
  ]
+ SOURCES += ["StealthInterpolatorNoiseSeed.cpp"]  # STEALTH-HOOK(fingerprint/webgl/interpolator-noise)
 +UNIFIED_SOURCES += ["StealthWebGLParams.cpp"]  # STEALTH-HOOK(fingerprint/webgl/parameters)
  
  SOURCES += [

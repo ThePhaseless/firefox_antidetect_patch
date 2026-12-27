@@ -75,6 +75,7 @@ async function browserAtFinalUi({ whenLoaded, moduleThrows = false }) {
     Services: {
       obs: { addObserver() {}, removeObserver() {} },
       scriptloader: { loadSubScript() {} },
+      ppmm: { loadProcessScript() {} },
       appShell: { hasHiddenWindow: false },
       prefs: {
         prefHasUserValue: () => false,
@@ -175,7 +176,15 @@ test('source: whenStorageReady waits for hasPriorData, is memoized, never reject
   assert.match(module, /const READY_TIMEOUT_MS = 30000;/);
   assert.match(body, /catch \(e\) \{\s*settle\("error"\);/, 'anything that throws settles it at once');
   assert.doesNotMatch(body, /Promise\.reject|resolve, reject|\(reject\)|reject\(/);
-  assert.match(module, /ownsSync\(\) \{\s*return true;/);
+  // The module owns the sync from the start and gives it up in two cases only: the
+  // sync was handed back to Remote Settings (F214, seven days after the data), or
+  // the core says it put nothing (generated_at is 0). The behaviour is run in
+  // the_security_state_is_handed_back_to_remote_settings_after_seven_days.test.mjs.
+  const owns = module.slice(module.indexOf('  ownsSync() {'), module.indexOf('  _watch(generatedAt) {'));
+  assert.match(owns, /ownsSync\(\) \{\s*if \(this\._handedBack\) \{\s*return false;/);
+  assert.match(owns, /if \(generatedAt == 0\) \{\s*this\._handedBack = true;\s*return false;/);
+  assert.equal((owns.match(/return false;/g) || []).length, 2);
+  assert.match(owns, /return true;\s*\},/);
 });
 
 test('source: the generate mode asks the network for nothing and opens no window', () => {

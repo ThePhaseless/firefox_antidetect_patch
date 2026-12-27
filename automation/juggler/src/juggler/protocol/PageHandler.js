@@ -94,7 +94,7 @@ const _stealthfoxHumanize = {
     const mid = Math.max(Math.abs(fromX - toX), Math.abs(fromY - toY), 2) | 0;
     const curve = this._curve(mid, ctrl);
     for (let i = 1; i < curve.length - 1; i++) {
-      if (Math.random() < 0.5) curve[i][1] += Math.round(this._gauss(1, 1));
+      if (Math.random() < 0.5) curve[i][1] += Math.round(this._gauss(0, 1));
     }
     let total = 0;
     for (let i = 1; i < curve.length; i++) {
@@ -157,9 +157,6 @@ function mapQuad(transform, viewport, quad) {
   };
 }
 
-// Marks, in the queue of events that wait behind a commit, a commit that waits behind it.
-const COMMIT_BEHIND = Symbol('commit behind');
-
 class WorkerHandler {
   // `contentChannel.connect(workerId)` reaches the root that holds the worker: the mux learns it from the
   // `pageWorkerCreated` that announced the worker, and `register(workerId, ...)` is the fan-in from every root.
@@ -220,6 +217,8 @@ export class PageHandler {
     // The order and the births of the input of this page that this process delivers ([B299] [B301]): the mouse and
     // the wheel; the keys have theirs in the content process, which delivers them. Made at the first command.
     this._inputGateOfPage = null;
+    // The frameLoaders whose document has been seen painted (_awaitFirstPaint), emptied by each new document of the top.
+    this._paintedFrameLoaders = new WeakSet();
     this._pageNetwork = PageNetwork.forPageTarget(target);
 
     const emitProtocolEvent = eventName => {
@@ -244,6 +243,8 @@ export class PageHandler {
     // `_adoptDragSessionIfStarted` for why that distinction is the whole bug.
     this._dragGestureWatcher = null;
     this._lastMousePosition = { x: 0, y: 0 };
+    // By physical key, the root that took its keydown (see Page.dispatchKeyEvent).
+    this._keyRoots = new Map();
 
     // Frames the client has been told of. Never emptied, so an event that comes late for a frame that is
     // gone is still delivered, as it always was.
@@ -253,10 +254,11 @@ export class PageHandler {
     this._droppedFrameIds = new Set();
     // The navigations of the page's frames: ids, started, committed, aborted, from the parent's own view of them.
     this._frameNavigations = new FrameNavigations(this._onFrameNavigationEvent.bind(this));
+    // The replies of the client's loads that wait for the end of the navigations still to be told (_replyAfterEnds).
+    this._repliesHeld = new Set();
     // Announced and not detached yet: a frame is announced once, whoever tells (the parent's FrameLifecycle,
     // or the content process, which still does).
     this._liveFrameIds = new Set();
-    this._eventsAfterName = new Map();            // frameId -> [[protocolEventName, payload]]: a frame whose commit waits for its name
     this._heldBackFrames = new Map();             // frameId -> {frameId, parentFrameId}, attached while their parent navigates
     this._parentOfFrame = new Map();              // frameId -> parentFrameId, for the frames announced
     // What belongs to a frame the client does not know yet, in the order it came: its network events and its
@@ -298,24 +300,28 @@ export class PageHandler {
     // the ack ("<type> <id> chrome"), which runs inside the dispatch, before the id is known to `_ownEventIds`, so it
     // keeps every id it is told and is read by the ids this page sent.
     this._chromeHandledEvents = new Set();
-    // The promise that the press of the click in progress has been handled by the page (see _beginPress): its release waits for it.
-    this._pressHandled = null;
-    // The watch for the paint that follows the rollup of the select dropdown (see _beginPress), or null.
+    // The record of the last press that arrived (see _pressOnArrival), taken by the release that arrives after it.
+    this._lastPress = null;
+    // The watch for the paint that follows the rollup of the select dropdown (see _watchRollupOfPress), or null.
     this._rollupPaint = null;
     this._landingVerdicts = new Map();   // rootId + ':' + rootToken -> {id, perType}
     this._eventListeners = [
       helper.on(this._pageTarget, PageTarget.Events.DialogOpened, this._onDialogOpened.bind(this)),
+      helper.on(this._pageTarget, PageTarget.Events.DownloadStarted,
+          ({frameId}) => this._leaveNavigation(this._frameNavigations.pendingNavigationId(frameId))),
       helper.on(this._pageTarget, PageTarget.Events.ContentDetached,
                 this._onContentDetached.bind(this)),
       contentChannel.register('frames', {
         frameNavigationStarted: p => this._unlessDropped(p.frameId, () => this._frameNavigations.onContentNavigationStarted(p.frameId, p.navigationId), 'frameNavigationStarted', p),
-        frameDocumentInserted: p => this._unlessDropped(p.frameId, () => this._frameNavigations.onDocumentInserted(p.frameId, p.url, p.name, p.navigationId), 'frameDocumentInserted', p),
-        frameDocumentRestored: p => this._unlessDropped(p.frameId, () => this._frameNavigations.onDocumentRestored(p.frameId, p.url, p.name), 'frameDocumentRestored', p),
+        frameDocumentInserted: p => this._unlessDropped(p.frameId, () => this._onDocumentInserted(p), 'frameDocumentInserted', p),
+        frameDocumentRestored: p => this._unlessDropped(p.frameId, () => this._onDocumentRestored(p), 'frameDocumentRestored', p),
         frameKnown: p => this._unlessDropped(p.frameId, () => this._frameNavigations.onFrameKnown(p.frameId, p), 'frameKnown', p),
         frameNavigationAborted: p => this._unlessDropped(p.frameId, () => this._frameNavigations.onNavigationAborted(p.frameId, p.navigationId, p.errorText, p.reporter), 'frameNavigationAborted', p),
       }),
       // The parent decided that a navigation leaves the docShell that started it: what that docShell says of it later is not its end.
       helper.addObserver(this._onNavigationMoved.bind(this), 'juggler-navigation-moved'),
+      // The parent ends a load HTTPS-First had upgraded and starts it over in http: the abort of the first names the second.
+      helper.addObserver(this._onHttpsFirstFallback.bind(this), 'juggler-navigation-https-first-fallback'),
       helper.addObserver(this._onParentMouseAck.bind(this), 'juggler-mouse-event-hit-renderer'),
       helper.on(this._pageTarget, PageTarget.Events.Crashed, () => {
         this._session.emitEvent('Page.crashed', {});
@@ -388,6 +394,10 @@ export class PageHandler {
 
   async dispose() {
     this._disposed = true;
+    for (const held of this._repliesHeld)
+      held.release();
+    for (const close of this._closeWaiters || [])
+      close();
     // The ready a closed page owed is never told: nobody waits for it.
     this._framesOwingReady?.clear();
     this._frameLifecycle.dispose();
@@ -516,7 +526,115 @@ export class PageHandler {
     this._session.emitEvent('Page.workerDestroyed', {workerId});
   }
 
+  // The parent says a request, the process of the document that issued it says that document's commit, and nothing orders
+  // the two: a process new to the page keeps what it says until its channel is ready, and by then the document may have
+  // loaded and navigated. A navigation the page starts from a document the client was not told of waits for a barrier to
+  // that frame, answered after the commit, with what follows of its requests. Never one the client has to decide
+  // (`isIntercepted`) or asked for (`_clientNavigates`): a page busy in a script answers no barrier, and those must go on.
   _handleNetworkEvent(protocolEventName, eventDetails, frameId) {
+    if (this._isDropped(frameId))
+      return this._tellNetworkEvent(protocolEventName, eventDetails, frameId);
+    const held = this._heldRequests().get(frameId);
+    const navigation = protocolEventName === 'Network.requestWillBeSent' && !!eventDetails.navigationId;
+    if (navigation) {
+      const client = this._clientNavigates === frameId ||
+          (this._clientNavigates === '*' && String(frameId).startsWith('mainframe-'));
+      if (client) {
+        this._clientNavigates = undefined;
+        this._leaveNavigation(eventDetails.navigationId);
+      }
+      if (!client && this._clientNavigates !== '*' && !eventDetails.isIntercepted) {
+        if (held)
+          return this._holdRequest(held, protocolEventName, eventDetails);
+        const document = this._pageTarget?.frameIdToBrowsingContext?.(frameId)?.currentWindowGlobal;
+        if (document && !document.isInitialDocument && this._toldDocuments().get(frameId) !== document.innerWindowId)
+          return this._holdRequestsBehindCommit(frameId, document.innerWindowId, protocolEventName, eventDetails);
+      }
+      // Told at once: what was held of an older navigation of the frame leaves first, or it would replace this one.
+      this._releaseHeldRequests(frameId);
+    } else if (held && held.requests.has(eventDetails.requestId)) {
+      return this._holdRequest(held, protocolEventName, eventDetails);
+    }
+    this._tellNetworkEvent(protocolEventName, eventDetails, frameId);
+  }
+
+  _heldRequests() {
+    if (!this._heldRequestsOfFrame)
+      this._heldRequestsOfFrame = new Map();
+    return this._heldRequestsOfFrame;
+  }
+
+  _holdRequest(held, protocolEventName, eventDetails) {
+    held.requests.add(eventDetails.requestId);
+    held.events.push([protocolEventName, eventDetails]);
+  }
+
+  _holdRequestsBehindCommit(frameId, innerWindowId, protocolEventName, eventDetails) {
+    const held = {innerWindowId, requests: new Set(), events: []};
+    this._heldRequests().set(frameId, held);
+    this._holdRequest(held, protocolEventName, eventDetails);
+    const release = barrier => {
+      if (this._disposed || this._heldRequests().get(frameId) !== held)
+        return;
+      // All the process had to say of the document has arrived (as in _afterTheCommitsBelow).
+      if (barrier && barrier.documentInserted !== false)
+        this._toldDocuments().set(frameId, innerWindowId);
+      this._releaseHeldRequests(frameId);
+    };
+    // Refused (the process is gone), nothing of the document is on its way either.
+    this._barrierOfEveryProcess(frameId).then(release, () => release());
+  }
+
+  // The barrier of the process that holds the frame now, settled once the ones it replaced for that root have said all
+  // they had to (ContentMux.departed): the new one knows nothing of a document of theirs.
+  _barrierOfEveryProcess(frameId) {
+    const afterTheDeparted = settle => {
+      const left = this._contentChannel.departed?.(frameId);
+      return left ? left.then(settle) : settle();
+    };
+    return this._contentPage.send('barrier', {frameId}).then(
+        answer => afterTheDeparted(() => answer),
+        error => afterTheDeparted(() => { throw error; }));
+  }
+
+  _releaseHeldRequests(frameId) {
+    const held = this._heldRequests().get(frameId);
+    if (!held)
+      return;
+    this._heldRequests().delete(frameId);
+    for (const [protocolEventName, eventDetails] of held.events)
+      this._tellNetworkEvent(protocolEventName, eventDetails, frameId);
+  }
+
+  _onDocumentInserted({frameId, url, name, navigationId, innerWindowId}) {
+    this._aroundCommit(frameId, navigationId, innerWindowId,
+        () => this._frameNavigations.onDocumentInserted(frameId, url, name, navigationId, innerWindowId));
+  }
+
+  _onDocumentRestored({frameId, url, name, innerWindowId}) {
+    this._aroundCommit(frameId, undefined, innerWindowId,
+        () => this._frameNavigations.onDocumentRestored(frameId, url, name, innerWindowId));
+  }
+
+  // A commit ends the wait for it too. The document that was waited for is told before what is held; another one comes
+  // from a navigation whose request is held (it went to another process, and the barrier follows the new root), so what
+  // is held leaves first, or that commit would find no navigation and the request would open one already over. A process
+  // that changed does not know the navigation it commits: its document is told apart by the window global the commit is
+  // of.
+  _aroundCommit(frameId, navigationId, innerWindowId, tell) {
+    const held = this._heldRequests().get(frameId);
+    if (!held)
+      return tell();
+    const another = navigationId ? held.events.some(([, details]) => details.navigationId === navigationId)
+        : (innerWindowId ?? this._pageTarget.frameIdToBrowsingContext(frameId)?.currentWindowGlobal?.innerWindowId) !==
+            held.innerWindowId;
+    if (another)
+      this._releaseHeldRequests(frameId);
+    tell();
+    this._releaseHeldRequests(frameId);
+  }
+
+  _tellNetworkEvent(protocolEventName, eventDetails, frameId) {
     if (protocolEventName === 'Network.requestWillBeSent' && eventDetails.navigationId)
       tracePageHandler('page-handler', 'Network.requestWillBeSent of a document', {frameId, navigationId: eventDetails.navigationId, url: eventDetails.url, dropped: this._isDropped(frameId)});
     if (protocolEventName === 'Network.requestFailed')
@@ -558,9 +676,10 @@ export class PageHandler {
 
   // A held cut (FrameNavigations.onDocumentRequestFailed): a request and its answer through the channel of the process
   // that holds the frame now, the same channel its documents come by, so what that process said before is in when the
-  // answer is. The mux sends it to the root of the frame and again to the next one when that root goes; a channel that
-  // is not ready keeps it and sends it at its READY, after what the process queued. Refused (no root, the page closing),
-  // nothing is on its way either: the cut is confirmed all the same.
+  // answer is; what the processes it replaced had said is in when they have left (_barrierOfEveryProcess). The mux
+  // sends it to the root of the frame and again to the next one when that root goes; a channel that is not ready keeps
+  // it and sends it at its READY, after what the process queued. Refused (no root, the page closing), nothing is on its
+  // way either: the cut is confirmed all the same.
   _confirmCut(frameId, navigationId) {
     const confirm = how => () => {
       tracePageHandler('page-handler', '_confirmCut ' + how, {frameId, navigationId, disposed: !!this._disposed});
@@ -568,35 +687,12 @@ export class PageHandler {
         this._frameNavigations.onCutConfirmed(frameId, navigationId);
     };
     tracePageHandler('page-handler', '_confirmCut sent', {frameId, navigationId});
-    this._contentPage.send('barrier', {frameId}).then(confirm('confirmed'), confirm('refused'));
+    this._barrierOfEveryProcess(frameId).then(confirm('confirmed'), confirm('refused'));
   }
 
   // An event of a frame leaves once the client knows the frame; until then it waits, in the order it came.
   // Without a frame it leaves at once.
   _emitFrameKeyed(protocolEventName, payload, frameId) {
-    // The commit of this frame waits for the name of its <iframe>: what comes after the commit waits behind it.
-    const afterName = this._eventsAfterName.get(frameId);
-    if (afterName) {
-      afterName.push([protocolEventName, payload]);
-      return;
-    }
-    // An event of this frame is already held behind the commit of a frame below it (its `load`): what the frame says
-    // after it waits there too, in order.
-    const holder = this._nameQueueHolding(frameId);
-    if (holder) {
-      holder.push([protocolEventName, payload, frameId]);
-      return;
-    }
-    // The end of the load of a frame is told after the commit of every frame below it: the client reads the frames
-    // when `load` comes, and the commit of a frame in another process is told when the name of its <iframe> has been
-    // asked of the embedder, which is the process that says this `load`.
-    if (protocolEventName === 'Page.eventFired' && payload && (payload.name === 'load' || payload.name === 'DOMContentLoaded')) {
-      const below = this._frameWaitingForNameBelow(frameId);
-      if (below !== undefined) {
-        this._eventsAfterName.get(below).push([protocolEventName, payload, frameId]);
-        return;
-      }
-    }
     // The `load` of a frame waits for what the processes below it have already said (`_holdLoadBehindBarrier`): the
     // frames below it in other processes are relayed by those processes, the `load` by this frame's, and the channels
     // are not ordered. What the frame says after its `load` waits behind it, in order.
@@ -629,26 +725,6 @@ export class PageHandler {
       return;
     }
     queue.push({protocolEventName, payload});
-  }
-
-  // The queue behind a commit that waits for a name, if it holds an event of `frameId` (a frame above that commit).
-  _nameQueueHolding(frameId) {
-    for (const queue of this._eventsAfterName.values()) {
-      if (queue.some(event => event[2] === frameId))
-        return queue;
-    }
-    return undefined;
-  }
-
-  // A frame below `frameId` whose commit waits for the name of its <iframe>, if there is one.
-  _frameWaitingForNameBelow(frameId) {
-    for (const waiting of this._eventsAfterName.keys()) {
-      for (let parent = this._parentOfFrame.get(waiting); parent !== undefined; parent = this._parentOfFrame.get(parent)) {
-        if (parent === frameId)
-          return waiting;
-      }
-    }
-    return undefined;
   }
 
   // frameId -> [[protocolEventName, payload]]: the `load` of a frame waiting for the processes below it, and what the
@@ -745,6 +821,8 @@ export class PageHandler {
         this._leaveForTheClient(protocolEventName, payload);
     }
     this._frameNavigations.forget(frameId);
+    this._releaseRepliesOfFrame(frameId);
+    this._toldDocuments().delete(frameId);
     for (const contextId of this._contextsOfFrame.get(frameId) || [])
       this._contextFrame.delete(contextId);
     this._contextsOfFrame.delete(frameId);
@@ -776,8 +854,22 @@ export class PageHandler {
     const [loadIdentifier, childId] = String(data).split(' ');
     const frameId = helper.browsingContextToFrameId(browsingContext);
     const origin = { browsingContextId: browsingContext.id, childId: +childId };
+    if (!browsingContext.parent)
+      this._pageTarget.switchGate?.moved(helper.toProtocolNavigationId(loadIdentifier));
     this._unlessDropped(frameId, () => this._frameNavigations.onNavigationMoved(frameId, helper.toProtocolNavigationId(loadIdentifier), origin),
                         'navigationMoved', { frameId, navigationId: helper.toProtocolNavigationId(loadIdentifier), origin });
+  }
+
+  // DocumentLoadListener::MaybeHandleLoadErrorWithURIFixup, HTTPS-First branch. `data` is "<load identifier> <load
+  // identifier of the fallback>". Said synchronously in the parent, before the abort of the first load can arrive.
+  _onHttpsFirstFallback(browsingContext, topic, data) {
+    const mine = this._pageTarget.linkedBrowser()?.browsingContext;
+    if (this._disposed || !mine || browsingContext.browserId !== mine.browserId)
+      return;
+    const [navigationId, fallbackNavigationId] = String(data).split(' ').map(id => helper.toProtocolNavigationId(id));
+    const frameId = helper.browsingContextToFrameId(browsingContext);
+    this._unlessDropped(frameId, () => this._frameNavigations.onHttpsFirstFallback(frameId, navigationId, fallbackNavigationId),
+                        'navigationHttpsFirstFallback', { frameId, navigationId, fallbackNavigationId });
   }
 
   _onExecutionContextCreated(payload) {
@@ -828,9 +920,13 @@ export class PageHandler {
         break;
       case 'navigationcommitted':
         this._onNavigationCommitted(payload);
+        this._releaseReplies(frameId, payload.navigationId);
         break;
       case 'navigationaborted':
+        // A change of process that failed ends its navigation and says nothing else.
+        this._pageTarget.switchGate?.aborted(payload.navigationId);
         this._emitFrameKeyed('Page.navigationAborted', payload, frameId);
+        this._releaseReplies(frameId, payload.navigationId);
         // The navigation was cut and the document stays: the frames that attached meanwhile are its own, and no commit
         // will tell them. (Not while a newer navigation of the frame is in flight: that one will.)
         if (this._frameNavigations.pendingNavigationId(frameId) === undefined) {
@@ -847,71 +943,93 @@ export class PageHandler {
   }
 
   _onNavigationCommitted(params) {
-    // Another commit of the frame is waiting for the name of its <iframe>: this one goes behind it, in order.
-    const waiting = this._eventsAfterName.get(params.frameId);
-    if (waiting) {
-      waiting.push([COMMIT_BEHIND, params]);
-      return;
-    }
-    if (this._needsTheNameFromTheEmbedder(params)) {
-      this._commitWithTheNameFromTheEmbedder(params);
+    const name = this._nameFromTheEmbedder(params.frameId, params.name);
+    if (name) {
+      // The registry keeps the name the client is told: the frame says it again when its page comes back from the
+      // back-forward cache (_reannounceAfterRestore), and the process of the frame cannot say it.
+      this._frameNavigations.onCommitNamed(params.frameId, params.navigationId, params.url, name);
+      this._commitNow({...params, name});
       return;
     }
     this._commitNow(params);
   }
 
   // The name of a frame is the name, else the id, of its <iframe> element, which exists only in the process of the
-  // embedder: a frame that is the root of its own process cannot say it.
-  _needsTheNameFromTheEmbedder({frameId, name}) {
+  // embedder: a frame that is the root of its own process cannot say it. The embedder says it when the frame attaches
+  // and whenever it changes (PageAgent._watchFrameName), to the parent's actor, before it asks for the frame's load: the
+  // parent has the name when the frame's process says its first commit (PageTarget.nameSaidByTheEmbedder).
+  // Returns '' when the frame says its own name, or when nobody said one.
+  _nameFromTheEmbedder(frameId, name) {
     if (name || typeof frameId !== 'string' || !frameId.startsWith('subframe-'))
-      return false;
+      return '';
     const browsingContext = this._pageTarget?.frameIdToBrowsingContext?.(frameId);
-    return !!browsingContext && this._contentChannel.frameRootOf(browsingContext) === browsingContext.id;
+    if (!browsingContext || this._contentChannel.frameRootOf(browsingContext) !== browsingContext.id)
+      return '';
+    return this._pageTarget.nameSaidByTheEmbedder(browsingContext.id);
   }
 
-  _commitWithTheNameFromTheEmbedder(params) {
-    const frameId = params.frameId;
-    const queue = [];
-    this._eventsAfterName.set(frameId, queue);
-    this._contentPage.send('frameName', {childFrameId: frameId})
-        .then(answer => answer.name, () => '')
-        .then(name => {
-          this._eventsAfterName.delete(frameId);
-          try {
-            // The registry keeps the name the client is told: the frame says it again when its page comes back from
-            // the back-forward cache (_reannounceAfterRestore), and the process of the frame cannot say it.
-            this._frameNavigations.onCommitNamed(frameId, params.navigationId, params.url, name);
-            this._commitNow(name ? {...params, name} : params);
-          } finally {
-            this._flushAfterName(frameId, queue);
-          }
-        });
+  // frameId -> the innerWindowId the parent had for the frame when its last commit was told. A frame that detaches
+  // takes its entry; a frame a commit above dropped keeps it, for a restore from the cache brings the same document.
+  _toldDocuments() {
+    if (!this._toldDocumentOfFrame)
+      this._toldDocumentOfFrame = new Map();
+    return this._toldDocumentOfFrame;
   }
 
-  // What waited behind a commit, in order. A commit among it may wait for a name of its own: what is left of the queue
-  // then goes behind it.
-  _flushAfterName(frameId, queue) {
-    for (let i = 0; i < queue.length; i++) {
-      const [protocolEventName, payload, owner] = queue[i];
-      if (protocolEventName !== COMMIT_BEHIND) {
-        // An event of a frame above this one (its `load`, held behind this commit) goes out as that frame's.
-        this._emitFrameKeyed(protocolEventName, payload, owner === undefined ? frameId : owner);
+  // The frames below `frameId`, in another process (root), whose document the parent already has and whose process
+  // has not said it: the parent learns of a window global before the `load` of its embedder's process can be told
+  // that the frame loaded, so a script of the embedder may have seen a document the client was not told of. The
+  // initial about:blank is no commit; a frame that is only navigating still has the document that was told.
+  _framesWithAnUntoldDocument(frameId) {
+    // A page in one process, which is nearly every page, has nothing to order: no walk of its tree.
+    if (frameId === undefined || this._contentChannel.hasOnlyTheMainRoot())
+      return [];
+    const context = this._pageTarget.frameIdToBrowsingContext(frameId);
+    if (!context)
+      return [];
+    const mine = this._contentChannel.frameRootOf(context);
+    const untold = [];
+    // One walk of the subtree: a lookup by id for each frame would walk the whole tree each time.
+    for (const browsingContext of helper.collectAllBrowsingContexts(context)) {
+      const id = helper.browsingContextToFrameId(browsingContext);
+      const document = browsingContext.currentWindowGlobal;
+      if (browsingContext === context || !this._liveFrameIds.has(id) || !document || document.isInitialDocument ||
+          this._toldDocuments().get(id) === document.innerWindowId)
         continue;
-      }
-      this._onNavigationCommitted(payload);
-      const again = this._eventsAfterName.get(frameId);
-      if (again) {
-        again.push(...queue.slice(i + 1));
-        return;
-      }
+      // In the process of `frameId` the commit comes on the same channel as the answer, before it.
+      if (mine !== null && this._contentChannel.frameRootOf(browsingContext) === mine)
+        continue;
+      untold.push({frameId: id, innerWindowId: document.innerWindowId});
     }
+    return untold;
+  }
+
+  // An answer of a script of `executionContextId` waits for the commits the processes below have still to say: a
+  // barrier to each of those frames, answered after what that process said before, or refused when it is gone.
+  // After it the document counts as told: all its process had to say has arrived, and one the parent discarded
+  // (FrameNavigations.onDocumentInserted) is never told, so it would be asked for at every answer. A process that
+  // has no root element yet has not had its say: it is asked again.
+  async _afterTheCommitsBelow(executionContextId, reply) {
+    const frameId = this._contextFrame.get(executionContextId);
+    const answer = await reply;
+    if (this._disposed)
+      return answer;
+    const untold = this._framesWithAnUntoldDocument(frameId);
+    if (!untold.length)
+      return answer;
+    const barriers = await Promise.allSettled(untold.map(frame => this._contentPage.send('barrier', {frameId: frame.frameId})));
+    barriers.forEach((barrier, i) => {
+      if (barrier.value?.documentInserted !== false)
+        this._toldDocuments().set(untold[i].frameId, untold[i].innerWindowId);
+    });
+    return answer;
   }
 
   _commitNow(params) {
     // `newDocument`: the commit is of a document that replaces the frame's (a navigation's, or one restored from the
     // cache); false for a document the frame is said to have already (FrameNavigations.onFrameKnown), which takes no frame
     // away and releases none. A commit that says nothing is a new document. The client is not told the flag.
-    const {newDocument = true, ...told} = params;
+    const {newDocument = true, innerWindowId, ...told} = params;
     // The workers of the frames this commit takes away end FIRST. The client drops those frames when the document
     // commits, and the stock client closes the workers of a frame at the commit before it commits (ffPage.ts
     // _onNavigationCommitted); a worker told ended AFTER the commit named a frame the client no longer has. The old
@@ -919,6 +1037,16 @@ export class PageHandler {
     // message was dropped (the new actor was already bound), the release below sent it after the commit.
     if (newDocument)
       this._endWorkersBelow(params.frameId);
+    // The document the commit is of, not the one the parent has now: that of a process that was replaced comes after
+    // the parent has the next one. A commit that does not say it is of the parent's.
+    const document = innerWindowId ??
+        this._pageTarget?.frameIdToBrowsingContext?.(params.frameId)?.currentWindowGlobal?.innerWindowId;
+    if (document !== undefined)
+      this._toldDocuments().set(params.frameId, document);
+    // The top has another document, a navigation's or one restored from the cache: a restore can bring back a
+    // frameLoader already seen painted, so the next gesture asks again (_awaitFirstPaint).
+    if (newDocument && typeof params.frameId === 'string' && params.frameId.startsWith('mainframe-'))
+      this._paintedFrameLoaders = new WeakSet();
     try {
       this._emitFrameKeyed('Page.navigationCommitted', told, params.frameId);
       this._payReady(params.frameId);
@@ -1013,7 +1141,8 @@ export class PageHandler {
       const document = this._frameNavigations.lastDocument(below.frameId);
       if (document) {
         this._emitFrameKeyed('Page.navigationCommitted',
-            {frameId: below.frameId, navigationId: document.navigationId, url: document.url, name: document.name}, below.frameId);
+            {frameId: below.frameId, navigationId: document.navigationId, url: document.url,
+             name: this._nameFromTheEmbedder(below.frameId) || document.name}, below.frameId);
       }
     }
   }
@@ -1025,11 +1154,9 @@ export class PageHandler {
   // (_onNavigationCommitted).
   _onFrameSeenByTheParent(frame) {
     const parent = frame.parentFrameId;
-    // The parent's navigation is in flight, or committed but not told yet (the commit of a frame in another process
-    // waits for the name of its <iframe>), or the parent itself is held back.
+    // The parent's navigation is in flight, or the parent itself is held back.
     if (parent !== undefined &&
-        (this._frameNavigations.pendingNavigationId(parent) !== undefined || this._eventsAfterName.has(parent) ||
-         this._heldBackFrames.has(parent))) {
+        (this._frameNavigations.pendingNavigationId(parent) !== undefined || this._heldBackFrames.has(parent))) {
       this._heldBackFrames.set(frame.frameId, frame);
       return;
     }
@@ -1074,6 +1201,8 @@ export class PageHandler {
   }
 
   _onFrameDetached(frameId) {
+    // Requests held for the commit of a frame that ends are told before it does.
+    this._releaseHeldRequests(frameId);
     // A frame takes the frames below it along: the client drops the subtree at the detach of the frame, so each frame
     // below that it knows is told first, the deepest first (the order of a crash), and the ones held back are
     // never announced. The detach the engine says of each of them later finds them gone: said once.
@@ -1085,6 +1214,8 @@ export class PageHandler {
     const live = this._liveFrameIds.delete(frameId);
     this._parentOfFrame.delete(frameId);
     this._frameNavigations.forget(frameId);
+    this._releaseRepliesOfFrame(frameId);
+    this._toldDocuments().delete(frameId);
     // The workers of the frame end with it, then its contexts, then the frame: the order the content process kept
     // when it was the only voice. If the process says it later, what it says finds nothing to end.
     this._releaseFrame(frameId, {tellClient: live});
@@ -1159,11 +1290,11 @@ export class PageHandler {
     await this._pageTarget.setViewportSize(viewportSize === null ? undefined : viewportSize);
   }
   async ['Runtime.evaluate'](options) {
-    return await this._contentPage.send('evaluate', options);
+    return await this._afterTheCommitsBelow(options.executionContextId, this._contentPage.send('evaluate', options));
   }
 
   async ['Runtime.callFunction'](options) {
-    return await this._contentPage.send('callFunction', options);
+    return await this._afterTheCommitsBelow(options.executionContextId, this._contentPage.send('callFunction', options));
   }
 
   async ['Runtime.getObjectProperties'](options) {
@@ -1254,6 +1385,9 @@ export class PageHandler {
 
   async ['Page.setCacheDisabled']({cacheDisabled}) {
     return await this._pageTarget.setCacheDisabled(cacheDisabled);
+  }
+  async ['Page.getContentSecurityPolicy'](options) {
+    return await this._contentPage.send('getContentSecurityPolicy', options);
   }
   async ['Page.adoptNode'](options) {
     return await this._contentPage.send('adoptNode', options);
@@ -1408,8 +1542,94 @@ export class PageHandler {
     return helper.browsingContextToFrameId(browsingContext);
   }
 
+  // A load of the client is answered after the client was told the end of every navigation of the frame that was still to
+  // be told when the load started: the client reads a commit that comes after the answer as the end of its own load. The
+  // load itself does not wait: a document that has its start and not its end does not commit until its server says the
+  // rest, and the load is what cuts it. So the end of a navigation that was not in flight before the load, its own
+  // included, releases the answer at once, and so does the detach of the frame. With nothing to be told, no wait.
+  // A commit restored from the back-forward cache has an id of its own ('nav-bfcache-N') and releases like any other.
+  // Limit of goBack, goForward and reload: the client reads their end from the first navigation that starts after its
+  // command, not from the answer, so a commit of an older navigation that arrives late can still be read as theirs.
+  async _replyAfterEnds(frameId, load) {
+    const before = this._frameNavigations.toBeEnded(frameId);
+    if (!before.size)
+      return load();
+    // Held before the load: an end it tells inside its own call is not missed.
+    const held = { frameId, before, left: new Set(before) };
+    const released = new Promise(release => held.release = release);
+    this._repliesHeld.add(held);
+    try {
+      await load();
+    } catch (error) {
+      this._repliesHeld.delete(held);
+      throw error;
+    }
+    await released;
+  }
+
+  _releaseReplies(frameId, navigationId) {
+    if (!navigationId)
+      return;
+    for (const held of this._repliesHeld) {
+      if (held.frameId !== frameId)
+        continue;
+      if (held.before.has(navigationId)) {
+        held.left.delete(navigationId);
+        if (held.left.size)
+          continue;
+      }
+      this._repliesHeld.delete(held);
+      held.release();
+    }
+  }
+
+  // A frame that ends says no end of its navigations.
+  _releaseRepliesOfFrame(frameId) {
+    for (const held of this._repliesHeld) {
+      if (held.frameId !== frameId)
+        continue;
+      this._repliesHeld.delete(held);
+      held.release();
+    }
+  }
+
+  _topFrameId() {
+    const top = this._pageTarget.linkedBrowser()?.browsingContext;
+    return top && helper.browsingContextToFrameId(top);
+  }
+
+  // A navigation that is not the page's to lose: one of the client, or one handed to the download handler.
+  _leaveNavigation(navigationId) {
+    if (!navigationId)
+      return;
+    const left = this._navigationsToLeave || (this._navigationsToLeave = new Set());
+    left.add(navigationId);
+    if (left.size > 16)
+      left.delete(left.values().next().value);
+  }
+
+  // The page's own navigation in flight is stopped before ours is loaded. Left alone, the parent cancels it only when
+  // the content process gets our load; answered before that, it changes the process of the tab under our load, which
+  // dies (NS_BINDING_ABORTED, DocumentLoadListener::MaybeTriggerProcessSwitch). Not when a document of the page listens
+  // to beforeunload: the content process asks it inside our load, after this stop, and a page that says no must keep
+  // its navigation. For those the race stays.
+  _stopThePagesNavigation(frameId, browsingContext) {
+    const pending = this._frameNavigations.pendingNavigationId(frameId);
+    if (pending === undefined || this._navigationsToLeave?.has(pending))
+      return;
+    if (browsingContext.getAllBrowsingContextsInSubtree().some(context => context.currentWindowGlobal?.hasBeforeUnload))
+      return;
+    browsingContext.stop(Ci.nsIWebNavigation.STOP_NETWORK);
+  }
+
   async ['Page.navigate']({frameId, url, referer}) {
-    const browsingContext = this._pageTarget.frameIdToBrowsingContext(frameId);
+    let browsingContext = this._pageTarget.frameIdToBrowsingContext(frameId);
+    // A load of the top waits for the change of process in flight, then goes to the context that replaced it.
+    const change = !browsingContext.parent && this._pageTarget.switchGate?.pending();
+    if (change) {
+      await change;
+      browsingContext = this._pageTarget.frameIdToBrowsingContext(frameId);
+    }
     let sameDocumentNavigation = false;
     let _uri;
     try {
@@ -1442,23 +1662,34 @@ export class PageHandler {
       }
     }
 
+    if (!sameDocumentNavigation)
+      this._clientNavigates = frameId;
     let navigationId;
-    const unsubscribe = helper.addObserver((started, topic, loadIdentifier) => {
-      // Only the load of the context being navigated: another frame may begin one while this call runs.
-      if (started.id !== browsingContext.id)
-        return;
-      navigationId = helper.toProtocolNavigationId(loadIdentifier);
-    }, 'juggler-navigation-started-browser');
-    browsingContext.loadURI(Services.io.newURI(url), {
-      triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
-      loadFlags: Ci.nsIWebNavigation.LOAD_FLAGS_IS_LINK,
-      referrerInfo,
-      // postData: null,
-      // headers: null,
-      // Fake user activation.
-      hasValidUserGestureActivation: true,
-    });
-    unsubscribe();
+    const load = () => {
+      if (!sameDocumentNavigation && !browsingContext.parent)
+        this._stopThePagesNavigation(frameId, browsingContext);
+      const unsubscribe = helper.addObserver((started, topic, loadIdentifier) => {
+        // Only the load of the context being navigated: another frame may begin one while this call runs.
+        if (started.id !== browsingContext.id)
+          return;
+        navigationId = helper.toProtocolNavigationId(loadIdentifier);
+      }, 'juggler-navigation-started-browser');
+      browsingContext.loadURI(Services.io.newURI(url), {
+        triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+        loadFlags: Ci.nsIWebNavigation.LOAD_FLAGS_IS_LINK,
+        referrerInfo,
+        // postData: null,
+        // headers: null,
+        // Fake user activation.
+        hasValidUserGestureActivation: true,
+      });
+      unsubscribe();
+      this._leaveNavigation(navigationId);
+    };
+    if (sameDocumentNavigation)
+      load();
+    else
+      await this._replyAfterEnds(frameId, load);
 
     return {
       navigationId: sameDocumentNavigation ? null : navigationId,
@@ -1466,6 +1697,9 @@ export class PageHandler {
   }
 
   async ['Page.goBack']({}) {
+    const change = this._pageTarget.switchGate?.pending();
+    if (change)
+      await change;
     const browsingContext = this._pageTarget.linkedBrowser().browsingContext;
     // goBack() below traverses to index - 1 like history.back(), so the guard
     // must ask the same question. canGoBack is the back BUTTON's rule: with
@@ -1475,23 +1709,32 @@ export class PageHandler {
     // WebDriver Back uses the same getter.
     if (!browsingContext.embedderElement?.canGoBackIgnoringUserInteraction)
       return { success: false };
-    browsingContext.goBack();
+    this._clientNavigates = '*';
+    await this._replyAfterEnds(this._topFrameId(), () => browsingContext.goBack());
     return { success: true };
   }
 
   async ['Page.goForward']({}) {
+    const change = this._pageTarget.switchGate?.pending();
+    if (change)
+      await change;
     const browsingContext = this._pageTarget.linkedBrowser().browsingContext;
     if (!browsingContext.embedderElement?.canGoForward)
       return { success: false };
-    browsingContext.goForward();
+    this._clientNavigates = '*';
+    await this._replyAfterEnds(this._topFrameId(), () => browsingContext.goForward());
     return { success: true };
   }
 
   async ['Page.reload']() {
-    await this._pageTarget.activateAndRun(() => {
+    const change = this._pageTarget.switchGate?.pending();
+    if (change)
+      await change;
+    this._clientNavigates = '*';
+    await this._replyAfterEnds(this._topFrameId(), () => this._pageTarget.activateAndRun(() => {
       const doc = this._pageTarget._tab.linkedBrowser.ownerDocument;
       doc.getElementById('Browser:Reload').doCommand();
-    });
+    }));
   }
 
   async ['Page.elementAtom'](options) {
@@ -1581,8 +1824,8 @@ export class PageHandler {
         const session = this._parentDragSession();
         if (session) {
           const page = await this._pagePixels();
-          const point = page.inWindow(this._lastMousePosition.x, this._lastMousePosition.y);
-          this._sendDragEvent(this._pageTarget._window, 'dragcancel', point.x, point.y, 0, this._dragButtons);
+          const point = page.inBrowser(this._lastMousePosition.x, this._lastMousePosition.y);
+          this._sendDragEvent(this._pageTarget._window, 'dragcancel', page.browser, point.x, point.y, 0, this._dragButtons);
         }
         // Escape ends the gesture as surely as the release does, and the
         // watcher goes with it: it still holds the `dragstart` that started
@@ -1592,15 +1835,137 @@ export class PageHandler {
       }
       return;
     }
-    // [B299] After the mouse and the wheel of the page that wait (the key itself is ordered and born in the content
-    // process, which delivers it).
-    await this._passInputGate();
+    // [B299] After the mouse and the wheel of the page that wait, and, for an event of a stroke, at its instant. The
+    // instant says who receives a release: the command's own turn comes after the handler of the keydown, when a popup
+    // it opened is already in front. The birth of the key is decided here too, right before it is sent (_keyBirth).
+    const ticket = await this._passInputGate({stroke, at, latency});
+    const instant = ticket.born();
     // Inside activateAndRun: the window is focused and the tab chosen, so the focused context is read after the
     // activation. The root is decided once, before the key's own latency, as the key is already on its way to the
     // frame that had the focus when it was sent.
-    return await this._pageTarget.activateAndRun(() =>
-      this._contentChannel.sendTo(this._focusedRootId(), 'page', 'dispatchKeyEvent',
-          {type, keyCode, code, key, repeat, location, text, latency, stroke, at}));
+    // A release brings nothing to the front.
+    const release = type === 'keyup';
+    return await this._pageTarget.activateAndRun(async (broughtForward, cameForward) => {
+      // The release stays behind only when another page of the client really is in front: with none there (a window
+      // just born, no active window for a moment) this page gets its keyup as ever.
+      // Who had the front at the instant of the release; with no instant, or before every turn known, who has it now.
+      const then = release && instant != null ? this._pageTarget.pageInFrontAt(instant) : undefined;
+      const front = !release || broughtForward ? null
+          : then !== undefined ? (then === this._pageTarget ? null : then)
+          : this._pageTarget.isInFront() ? null : this._pageTarget.pageInFront();
+      if (front)
+        return this._releaseBehind(front, code, {type, keyCode, code, key, repeat, location, text}, ticket, latency);
+      const root = await this._rootForInput(cameForward);
+      const born = this._keyBirth(this._pageTarget, ticket, latency);
+      return this._contentChannel.sendTo(root, 'page', 'dispatchKeyEvent',
+          this._heldKey(code, root, {type, keyCode, code, key, repeat, location, text, born}));
+    }, {goesOn: release});
+  }
+
+  // Stealthfox [F418]: the birth of a key or of an inserted text, decided here as that of a mouse event. The door of the
+  // window of `pageTarget` takes the instant (the plan's for an event of a stroke, `latency` before now for any other),
+  // joins it to the order of the births of that window, where the mouse's and the wheel's are, and gives back the ticks
+  // the content process stamps (0: none). Ask right before the command is sent, so the order of the births is that of
+  // the deliveries.
+  _keyBirth(pageTarget, ticket, latency) {
+    return pageTarget._window.windowUtils.jugglerKeyBirth(ticket.birthToDeclare(latency));
+  }
+
+  /** The root a key went down in is where its release goes when the page is no longer in front. */
+  _heldKey(code, root, event) {
+    if (event.type !== 'keyup')
+      this._keyRoots.set(code, root);
+    return event;
+  }
+
+  // The key is let go while the page is no longer in front (its keydown put a popup there). The platform gives a
+  // release to what is in front at that moment: the page in front gets the keyup, with no keydown before it (retail
+  // Firefox on Windows: the popup of window.open gets it once it has the focus). The process that took the keydown
+  // lets the key go with no event.
+  async _releaseBehind(front, code, event, ticket, latency) {
+    // The page that took the keydown may have closed: there is then no key to let go there.
+    try {
+      await this._contentChannel.sendTo(this._keyRoots.get(code) ?? this._focusedRootId(), 'page', 'dispatchKeyEvent',
+          {...event, behind: true});
+    } catch (e) {
+      tracePageHandler('page-handler', 'the page of the keydown took no release', {error: String(e)});
+    }
+    const {type, keyCode, key, repeat, location} = event;
+    // A page that is being born or is closing receives nothing, and the release has not failed.
+    try {
+      const channel = front.channel();
+      const root = this._focusedRootId(front, channel);
+      // The key belongs to the window of the page in front, and is born in its order.
+      const born = this._keyBirth(front, ticket, latency);
+      await channel.sendTo(root, 'page', 'dispatchKeyEvent', {type, keyCode, code, key, repeat, location, born});
+    } catch (e) {
+      tracePageHandler('page-handler', 'the page in front took no release', {error: String(e)});
+    }
+  }
+
+  /**
+   * The root that receives the input of a command. Right after the command has brought the page in front, the parent
+   * knows only the top of its window: the focus of a frame of another process comes back a round trip later, and a key
+   * sent meanwhile went to the document of the top. So the processes are asked, from the top down, where the focus is,
+   * and the one that has it answers when its document has the focus. No time is waited.
+   */
+  async _rootForInput(cameForward) {
+    const root = cameForward ? await this._settledFocusRoot() : null;
+    return root ?? this._focusedRootId();
+  }
+
+  /**
+   * Null when there is nothing to wait for, or no answer can come: the parent's own view then decides. The bound of the
+   * activation closes the race too: this runs in the one activation chain of every window, so a question that is never
+   * answered (a request the channel keeps for an actor that never comes, a hung process, a document that never gets the
+   * focus) would stop the commands of all of them.
+   */
+  async _settledFocusRoot() {
+    const page = this._pageTarget;
+    const channel = this._contentChannel;
+    const window = page._window;
+    const browser = page.linkedBrowser();
+    // A turn of the parent: after "activate" the window still gives the focus back to what had it.
+    await new Promise(resolve => Services.tm.dispatchToMainThread(resolve));
+    // Not in front, the focus in the browser's own chrome, or behind a dialog: no document of the page gets the focus.
+    if (Services.focus.activeWindow !== window || browser.ownerDocument.activeElement !== browser || page.dialogs().length)
+      return null;
+    let lose;
+    const lost = new Promise(resolve => { lose = () => resolve(null); });
+    const stops = [
+      helper.addEventListener(window, 'deactivate', lose),
+      helper.addEventListener(window, 'unload', lose),
+      helper.on(page, PageTarget.Events.DialogOpened, lose),
+    ];
+    let timer;
+    const expired = new Promise(resolve => {
+      timer = setTimeout(() => {
+        dump(`juggler: no document said it has the focus within ${PageTarget.ACTIVATION_WAIT_MS} ms: the key goes by what the parent sees\n`);
+        resolve(null);
+      }, PageTarget.ACTIVATION_WAIT_MS);
+    });
+    const walk = async () => {
+      let rootId = channel.mainRootId();
+      // A process that goes away or changes document rejects or answers `lost`: the wait ends there.
+      for (;;) {
+        const answer = await channel.sendTo(rootId, 'page', 'focusHere', {});
+        if (!answer || answer.lost)
+          return null;
+        if (!answer.remote)
+          return rootId;
+        const context = helper.collectAllBrowsingContexts(browser.browsingContext).find(bc => bc.id === answer.remote);
+        rootId = context ? channel.frameRootOf(context) : null;
+        if (rootId === null)
+          return null;
+      }
+    };
+    try {
+      return await Promise.race([walk().catch(() => null), lost, expired]);
+    } finally {
+      clearTimeout(timer);
+      for (const stop of stops)
+        stop();
+    }
   }
 
   /**
@@ -1613,12 +1978,12 @@ export class PageHandler {
    * The context is read at every key and not kept: an iframe that changes process with the focus in it keeps
    * its context and gets a new root.
    */
-  _focusedRootId() {
-    const main = this._contentChannel.mainRootId();
+  _focusedRootId(page = this._pageTarget, channel = this._contentChannel) {
+    const main = channel.mainRootId();
     const focused = Services.focus.focusedContentBrowsingContext;
-    if (!focused || focused.top !== this._pageTarget.linkedBrowser().browsingContext)
+    if (!focused || focused.top !== page.linkedBrowser().browsingContext)
       return main;
-    return this._contentChannel.frameRootOf(focused) ?? main;
+    return channel.frameRootOf(focused) ?? main;
   }
 
   /**
@@ -1763,23 +2128,24 @@ export class PageHandler {
   }
 
   /**
-   * A drag event through the drag door of the parent (`windowUtils.jugglerSendDragEvent`), at a point of the window
-   * that `page.inWindow` gave, its id kept as this page's own like a mouse event's.
+   * A drag event through the drag door of the parent (`windowUtils.jugglerSendDragEvent`), at a point of the page that
+   * `page.inBrowser` gave, with the <browser> it is relative to (the door makes the point of the window from the
+   * parent's own matrix of that <browser>), its id kept as this page's own like a mouse event's.
    */
-  _sendDragEvent(win, type, x, y, modifiers, buttons) {
-    return this._keepOwnEventId(win.windowUtils.jugglerSendDragEvent(type, x, y, modifiers, buttons));
+  _sendDragEvent(win, type, browser, x, y, modifiers, buttons) {
+    return this._keepOwnEventId(win.windowUtils.jugglerSendDragEvent(type, browser, x, y, modifiers, buttons));
   }
 
   /**
    * The drag events of a move while the parent has its session: the `dragenter` once, then the `dragover`. The id of
    * the last one is what the command waits for.
    */
-  _sendDragMove(win, point, modifiers, buttons) {
+  _sendDragMove(win, browser, point, modifiers, buttons) {
     if (!this._dragEntered) {
       this._dragEntered = true;
-      this._sendDragEvent(win, 'dragenter', point.x, point.y, modifiers, buttons);
+      this._sendDragEvent(win, 'dragenter', browser, point.x, point.y, modifiers, buttons);
     }
-    return this._sendDragEvent(win, 'dragover', point.x, point.y, modifiers, buttons);
+    return this._sendDragEvent(win, 'dragover', browser, point.x, point.y, modifiers, buttons);
   }
 
   /**
@@ -1866,6 +2232,12 @@ export class PageHandler {
    * the events the gestures wait for.
    */
   _onPageInputEvent(event, {rootId}) {
+    // What a wheel notch was worth (StealthJugglerAck.h), said by every root of the process: the first answers the
+    // notch in flight, the others find no one waiting.
+    if (event.type === 'wheel') {
+      this._wheelNotchWaiters?.shift()?.(event.pixels);
+      return;
+    }
     // An ack counts for this page when the event it names is one this page sent (a mouse event with no id is no ack).
     // The acks of one event come from EVERY root of the process that handled it, not from the one root it reached
     // (the notification is the process's, and each root hears it): a page with several iframes of one site has them
@@ -2014,14 +2386,47 @@ export class PageHandler {
   }
 
   /**
-   * The press of a click makes, at the gate and before it lets the command after it go, the promise that its ack has
-   * come; `_pressAckOf` fills it once the press has been handed to the widget. A client that sends a click as one
-   * stroke does not wait for the reply of the press, so the release is at the gate while the press is still on its way
-   * to the page. Returns the function that settles the promise (idempotent: the first value stays).
+   * The press of a click and its release are tied in the order they ARRIVE, not in the order they pass the gate. The
+   * press makes the record of its own ack here, on arrival, before any await: {handled, settle, rollup}. `handled` is
+   * the promise that its ack has come, `settle` fills it (idempotent: the first value stays), `rollup` is the watch of
+   * _watchRollupOfPress. The release takes the record of the press that arrived before it, and detaches it, so a second
+   * release does not wait for the same press. A client that sends a click as one stroke does not wait for the reply of
+   * the press, so the release is at the gate while the press is still on its way to the page; and in a double click the
+   * second press arrives while the first release still waits for its instant, so the release must not read "the last
+   * press" when it passes the gate: that is the second press, which waits behind the release.
+   * Any other command has no record.
    */
-  _beginPress() {
-    let settle;
-    this._pressHandled = new Promise(resolve => { settle = resolve; });
+  _pressOnArrival(type) {
+    if (type === 'mousedown') {
+      let settle;
+      const handled = new Promise(resolve => { settle = resolve; });
+      this._lastPress = {handled, settle, rollup: null};
+      return this._lastPress;
+    }
+    if (type === 'mouseup') {
+      const press = this._lastPress;
+      this._lastPress = null;
+      return press;
+    }
+    return null;
+  }
+
+  /**
+   * However the press ended (an early return, an error, a command that never got to the page): its release is not left
+   * waiting for it, and the watch of a rollup that no ack took is stopped.
+   */
+  _endPress(press) {
+    press.rollup?.stop();
+    press.rollup = null;
+    press.settle();
+  }
+
+  /**
+   * Armed when the gate has let the press go and it is about to be handed over, not when it arrived: the dropdown the
+   * press finds open is the one at its delivery, and the watch of the press before it is not taken away while that
+   * press's release still waits for it.
+   */
+  _watchRollupOfPress(press) {
     // The select dropdown is open (SelectParent gave the <browser> pointer-events none): a press on its anchor is
     // consumed by the door and rolls the dropdown up, which gives the <browser> its pointer events back. The hit test
     // of the compositor (APZ, WebRender) still has the <browser> as one that takes no event until a paint of the chrome
@@ -2060,23 +2465,24 @@ export class PageHandler {
       };
       doc.addEventListener('popuphidden', onHidden, true);
       win.addEventListener('MozAfterPaint', onPaint);
-      this._rollupPaint = {stop, whenPainted};
+      this._rollupPaint = press.rollup = {stop, whenPainted};
     }
-    return settle;
   }
 
   /**
-   * What the release of a press waits for: the ack of the event `id` the press was handed to the widget as, from the
+   * What the release of `press` waits for: the ack of the event `id` the press was handed to the widget as, from the
    * root that handled it. For a press the door consumed (id 0, no ack comes) the paint of the chrome window that follows the
    * rollup of the select dropdown, or nothing when no dropdown was open. Nothing for a press that the browser window took (a
    * popup of the window: the content process never gets it, see `_handledByTheBrowserWindow`, which is not used here
    * because it takes the id out, and the press's own answer reads it after).
    */
-  _pressAckOf(id) {
-    const rollup = this._rollupPaint;
-    this._rollupPaint = null;
+  _pressAckOf(press, id) {
+    const rollup = press.rollup;
+    press.rollup = null;
+    if (this._rollupPaint === rollup)
+      this._rollupPaint = null;
     // A press the door consumed rolled the select dropdown up: its release waits for the paint that carries the restored
-    // pointer events of the <browser> (see _beginPress). Any other press has no use for the watch.
+    // pointer events of the <browser> (see _watchRollupOfPress). Any other press has no use for the watch.
     if (!id)
       return rollup ? rollup.whenPainted : undefined;
     rollup?.stop();
@@ -2089,16 +2495,16 @@ export class PageHandler {
    * The release of a click goes to the widget only when its press has been handled by the page and the popup that press
    * opened (the select dropdown) has said `popupshown`: the content process asks the parent for the dropdown while it
    * handles the press, and a release that gets there first reaches the page as a real event (an extra pointerup, and the
-   * page forgets the press, so no click comes). Called by the release while it holds the ticket of the gate. The first
+   * page forgets the press, so no click comes). Called by the release while it holds the ticket of the gate, with the record
+   * of the press that arrived before it (null when no press did: nothing to wait for but the popup). The first
    * wait is bounded as every wait on the page's input (5 s, a dialog ends it): when it passes, the log says so and the
    * release goes on.
    */
-  async _holdReleaseForItsPress() {
-    const handled = this._pressHandled;
-    this._pressHandled = null;
+  async _holdReleaseForItsPress(press) {
+    const handled = press?.handled;
     if (handled) {
       try {
-        await this._awaitBounded(handled, 'the press of this release');
+        await this._awaitBounded(handled, 'the press of this release', {ms: 5000});
       } catch (e) {
         const what = 'the press of this release was not handled by the page within 5 s, the release goes on';
         dump(`WARNING: ${what}
@@ -2121,7 +2527,7 @@ export class PageHandler {
       // The root that owns the landing is the one whose ack is waited for (not read: the verdict is taken after).
       const owner = landingToken ? this._contentChannel.armedEntry(landingToken) : undefined;
       const outcome = await this._awaitBounded(this._whenInputHit(eventId, owner), 'mouse event ' + eventId);
-      return outcome === 'dialog' ? null : this._landingVerdict(eventId, type, landingToken);
+      return outcome !== 'done' ? null : this._landingVerdict(eventId, type, landingToken);
     } finally {
       // A wait that ended on a dialog or on its bound read no verdict: the landing is not left in the mux.
       if (landingToken)
@@ -2130,111 +2536,190 @@ export class PageHandler {
   }
 
   /**
-   * `promise` bounded, as every wait on the page's input: 5 seconds, and an error when they pass (`what` did not
-   * happen: saying "done" would bring the defect back silently); a dialog ends the wait, because the process that
-   * would answer is inside it, and so does a dialog already open. Resolves to 'dialog' for either, else to what
-   * the promise resolves to.
+   * `promise` bounded, as every wait on the page's input. A wait that confirms an input is an error when it expires (`what` did not happen: saying "done" would bring the defect back
+   * silently), and it lasts as long as a client gives an action by default, 30 seconds: the time only tells an input that was lost from a page that answers, and on a loaded machine a page answers
+   * late (thirty pages opened at once on four cores: up to 3.4 s, and one click of them went past the 5 s this was). The seconds are those this process ran. A wait that only delays an input, never confirms it, passes
+   * `throwOnExpiry: false`, lasts 5 seconds and gets 'expired' back instead: the input still goes. A dialog ends the wait, because the process that would answer is inside it, and so does a
+   * dialog already open; a page that closes ends it too, because nothing answers for it any more. Resolves to 'dialog' for a dialog, to 'closed' for a page that is gone, else to 'done'.
    */
-  async _awaitBounded(promise, what) {
+  async _awaitBounded(promise, what, {throwOnExpiry = true, ms = throwOnExpiry ? 30000 : 5000} = {}) {
     if (this._pageTarget.dialogs().length)
       return 'dialog';
+    if (this._disposed)
+      return 'closed';
+    let close;
+    const closed = new Promise(resolve => { close = resolve; });
+    (this._closeWaiters ||= new Set()).add(close);
     const offs = [];
     const dialogOpened = new Promise(resolve => {
       offs.push(helper.on(this._pageTarget, PageTarget.Events.DialogOpened, resolve));
     });
+    // The bound counts the seconds this process ran: a turn of 2 s or more means its thread was stopped (run 51611016714), which says
+    // nothing of the page, so the turn does not count, and a confirmation queued behind the timer is served before the last one ends.
     let timer;
-    const expired = new Promise(resolve => { timer = setTimeout(() => resolve('expired'), 5000); });
+    const expired = new Promise(resolve => {
+      let turns = ms / 1000;
+      const turn = () => {
+        const began = ChromeUtils.now();
+        timer = setTimeout(() => {
+          if (ChromeUtils.now() - began < 2000)
+            turns--;
+          if (turns > 0)
+            turn();
+          else
+            resolve('expired');
+        }, 1000);
+      };
+      turn();
+    });
     try {
       const outcome = await Promise.race([
         promise.then(() => 'done'),
         dialogOpened.then(() => 'dialog'),
+        closed.then(() => 'closed'),
         expired,
       ]);
-      if (outcome === 'expired')
-        throw new Error('the page did not handle ' + what + ' within 5 s');
+      if (outcome === 'expired' && throwOnExpiry)
+        throw new Error('the page did not handle ' + what + ' within ' + ms / 1000 + ' s');
       return outcome;
     } finally {
       clearTimeout(timer);
       helper.removeListeners(offs);
+      this._closeWaiters.delete(close);
     }
   }
 
-  async ['Page.dispatchTapEvent'](options) {
-    return await this._pageTarget.activateAndRun(() =>
-      this._contentPage.send('dispatchTapEvent', options));
+  // A navigation to a page whose previous document stays in the back/forward cache keeps painting that document until
+  // the new one is painted, and until then a point of the screen goes to the process of the OLD page: the input is lost.
+  // A gesture waits, once for each frameLoader of a document of the top, for the document to say that it painted: an event, never a time. A
+  // navigation or a close ends the wait (the content says so), a dialog too, and it has the bound of a wait that only delays an input.
+  // It only delays the gesture: at the bound, or in a window that does not paint, the gesture goes (its own wait says if
+  // it was lost) and the frameLoader is not seen painted, so the next gesture asks again.
+  // A document still loading takes input as it does while it loads, and keys do not come here: they do not hit test.
+  async _awaitFirstPaint() {
+    const frameLoader = this._pageTarget._linkedBrowser.frameLoader;
+    if (this._paintedFrameLoaders.has(frameLoader))
+      return;
+    let answer;
+    const asked = this._contentPage.send('firstPaint').then(value => { answer = value; }, () => {});
+    // A tab that crashed, or a root actor that left with no replacement, answers nothing: the channel keeps the request.
+    const offs = [];
+    const gone = new Promise(resolve => {
+      offs.push(helper.on(this._pageTarget, PageTarget.Events.Crashed, resolve));
+      offs.push(helper.on(this._pageTarget, PageTarget.Events.ContentDetached, ({isMain}) => isMain && resolve()));
+    });
+    let outcome;
+    try {
+      outcome = await this._awaitBounded(Promise.race([asked, gone]), 'the first paint of the document', {throwOnExpiry: false});
+    } finally {
+      helper.removeListeners(offs);
+    }
+    if (outcome !== 'done' || answer !== 'painted')
+      return;
+    if (await this._awaitWindowComposited())
+      this._paintedFrameLoaders.add(frameLoader);
+  }
+
+  /**
+   * The browser window keeps painting the old document until the new one's paint reaches it (BrowserParent::RecvDidUnsuppressPainting, which the content's answer
+   * follows on the same channel), and input goes to what is on screen. So the gesture waits for the composite of the paint the window has pending now: one
+   * MozAfterPaint, never a loop, as an animation of the window always has another paint pending. A window that does not paint (hidden, minimized) holds nothing.
+   * True once the window is composited; false when it does not paint, at the bound, or when the wait ended some other way.
+   */
+  async _awaitWindowComposited() {
+    const win = this._pageTarget._window;
+    const utils = win.windowUtils;
+    if (win.document.hidden || win.windowState === win.STATE_MINIMIZED)
+      return false;
+    let painted = false;
+    const offs = [];
+    const composited = new Promise(resolve => {
+      const last = utils.lastTransactionId;
+      if (!utils.isMozAfterPaintPending)
+        return resolve();
+      offs.push(helper.addEventListener(win, 'MozAfterPaint', event => {
+        if (event.transactionId > last || !utils.isMozAfterPaintPending)
+          resolve();
+      }));
+    });
+    const gone = new Promise(resolve => {
+      offs.push(helper.on(this._pageTarget, PageTarget.Events.Crashed, resolve));
+      offs.push(helper.on(this._pageTarget, PageTarget.Events.ContentDetached, ({isMain}) => isMain && resolve()));
+    });
+    try {
+      await this._awaitBounded(Promise.race([composited.then(() => { painted = true; }), gone]), 'the paint of the browser window',
+          {throwOnExpiry: false});
+    } finally {
+      helper.removeListeners(offs);
+    }
+    return painted;
+  }
+
+  async ['Page.dispatchTapEvent']() {
+    helper.requireTouchScreen();
+    throw new Error('tap is not implemented: the browser cannot yet make a touch as a finger on the screen makes it; use click().');
   }
 
   /**
    * The page's CSS pixels, as this window counts them.
    *
-   * Points on this protocol are in the page's CSS pixels, while the mouse and
-   * the wheel are dispatched through this chrome window (jugglerSendMouseEvent,
-   * sendWheelEvent), which take chrome CSS pixels. THE ONLY PLACE THAT CONVERSION IS WRITTEN. Device
-   * scaling needs nothing here, the native dispatch applies it; browser zoom
-   * does, and the factor is the zoom IN EFFECT in the content process, not the
-   * requested `BrowsingContext.fullZoom`: Firefox rounds it to whole app units
-   * per device pixel, so a site saved at 110% (the first Ctrl++ step) is
-   * 1.0909 there. Multiplying by 1.1 put a click 15 px off at x = 1740;
-   * without any factor, 145 px.
+   * Points on this protocol are in the page's CSS pixels, while the mouse, the drag and the wheel are dispatched through
+   * this chrome window (jugglerSendMouseEvent, jugglerSendDragEvent, jugglerSendWheelEvent), which take chrome CSS
+   * pixels. THE ONLY PLACE THAT CONVERSION IS WRITTEN. Device scaling needs nothing here, the native dispatch applies
+   * it; browser zoom does, and the factor is the zoom IN EFFECT in the content process, not the requested
+   * `BrowsingContext.fullZoom`: Firefox rounds it to whole app units per device pixel, so a site saved at 110% (the
+   * first Ctrl++ step) is 1.0909 there. Multiplying by 1.1 put a click 15 px off at x = 1740; without any factor, 145 px.
+   *
+   * The point stays relative to the <browser>: WHERE THE <browser> IS IN THE WINDOW IS NOT READ HERE. The doors make the
+   * point of the window in C++, in the call that sends the event, from the matrix the parent hands the event to the
+   * page with (BrowserParent::TransformChildToParent, whose inverse is TransformParentToChild): the layout of the chrome
+   * read here (getBoundingClientRect) is of another instant than that matrix, which follows the last paint, and while
+   * the <browser> moves in the chrome (a notification bar slides in above it) the page received a point other than the
+   * one asked for.
    */
   async _pagePixels() {
     const browser = this._pageTarget._linkedBrowser;
     const { zoom } = await this._contentPage.send('effectiveZoom');
     return {
-      // Whether the point is inside the page's viewport.
+      // The <browser> the points of `inBrowser` are relative to: what the doors take with them.
+      browser,
+      // Whether the point is inside the page's viewport (the size of the <browser>, not its place).
       contains: (x, y) => {
         const rect = browser.getBoundingClientRect();
         return x >= 0 && y >= 0 && x * zoom <= rect.width && y * zoom <= rect.height;
       },
-      // The point in the window. Read when asked, so after any scroll of the
-      // <browser> itself. The <browser> starts at a whole number of device
-      // pixels: see _browserOrigin.
-      inWindow: (x, y) => {
-        const origin = this._browserOrigin();
-        return { x: x * zoom + origin.left, y: y * zoom + origin.top };
-      },
-    };
-  }
-
-  /**
-   * Where the <browser> starts in this window, in CSS pixels, snapped to a WHOLE number of device pixels.
-   *
-   * The parent converts every input event for the page with the offset of the <browser>, and that offset is whole at its birth
-   * (nsDisplayRemote's offset is rounded to device pixels, layout/generic/StealthRemoteLayerOffset.h, the same rounding as
-   * BrowserParent::GetChildProcessOffset). The layout rect of the <browser> is not whole where the chrome above it is not: a
-   * fractional origin added here made the page see R(R(x * s + T) - T), one pixel off for some x. With the whole origin the page
-   * sees R(x * s), as for a real mouse. The rounding is Gecko's: the origin in app units (60 per CSS pixel), divided by the
-   * window's app units per device pixel (60 / devicePixelRatio, a whole number), rounded half up.
-   */
-  _browserOrigin() {
-    const AU_PER_CSS_PX = 60;
-    const rect = this._pageTarget._linkedBrowser.getBoundingClientRect();
-    const appUnitsPerDevicePixel = Math.round(AU_PER_CSS_PX / this._pageTarget._window.devicePixelRatio);
-    const wholeDevicePixels = css => Math.round(Math.round(css * AU_PER_CSS_PX) / appUnitsPerDevicePixel);
-    return {
-      left: wholeDevicePixels(rect.left) * appUnitsPerDevicePixel / AU_PER_CSS_PX,
-      top: wholeDevicePixels(rect.top) * appUnitsPerDevicePixel / AU_PER_CSS_PX,
+      // The point in chrome CSS pixels relative to the <browser>.
+      inBrowser: (x, y) => ({ x: x * zoom, y: y * zoom }),
     };
   }
 
   async ['Page.dispatchMouseEvent'](options) {
     // [B299] The command takes its place in the order of the page's input on arrival, before any await, and its birth
     // if it carries a stroke. _dispatchMouseEvent passes the gate and releases the ticket; the finally is for a command
-    // that never gets there (an error before it), so the ones after it are never held.
+    // that never gets there (an error before it), so the ones after it are never held. The press makes its record and
+    // the release takes the one of its press in the same turn (_pressOnArrival), so they are tied in the order they
+    // arrived, whatever the gate does with them.
     const ticket = this._inputGate().enter(options);
+    const press = this._pressOnArrival(options.type);
     try {
-      // The element this event is meant for, held by the content process BEFORE
-      // anything is sent: the event's handler may take it away. [B230]
-      const armed = options.landsOn ? await this._contentPage.send('armLanding', options.landsOn) : null;
       try {
-        return await this._dispatchMouseEvent(options, armed, ticket);
+        // The element this event is meant for, held by the content process BEFORE
+        // anything is sent: the event's handler may take it away. [B230]
+        const armed = options.landsOn ? await this._contentPage.send('armLanding', options.landsOn) : null;
+        try {
+          return await this._dispatchMouseEvent(options, armed, ticket, press);
+        } finally {
+          // However the command ended (an early return, an error, a dialog, the bound): the mux keeps no landing of it.
+          if (armed)
+            this._contentChannel.takeArmed(armed.token);
+        }
       } finally {
-        // However the command ended (an early return, an error, a dialog, the bound): the mux keeps no landing of it.
-        if (armed)
-          this._contentChannel.takeArmed(armed.token);
+        ticket.release();
       }
     } finally {
-      ticket.release();
+      // A press that ended before it was handed over (armLanding or _pagePixels threw): its release waits for nothing.
+      if (options.type === 'mousedown')
+        this._endPress(press);
     }
   }
 
@@ -2249,20 +2734,21 @@ export class PageHandler {
   }
 
   // A command that is not delivered here (a key, insertText: the content process does) still takes its place after the
-  // mouse and the wheel of the page that wait. Nothing waits for it.
-  async _passInputGate() {
-    const ticket = this._inputGate().enter();
+  // mouse and the wheel of the page that wait, and, for an event of a stroke, waits for its instant. Answers with the
+  // ticket, past the gate: born() is the instant of its stroke or null, birthToDeclare() the birth of the command.
+  async _passInputGate(options) {
+    const ticket = this._inputGate().enter(options);
     try {
       if (ticket.mustWait())
         await ticket.due();
+      return ticket;
     } finally {
       ticket.release();
     }
   }
 
-  async _dispatchMouseEvent({type, x, y, button, clickCount, modifiers, buttons, latency}, armed, ticket) {
+  async _dispatchMouseEvent({type, x, y, button, clickCount, modifiers, buttons, latency}, armed, ticket, press) {
     const win = this._pageTarget._window;
-    const page = await this._pagePixels();
     // [B299] An event of a stroke is born where the client's plan puts it, however late it is delivered. It passes the
     // gate of the page here: after the commands before it, and, if early, after its instant (outside the activation,
     // which must not be held for it). Released before the event is handed over and before any wait for an answer.
@@ -2271,23 +2757,34 @@ export class PageHandler {
     // that press opened has been shown (_holdReleaseForItsPress). The client sends the press and the release without
     // waiting for the reply of the press, so the gate is the only place where the release can be kept behind the press:
     // the command after the release (a double click's second press) waits behind it, as it does for any early event.
-    // The press, for its part, makes the promise of its own ack before it releases the ticket, so the release finds it.
-    const settlePress = type === 'mousedown' ? this._beginPress() : null;
+    // The record of the press was made on arrival and is the release's own (`press`): the release waits for the ack of
+    // the press that came before it, never for one that waits behind it.
+    //
+    // The geometry of the page is read here, once the event is born and while the ticket is still held (so the one
+    // after it reads after this one, as it was): the zoom and the size of the <browser> of the instant of the birth,
+    // never those of the arrival, which a navigation or a resize while the event waited has changed.
+    let page;
     try {
       if (ticket.mustWait())
         await ticket.due();
       if (type === 'mouseup')
-        await this._holdReleaseForItsPress();
+        await this._holdReleaseForItsPress(press);
+      page = await this._pagePixels();
     } finally {
       ticket.release();
     }
+    if (type === 'mousedown')
+      this._watchRollupOfPress(press);
     // The id of the last mouse event handed to the widget, which the renderer
     // acks once it has handled it: the command answers after that ack. [B230]
     let lastEventId = 0;
     // False only for the move sent off the web content (below): the renderer of
     // the page never handles it, so there is no ack to wait for.
     let landsInPage = true;
-    const sendEvents = async (types) => {
+    // True for a move the door dropped because the pointer stays on its pixel:
+    // nothing will reach the page, so there is nothing to wait for or to judge.
+    let dropped = false;
+    const sendEvents = async (types, {beginsDrag = false} = {}) => {
       // ⛔ NO APZ FLUSH HERE, AND NO SCROLL OF THE <browser> BEFORE IT. Upstream
       // Juggler scrolled the <browser> into the chrome window
       // (scrollRectIntoViewIfNeeded) and then waited for `apz-repaints-flushed`
@@ -2301,25 +2798,22 @@ export class PageHandler {
       // activation chain, and with it the input of every tab, for good. The
       // page's own scrolling lives in its process, which this window's flush
       // never touched.
-      const point = page.inWindow(x, y);
+      const point = page.inBrowser(x, y);
 
       for (const type of types) {
         lastEventId = this._sendMouseEvent(win,
           type,
+          page.browser /* the point is relative to it: the door makes the point of the window */,
           point.x,
           point.y,
           button,
           clickCount,
           modifiers,
-          false /* aIgnoreRootScrollFrame */,
-          (buttons ? 0.5 : 0.0) /* pressure: real mouse = 0.5 while a button is down */,
-          1 /* inputSource: real mouse = MOZ_SOURCE_MOUSE (synthetic was 0 = automation tell) */,
-          true /* isDOMEventSynthesized */,
-          false /* isWidgetEventSynthesized */,
           buttons,
-          win.windowUtils.DEFAULT_MOUSE_POINTER_ID /* pointerIdentifier */,
-          ticket.tagged ? ticket.latency() : (latency || 0) /* [B299] born this many ms before the dispatch */
+          ticket.birthToDeclare(latency) /* [B299] born at this instant */,
+          beginsDrag
         );
+        dropped = !lastEventId && type === 'mousemove';
         // Id 0: the door consumed the press (an open popup took it); the events that follow it in this call are not sent.
         if (!lastEventId)
           break;
@@ -2329,7 +2823,12 @@ export class PageHandler {
     // We must switch to proper tab in the tabbed browser so that
     // 1. Event is dispatched to a proper renderer.
     // 2. We receive an ack from the renderer for the dispatched event.
+    // A release, and a move with a button held, go on with a gesture: they bring nothing to the front that the gesture
+    // put behind (activateAndRun). The held button keeps the mouse on the window it was pressed in, so they are still
+    // sent to it.
+    const goesOn = type === 'mouseup' || (type === 'mousemove' && !!buttons);
     const activated = this._pageTarget.activateAndRun(async () => {
+      await this._awaitFirstPaint();
       // The popups of the browser window are not closed here. The door (jugglerSendMouseEvent) runs the decision of
       // the platform's own rollup for a press (nsWindow::DealWithPopups): a press outside the open popup closes it
       // and reaches the page, a left press on the anchor of the select dropdown is consumed, and the door answers
@@ -2349,19 +2848,14 @@ export class PageHandler {
         landsInPage = false;
         lastEventId = this._sendMouseEvent(win,
           'mousemove',
+          null /* no <browser>: the point is one of the chrome itself */,
           0 /* x */,
           0 /* y */,
           button,
           clickCount,
           modifiers,
-          false /* aIgnoreRootScrollFrame */,
-          (buttons ? 0.5 : 0.0) /* pressure: real mouse = 0.5 while a button is down */,
-          1 /* inputSource: real mouse = MOZ_SOURCE_MOUSE (synthetic was 0 = automation tell) */,
-          true /* isDOMEventSynthesized */,
-          false /* isWidgetEventSynthesized */,
           buttons,
-          win.windowUtils.DEFAULT_MOUSE_POINTER_ID /* pointerIdentifier */,
-          latency || 0 /* [B299] born this many ms before the dispatch */
+          ticket.birthBefore(latency) /* [B299] born at this instant */
         );
         return;
       }
@@ -2384,7 +2878,7 @@ export class PageHandler {
         this._watchPopupOpenedByPress(win);
         await sendEvents(['mousedown']);
         // The ack of the press is what its release waits for (_holdReleaseForItsPress).
-        settlePress(this._pressAckOf(lastEventId));
+        press.settle(this._pressAckOf(press, lastEventId));
         // A press the door consumed has no gesture: nothing reached the page, so no `dragstart` can come from it.
         if (!lastEventId)
           this._disposeDragGestureWatcher();
@@ -2406,7 +2900,7 @@ export class PageHandler {
           if (this._parentDragSession()) {
             // The buttons the gesture holds, which the platform reads at each event of the drag.
             this._dragButtons = buttons;
-            lastEventId = this._sendDragMove(win, page.inWindow(x, y), modifiers, buttons);
+            lastEventId = this._sendDragMove(win, page.browser, page.inBrowser(x, y), modifiers, buttons);
           }
           return;
         }
@@ -2420,12 +2914,10 @@ export class PageHandler {
           for (let i = 1; i < path.length - 1; i++) {
             const [px, py] = path[i];
             if (!page.contains(px, py)) continue;
-            const point = page.inWindow(px, py);
+            const point = page.inBrowser(px, py);
             try {
-              lastEventId = this._sendMouseEvent(win, 'mousemove',
-                  point.x, point.y, button, clickCount, modifiers,
-                  false, (buttons ? 0.5 : 0.0) /* pressure */, 1 /* inputSource: real mouse */, true, false, buttons,
-                  win.windowUtils.DEFAULT_MOUSE_POINTER_ID, latency || 0);
+              lastEventId = this._sendMouseEvent(win, 'mousemove', page.browser,
+                  point.x, point.y, button, clickCount, modifiers, buttons, ticket.birthBefore(latency), false);
             } catch (e) { /* ignore per-step errors */ }
             // Jittered inter-sample delay: a real human's pointer dt is non-uniform;
             // a fixed stepMs was a behavioral tell. Gaussian around stepMs.
@@ -2472,23 +2964,23 @@ export class PageHandler {
             // The release reaches the parent before it ended the content's wait: with no parent session yet, one
             // move at the release point begins it, as a real mouse's last move does.
             if (!this._parentDragSession())
-              await sendEvents(['mousemove']);
+              await sendEvents(['mousemove'], {beginsDrag: true});
             if (this._parentDragSession()) {
               // The last `dragover`, at the release point, handled by the page before the answer is read: the
               // drop effect the page chose comes from the page's own process to the parent session.
-              const point = page.inWindow(x, y);
+              const point = page.inBrowser(x, y);
               // The platform reads the buttons at each event: the last `dragover` is before the release, and holds
               // the button the command releases; the drop and the exit come after it and do not.
               const released = [1, 4, 2, 8, 16][button] || 0;
-              const overId = this._sendDragMove(win, point, modifiers, (buttons || 0) | released);
+              const overId = this._sendDragMove(win, page.browser, point, modifiers, (buttons || 0) | released);
               lastEventId = overId;
               await this._awaitInputHandled(overId, 'dragover', 0);
               // As the platform's drag loop: a drop when the target accepted (a drop effect), the exit of the
               // target when it did not. Each ends the session, and the session ends the drag of the source
               // in its own process.
               const dropEffect = this._parentDragSession()?.dataTransfer?.dropEffect;
-              lastEventId = this._sendDragEvent(win, dropEffect !== 'none' ? 'drop' : 'dragexit', point.x, point.y, modifiers,
-                  (buttons || 0) & ~released);
+              lastEventId = this._sendDragEvent(win, dropEffect !== 'none' ? 'drop' : 'dragexit', page.browser, point.x, point.y,
+                  modifiers, (buttons || 0) & ~released);
               // NOTE:
               // - 'drop' event might not be dispatched at all, depending on dropAction.
               // - 'dragend' reaches the source from the session's end, in the source's process, and
@@ -2508,13 +3000,13 @@ export class PageHandler {
         }
         return;
       }
-    }, { muteNotificationsPopup: true });
+    }, { muteNotificationsPopup: true, goesOn });
     // However the press's turn of the activation ended (a return, an error), its release is not left waiting for it.
-    if (settlePress)
-      activated.then(() => settlePress(), () => settlePress());
+    if (type === 'mousedown')
+      activated.then(() => this._endPress(press), () => this._endPress(press));
     await activated;
     if (!lastEventId || !landsInPage) {
-      if (!armed)
+      if (!armed || dropped)
         return {};
       return { landing: { type, landed: false, seen: 0,
                           on: landsInPage ? 'no mouse event was dispatched' : 'a point outside the page' } };
@@ -2523,73 +3015,107 @@ export class PageHandler {
     return landing ? { landing } : {};
   }
 
-  async ['Page.dispatchWheelEvent']({x, y, button, deltaX, deltaY, deltaZ, modifiers, latency, stroke, at}) {
+  async ['Page.dispatchWheelEvent']({x, y, button, notchX, notchY, modifiers, latency, stroke, at}) {
     // [B301] as for the mouse: the place in the order on arrival, before any await.
     const ticket = this._inputGate().enter({stroke, at, latency});
     try {
-      return await this._dispatchWheelEvent({x, y, deltaX, deltaY, deltaZ, modifiers, latency}, ticket);
+      return await this._dispatchWheelEvent({x, y, notchX, notchY, modifiers, latency}, ticket);
     } finally {
       ticket.release();
     }
   }
 
-  async _dispatchWheelEvent({x, y, deltaX, deltaY, deltaZ, modifiers, latency}, ticket) {
-    const deltaMode = 0; // WheelEvent.DOM_DELTA_PIXEL
-    const lineOrPageDeltaX = deltaX > 0 ? Math.floor(deltaX) : Math.ceil(deltaX);
-    const lineOrPageDeltaY = deltaY > 0 ? Math.floor(deltaY) : Math.ceil(deltaY);
+  // One notch of the wheel of a mouse: 3 lines on one axis and one tick, as WinMouseScrollHandler makes it (a mouse
+  // never turns on both axes in one event). Answers with the CSS pixels the notch is worth in the box under the point,
+  // which the content process says once it has dispatched it (StealthJugglerAck.h): the client counts the notches of its
+  // distance with them and sends the others, at its own rhythm. 0 when the page got no wheel: a popup consumed it, the
+  // point is outside the page, a dialog, a page that closed.
+  //
+  // Only a notch sent alone (no `stroke`/`at`) waits for those pixels: the client reads no other reply. A slow page
+  // coalesces the wheels of a series (BrowserChild::MaybeCoalesceWheelEvent), so two notches are dispatched once and
+  // say their pixels once, and a second waiter would sit until its bound; one waiter at a time also keeps the replies of
+  // the roots in order. A page of the parent process (about:config) says nothing, so nothing waits for it.
+  async _dispatchWheelEvent({x, y, notchX, notchY, modifiers, latency}, ticket) {
+    if (![-1, 0, 1].includes(notchX) || ![-1, 0, 1].includes(notchY) || Math.abs(notchX) + Math.abs(notchY) !== 1)
+      throw new Error('a wheel event is one notch of one axis: one of notchX and notchY is -1 or 1, the other 0');
+    const deltaMode = 1; // WheelEvent.DOM_DELTA_LINE
+    const deltaX = 3 * notchX;
+    const deltaY = 3 * notchY;
 
-    const page = await this._pagePixels();
     // [B301] as for the mouse: after the commands before it, and, if early, after its instant, outside the activation.
+    // The geometry is read after the instant, as for the mouse: the one of the wheel's birth, not of its arrival.
+    let page;
     try {
       if (ticket.mustWait())
         await ticket.due();
+      page = await this._pagePixels();
     } finally {
       ticket.release();
     }
     let delivered;
     const deliveredP = new Promise(resolve => { delivered = resolve; });
+    let worth;
+    const worthP = new Promise(resolve => { worth = resolve; });
+    let pixels = 0;
+    const waiter = value => { pixels = value; worth(); };
+    const answers = !ticket.tagged && !!page.browser.isRemoteBrowser;
     let consumed = false;
-    await this._pageTarget.activateAndRun(async () => {
-      // Where the point is in the window. No scroll and no APZ flush before
-      // it: see Page.dispatchMouseEvent.
-      const point = page.inWindow(x, y);
+    try {
+      await this._pageTarget.activateAndRun(async () => {
+        await this._awaitFirstPaint();
+        // The point relative to the <browser>; the door makes the point of the window. No scroll and no APZ flush
+        // before it: see Page.dispatchMouseEvent.
+        const point = page.inBrowser(x, y);
 
-      const win = this._pageTarget._window;
+        const win = this._pageTarget._window;
 
-      // The wheel with a select dropdown or a context menu open is consumed, as the platform's rollup consumes it
-      // (nsWindow::DealWithPopups): the page sees no event, nothing scrolls, and the popup stays (the autocomplete list
-      // rolls up on it). Nothing is sent, so no delivery will be called.
-      if (win.windowUtils.jugglerRollupForWheel(point.x, point.y)) {
-        consumed = true;
-        return;
-      }
+        // Before the door: the content process may say what the notch is worth before the delivery is called.
+        if (answers)
+          (this._wheelNotchWaiters ||= []).push(waiter);
 
-      win.windowUtils.sendWheelEvent(
-        point.x,
-        point.y,
-        deltaX,
-        deltaY,
-        deltaZ,
-        deltaMode,
-        modifiers,
-        lineOrPageDeltaX,
-        lineOrPageDeltaY,
-        win.windowUtils.WHEEL_EVENT_ASYNC_ENABLED /* the APZ hit test: an iframe of another process gets the wheel */,
-        delivered /* called once the process the event went to has dispatched it */,
-        ticket.tagged ? ticket.latency() : (latency || 0) /* [B301] born this many ms before the dispatch */);
-    }, { muteNotificationsPopup: true });
-    if (consumed)
-      return;
-    // Outside the activation, as the ack of a mouse event: the chain of inputs is not held while the page scrolls.
-    await this._awaitBounded(deliveredP, 'the wheel event');
+        // The door decides the rollup and sends the wheel (Mozilla's sendWheelEvent) in one call. The wheel with a select
+        // dropdown or a context menu open is consumed, as the platform's rollup consumes it (nsWindow::DealWithPopups):
+        // the page sees no event, nothing scrolls, and the popup stays (the autocomplete list rolls up on it). Nothing
+        // is sent then, so no delivery will be called.
+        consumed = win.windowUtils.jugglerSendWheelEvent(
+          page.browser,
+          point.x,
+          point.y,
+          deltaX,
+          deltaY,
+          0 /* deltaZ */,
+          deltaMode,
+          modifiers,
+          deltaX /* lineOrPageDeltaX */,
+          deltaY /* lineOrPageDeltaY */,
+          win.windowUtils.WHEEL_EVENT_ASYNC_ENABLED /* the APZ hit test: an iframe of another process gets the wheel */,
+          delivered /* called once the process the event went to has dispatched it */,
+          ticket.birthToDeclare(latency) /* [B301] born at this instant */);
+      }, { muteNotificationsPopup: true });
+      if (consumed)
+        return {pixels};
+      // Outside the activation, as the ack of a mouse event: the chain of inputs is not held while the page scrolls.
+      const outcome = await this._awaitBounded(deliveredP, 'the wheel event');
+      // The two messages of the content process have no order between them.
+      if (answers && outcome === 'done' && page.contains(x, y))
+        await this._awaitBounded(worthP, 'the pixels of the wheel notch', {throwOnExpiry: false});
+      return {pixels};
+    } finally {
+      const at = this._wheelNotchWaiters?.indexOf(waiter) ?? -1;
+      if (at >= 0)
+        this._wheelNotchWaiters.splice(at, 1);
+    }
   }
 
   // Same class as `Page.dispatchKeyEvent` above, and the same reason: it is
   // input reaching the page, so it must find the window focused.
-  async ['Page.insertText'](options) {
-    await this._passInputGate();
-    return await this._pageTarget.activateAndRun(() =>
-      this._contentChannel.sendTo(this._focusedRootId(), 'page', 'insertText', options));
+  async ['Page.insertText']({text, latency, stroke, at}) {
+    const ticket = await this._passInputGate({stroke, at, latency});
+    return await this._pageTarget.activateAndRun(async (activated, cameForward) => {
+      const root = await this._rootForInput(cameForward);
+      const born = this._keyBirth(this._pageTarget, ticket, latency);
+      return this._contentChannel.sendTo(root, 'page', 'insertText', {text, born});
+    });
   }
 
   async ['Page.handleDialog']({dialogId, accept, promptText}) {

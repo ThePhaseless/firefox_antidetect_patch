@@ -25,7 +25,6 @@ REPO = TOOLS.parent
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import engine  # noqa: E402
-import export_gate  # noqa: E402
 import births  # noqa: E402
 import hook_contract  # noqa: E402
 from failure import fail  # noqa: E402
@@ -266,6 +265,7 @@ def test_the_hook_debt_and_locals_stops_end_with_next(monkeypatch, tmp_path, cap
     text = stop_text(lambda: engine.hook_debt())
     assert "tools/hook-debt.json" in text and assert_next(text) == "hook-debt"
     found = [hook_contract.Violation("C16", "fingerprint/a", "mozilla.txt", "void F() {", "Use(local);", "key", detail="passes a local")]
+    monkeypatch.setattr(engine.hook_contract, "tag_in_source", lambda source, tag: True)
     monkeypatch.setattr(engine.hook_contract, "git_base_reader", lambda source, tag: None)
     monkeypatch.setattr(engine.hook_contract, "locals_violations", lambda root, base: found)
     monkeypatch.setattr(engine.hook_contract, "namespace_violations", lambda root, unqualified=False: [])
@@ -283,18 +283,6 @@ def test_a_missing_origin_main_ends_with_next(tmp_path, monkeypatch):
     assert "origin/main" in text and "Rule: docs/decisions/hook-03" in text and assert_next(text) == "check"
 
 
-def test_the_export_gate_ends_with_next_export(monkeypatch, tmp_path):
-    monkeypatch.delenv("ENGINE_NODE_GATE_TREE", raising=False)
-    text = stop_text(lambda: export_gate.gate(tmp_path, "work", lambda scratch: None, tmp_path))
-    assert "ENGINE_NODE_GATE_TREE" in text and "Rule: docs/decisions/series-01" in text, text
-    assert last_line(text) == "next: python tools/engine.py export --source <source> --head work" and assert_next(text) == "export", text
-    monkeypatch.setenv("ENGINE_NODE_GATE_TREE", str(tmp_path / "tree"))
-    monkeypatch.setenv("ENGINE_NODE", str(tmp_path / "no-node"))
-    monkeypatch.setattr(export_gate.shutil, "which", lambda name: None)
-    text = stop_text(lambda: export_gate.gate(tmp_path, "work", lambda scratch: None, tmp_path))
-    assert "no Node" in text and assert_next(text) == "export", text
-
-
 def test_a_failed_git_command_is_a_failure_with_next(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", ["engine.py", "status", "--source", str(tmp_path / "not-a-repository")])
     monkeypatch.setattr(engine, "upstream", lambda: {"mozilla_tag": "TAG", "source_branch": "work", "exported_from": "0" * 40})
@@ -306,8 +294,7 @@ def test_a_failed_git_command_is_a_failure_with_next(monkeypatch, tmp_path):
 
 # --------------------------------------------------------------------------------------------------- the next commands in the source
 def test_every_command_the_source_names_is_a_subcommand():
-    """Every `command(<name>, ...)` call of engine.py starts with a subcommand the parser knows; so does each literal command line
-    printed by export_gate.py."""
+    """Every `command(<name>, ...)` call of engine.py starts with a subcommand the parser knows."""
     tree = ast.parse((TOOLS / "engine.py").read_text(encoding="utf-8"))
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "command"]
     assert len(calls) > 20
@@ -321,9 +308,6 @@ def test_every_command_the_source_names_is_a_subcommand():
             assert first.value in engine.COMMAND_NAMES, "engine.py:%d names no subcommand: %r" % (call.lineno, first.value)
         else:
             assert isinstance(first, ast.Attribute) and first.attr == "command" or isinstance(first, ast.Name), "engine.py:%d" % call.lineno
-    gate = (TOOLS / "export_gate.py").read_text(encoding="utf-8")
-    for name in re.findall(r"python tools/engine\.py (\S+)", gate):
-        assert name in engine.COMMAND_NAMES, name
 
 
 # --------------------------------------------------------------------------------------------------- port writes UPSTREAM.json

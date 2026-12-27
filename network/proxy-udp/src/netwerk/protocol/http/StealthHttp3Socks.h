@@ -9,11 +9,15 @@
  * HTTP/3 through a SOCKS5 proxy (network/proxy-udp).
  *
  * Firefox lets HTTP/3 go direct or through an HTTP/3 (MASQUE) proxy only. A SOCKS5 proxy whose UDP the session measured coherent
- * carries the UDP of HTTP/3 as well (UDP ASSOCIATE, nsSOCKSUDPIOLayer.cpp), so the places that decide "HTTP/3 or not" for a connection
- * also say yes for a SOCKS5 proxy, and the places that would then resolve or write on the socket by themselves leave it to the layer.
+ * (the road says `udp: whole`: the proxy info has nsIProxyInfo::CARRIES_COHERENT_UDP) carries the UDP of HTTP/3 as well (UDP ASSOCIATE,
+ * nsSOCKSUDPIOLayer.cpp), so the places that decide "HTTP/3 or not" for a connection also say yes for it, and the places that would then
+ * resolve or write on the socket by themselves leave it to the layer. Behind a road with `udp: none` HTTP/3 is not allowed for anyone
+ * (a page and DoH alike), and Mozilla's code goes its way for "HTTP/3 not allowed": the page reads h2, as behind a proxy in a retail
+ * Firefox, with no failed HTTP/3 attempt and no wait for the reserve. The UDP layer's drop stays for WebRTC only.
  *
- * Each function is the truth table of the Mozilla statement it wraps with the SOCKS5 case added: it takes what Mozilla's own
- * expression computed (aMozilla) and the fields that expression reads, and gives the same answer as before with the SOCKS5 term.
+ * StealthRoadCarriesHttp3 is the one predicate, born from the road; every function below reads it. Each is the truth table of the
+ * Mozilla statement it wraps with the SOCKS5 case added: it takes what Mozilla's own expression computed (aMozilla) and the fields that
+ * expression reads, and gives the same answer as before outside a SOCKS5 proxy.
  */
 
 #include "nscore.h"
@@ -26,7 +30,17 @@ namespace mozilla::net {
 class nsHttpConnectionInfo;
 class nsProxyInfo;
 
-// AltSvcCache::UpdateAltServiceMapping: an h3 alt-svc is kept through a direct proxy, an HTTP/3 proxy (aMozilla), or a SOCKS5 proxy. No
+// The road carries HTTP/3: a SOCKS5 proxy only with CARRIES_COHERENT_UDP (the road's `udp: whole`); any other proxy, direct or none: aMozilla.
+bool StealthRoadCarriesHttp3(nsProxyInfo* aPi, bool aMozilla);
+
+// The entry of StealthRoadCarriesHttp3 for a caller that holds the nsIProxyInfo* of its own parameter: it converts it as Mozilla does (do_QueryInterface) and reads the one predicate.
+bool StealthRoadCarriesHttp3Of(nsIProxyInfo* aProxyInfo, bool aMozilla);
+
+// The same truth, for a statement that says "HTTP/3 is blocked by the proxy" (TRRServiceChannel::SetupTransaction): aMozilla is Mozilla's
+// "blocked", the answer is the negation of StealthRoadCarriesHttp3 for the negated Mozilla value.
+bool StealthRoadBlocksHttp3(nsProxyInfo* aPi, bool aMozilla);
+
+// AltSvcCache::UpdateAltServiceMapping: an h3 alt-svc is kept through a direct proxy, an HTTP/3 proxy (aMozilla), or a SOCKS5 proxy that carries it. No
 // proxy info at all is allowed by Mozilla's own expression (aMozilla is true then).
 bool StealthProxyAllowsHttp3(nsProxyInfo* aPi, bool aMozilla);
 
