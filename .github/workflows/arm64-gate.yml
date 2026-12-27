@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: 0BSD (the fork's additions; the jobs and steps copied from firefox-73's gate.yml stay upstream's)
-# The fork's gate: the gate and host-gate jobs of upstream's gate.yml at firefox-73 on three legs, upstream's
+# SPDX-License-Identifier: 0BSD (the fork's additions; the jobs and steps copied from firefox-79's gate.yml stay upstream's)
+# The fork's gate: the gate and host-gate jobs of upstream's gate.yml at firefox-79 on three legs, upstream's
 # published x86 archives of the tag beside the fork's linux-arm64 one, then a leaf diff of linux-arm64
 # against linux-x86_64 (arm64/tools/leaf_diff.py). Dispatch it on its own for the control run (no
 # arm64) or to gate an earlier candidate run.
@@ -18,22 +18,26 @@ on:
         default: ''
       wrapper_ref:
         type: string
-        default: 'v0.63.1'
+        default: 'v79.67.0'
       core_ref:
         type: string
-        default: 'v73.87.0'
+        default: 'v79.93.0'
+      release_tag:
+        description: upstream's published mode, which the steps copied from gate.yml read; never set here (the assets job hands upstream's archives over as artifacts)
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       upstream_tag:
         required: true
-        default: 'firefox-73'
+        default: 'firefox-79'
       arm64_run_id:
         description: an arm64.yml candidate run under 7 days old; empty takes the tag's own arm64 archive, if it has one
         default: ''
       wrapper_ref:
-        default: 'v0.63.1'
+        default: 'v79.67.0'
       core_ref:
-        default: 'v73.87.0'
+        default: 'v79.93.0'
 
 permissions: { contents: read, actions: read }
 
@@ -47,7 +51,16 @@ jobs:
     outputs:
       matrix: ${{ steps.rows.outputs.matrix }}
       arm64: ${{ steps.rows.outputs.arm64 }}
+      core_main: ${{ steps.pins.outputs.core_main }}
     steps:
+      # upstream's plan pins the mains a run reads (scripts/ci/main_pins.py); of the three, the jobs kept here read the core's (the registry of its regression tests).
+      - name: The core's main this run reads, pinned once
+        id: pins
+        run: |
+          set -euo pipefail
+          SHA="$(git ls-remote https://github.com/oss-invisible/core refs/heads/main | cut -f1)"
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: git ls-remote gave no main of oss-invisible/core: '$SHA'"; exit 1; }
+          echo "core_main=$SHA" | tee -a "$GITHUB_OUTPUT"
       - name: Upstream's x86 archives of the tag
         run: |
           gh release download "$TAG" -R oss-invisible/firefox_antidetect_patch \
@@ -247,6 +260,11 @@ jobs:
           ref: ${{ inputs.wrapper_ref }}
           fetch-depth: 1
       - name: Download asset
+        id: download_1
+        timeout-minutes: 5
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
+        if: inputs.release_tag == ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: asset-${{ matrix.leg }}
@@ -254,9 +272,38 @@ jobs:
           # another run's artifacts need the token; this run's do not
           run-id: ${{ matrix.run_id }}
           github-token: ${{ matrix.run_id != github.run_id && github.token || '' }}
+      - name: Download asset (second attempt)
+        timeout-minutes: 5
+        if: inputs.release_tag == '' && steps.download_1.outcome == 'failure'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: asset-${{ matrix.leg }}
+          path: art
+          run-id: ${{ matrix.run_id }}
+          github-token: ${{ matrix.run_id != github.run_id && github.token || '' }}
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with: { python-version: '3.11' }
+      # THE PUBLISHED MODE (release_tag set): the archive of this leg and the seal come from the release, by API URL (scripts/ci/published_gate.py fetch is red unless the bytes
+      # of the archive are the digest GitHub gives the asset and the sha256 the seal names), in place of the artifact of a build.
+      - name: The CI code of the published proof (the pushed commit - published_gate.py)
+        if: inputs.release_tag != ''
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: engine-published
+          fetch-depth: 1
+          sparse-checkout: /platform/ci/src/scripts/ci/published_gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: The release's archive of this leg and its seal, by API URL (the digest of the asset, the seal and the bytes agree)
+        if: inputs.release_tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: python engine-published/platform/ci/src/scripts/ci/published_gate.py fetch --repo "$GITHUB_REPOSITORY" --release-tag "$RELEASE_TAG" --leg ${{ matrix.leg }} --dir art
       # The GeoIP database is made by the wrapper (scripts/ci_lab_geoip.py: the same bytes every run, the sha256 in its ci/geoip.json), never a site: without STEALTHFOX_GEOIP_MMDB the core asks GitHub
       # which database is the latest on every call, from the python of the test (run 43211837926: a resolver trap counted github.com and
       # api.github.com as the browser's). The variable reaches every later step of the job, `sudo -E` carries it to a root leg, and the judge
@@ -271,6 +318,10 @@ jobs:
         shell: bash
         run: python scripts/ci_lab_security_state.py set --pin ci/security-state.pin.json
       - name: The wheelhouse of the run's py-deps-gate job
+        id: download_2
+        timeout-minutes: 5
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
         # THE PYTHON PACKAGES, from the run's wheelhouse and nothing else (ci-03, job py-deps-gate): the Playwright driver (no bundled browser: we override
         # executable_path) at the version the wrapper's pin names, the lab's PKI (cryptography), and every dependency of the wrapper and of the core, each with the
         # sha256 the lock holds. The Playwright pin is ONE source (scripts/playwright_pin.txt, which the lock follows: the wrapper's test holds them together); the
@@ -280,11 +331,30 @@ jobs:
         with:
           name: py-deps-gate-${{ matrix.leg == 'linux-arm64' && 'arm64-linux' || (matrix.kind == 'win' && 'windows' || 'linux') }}
           path: ${{ runner.temp }}/py-deps
+      - name: The wheelhouse of the run's py-deps-gate job (second attempt)
+        timeout-minutes: 5
+        if: success() && steps.download_2.outcome == 'failure'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: py-deps-gate-${{ matrix.leg == 'linux-arm64' && 'arm64-linux' || (matrix.kind == 'win' && 'windows' || 'linux') }}
+          path: ${{ runner.temp }}/py-deps
       - name: The Python packages, from the wheelhouse alone (no index)
+        id: gate_python
         shell: bash
         run: python -m pip install --quiet --no-index --find-links "$RUNNER_TEMP/py-deps" --require-hashes -r "$RUNNER_TEMP/py-deps/lock.txt"
       - name: The Linux packages (the run's linux-deps-gate job, no mirror)
+        id: download_3
+        timeout-minutes: 5
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
         if: matrix.kind == 'linux' && matrix.leg != 'linux-arm64'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ needs.linux-deps-gate.outputs.artifact }}
+          path: /tmp/linux-deps
+      - name: The Linux packages (the run's linux-deps-gate job, no mirror) (second attempt)
+        timeout-minutes: 5
+        if: matrix.kind == 'linux' && matrix.leg != 'linux-arm64' && steps.download_3.outcome == 'failure'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ${{ needs.linux-deps-gate.outputs.artifact }}
@@ -341,6 +411,9 @@ jobs:
           sparse-checkout: /platform/ci/src/scripts/ci/binary_series.py
           sparse-checkout-cone-mode: false
       - name: The series commit the build recorded
+        id: download_4
+        timeout-minutes: 5
+        if: inputs.release_tag == ''
         # continue-on-error: an optional download (a build from before the artifact existed has none; the next step falls back to the head_sha of its run)
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -349,17 +422,35 @@ jobs:
           path: source-commit
           run-id: ${{ matrix.run_id }}
           github-token: ${{ matrix.run_id != github.run_id && github.token || '' }}
+      - name: The series commit the build recorded (second attempt)
+        # continue-on-error: an optional download (a build from before the artifact existed has none; the next step falls back to the head_sha of its run).
+        continue-on-error: true
+        timeout-minutes: 5
+        if: inputs.release_tag == '' && steps.download_4.outcome == 'failure'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: source-commit
+          path: source-commit
+          run-id: ${{ matrix.run_id }}
+          github-token: ${{ matrix.run_id != github.run_id && github.token || '' }}
       - name: The series commit of the binary (this run's own is proved equal to the pushed commit)
         id: binary
+        if: inputs.release_tag == ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_RUN_ID: ${{ matrix.run_id }}
         run: python engine-ci/platform/ci/src/scripts/ci/binary_series.py run --repo "$GITHUB_REPOSITORY" --run-id "$BUILD_RUN_ID" --source-commit-dir source-commit --own-run-id "$GITHUB_RUN_ID" --own-sha "$GITHUB_SHA" --github-output "$GITHUB_OUTPUT"
+      # The published mode: the series commit of the binary is the seal's, the seal fetched above (and proved to be the release's).
+      - name: The series commit of the binary (the seal of the release)
+        id: sealed
+        if: inputs.release_tag != ''
+        shell: bash
+        run: python engine-ci/platform/ci/src/scripts/ci/binary_series.py seal --dir art --github-output "$GITHUB_OUTPUT"
       # THE SECURITY STATE THE CORE DECLARES COMES FROM ITS FILES AND FROM NOWHERE ELSE, ON THIS BINARY. A retail Firefox syncs three collections of
       # the Remote Settings bucket security-state (the intermediate certificates, the CRLite filters and OneCRL) into <profile>/security_state/. The
-      # engine is a full Firefox, but RemoteSecuritySettings.init() creates none of the three clients (the hook asks ownsSync()), so it never syncs
-      # them: the core fetches the data once, and the engine, launched headless and offline on a work profile with
+      # engine is a full Firefox, but RemoteSecuritySettings.init() creates none of the three clients (the hook asks ownsSync()), so while the data the core made are less than
+      # seven days old Remote Settings does not sync them: the core fetches the data once, and the engine, launched headless and offline on a work profile with
       # zoom.stealth.securitystate.generate and the three file prefs, writes them into cert_storage, writes securitystate-result.json and quits; a normal
       # launch imports nothing and finds the copied folder. Two tests, both on this binary, both written in the series (stillborn/security-state), so the
       # series is checked out at the commit the binary was built from. The first is `firefox -xpcshell` (the package has the shell, not the xpcshell harness), driven by a
@@ -372,10 +463,20 @@ jobs:
       # of the process redirected: exit 0 and ok, the engine's version and BuildID, the hashes, the bytes of security_state/, no window, nothing printed,
       # no connection, no file outside the profile, and 66 deltas (the real list size) with the quit after the end.
       - name: Checkout the series at the binary's commit (the tests of the declared security state live in it)
+        if: inputs.release_tag == ''
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           repository: ${{ github.repository }}
           ref: ${{ steps.binary.outputs.series_commit }}
+          path: engine-series
+          sparse-checkout: stillborn/security-state/src/security/manager/ssl/stealth/test
+          fetch-depth: 1
+      - name: Checkout the series at the binary's commit (published mode, the series commit of the seal)
+        if: inputs.release_tag != ''
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ steps.sealed.outputs.series_commit }}
           path: engine-series
           sparse-checkout: stillborn/security-state/src/security/manager/ssl/stealth/test
           fetch-depth: 1
@@ -389,11 +490,23 @@ jobs:
       - name: THE DECLARED SECURITY STATE - keep the junit (the part of this leg)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_1
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
         with:
           name: junitpart-py-security-state-${{ matrix.leg }}
           path: junit-py
           if-no-files-found: ignore
           retention-days: 14
+      - name: THE DECLARED SECURITY STATE - keep the junit (the part of this leg) (second attempt)
+        if: always() && steps.upload_1.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junitpart-py-security-state-${{ matrix.leg }}
+          path: junit-py
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
       - name: THE DECLARED SECURITY STATE - the launch of the full engine, as the core makes it
         shell: bash
         run: |
@@ -405,11 +518,10 @@ jobs:
       # py-deps-gate built from that commit of git: no index, no wrapper pin involved), the assertion that it is the core under test (refs.json of the
       # wheelhouse names the commit it was built from and its sha256, and the installed files are that wheel's), and the seal of the binary; the guards
       # below reuse them. The reasons for each switch are written at the guards.
-      - name: The core under test (core_ref, from the wheelhouse), the wrapper, and the seal of the binary
+      - name: The core under test (core_ref, from the wheelhouse) and the wrapper
         shell: bash
         env:
           CORE_REF: ${{ inputs.core_ref }}
-          SEAL_TAG: ${{ inputs.upstream_tag }}
         run: |
           export INVISIBLE_CORE_AUTOFIX=off INVISIBLE_CORE_PIN=allow
           # The wheels of the run's wheelhouse, by name, offline and without a dependency of their own (the lock's packages went in above): the core built from
@@ -458,9 +570,21 @@ jobs:
           if refs["wrapper"]["commit"] != head:
               sys.exit("THE WRAPPER UNDER TEST IS NOT THIS CHECKOUT: the wheelhouse's wrapper was built from %s, this job checked out %s" % (refs["wrapper"]["commit"], head))
           PY
+      # THE SEAL OF THE BINARY (a candidate's), made by the core under test just installed; the published mode takes the release's own seal.json instead.
+      - name: The seal of the binary
+        if: inputs.release_tag == ''
+        shell: bash
+        env:
+          SEAL_TAG: ${{ inputs.upstream_tag }}
+        run: |
+          export INVISIBLE_CORE_AUTOFIX=off INVISIBLE_CORE_PIN=allow
           python -m invisible_core seal --binary "$FF_EXE" \
             --tag "$SEAL_TAG" \
             -o gate.seal.json
+      - name: The seal of the binary (the seal of the release, as it is)
+        if: inputs.release_tag != ''
+        shell: bash
+        run: cp art/seal.json gate.seal.json
       # THE PROTOCOL MIRROR OF THE CORE UNDER TEST AGREES WITH THE Protocol.js OF THIS BINARY, BEFORE THAT CORE IS PUBLISHED. The mirror
       # (invisible_core/juggler/protocol.py) is generated from the Protocol.js inside the shipped engine and nothing else holds it to it: the
       # wrapper's e2e checks it (`_gen_protocol --check`) only with the core from the index, i.e. after the core is out (core 63.66.0 went out
@@ -613,10 +737,21 @@ jobs:
             python scripts/ci_host_gate.py dump "$FF_EXE" --leg ${{ matrix.leg }} --out host-dump
       - name: HOST GATE - keep this leg's dump
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_2
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
         with:
           name: host-dump-${{ matrix.leg }}
           path: host-dump
           retention-days: 14
+      - name: HOST GATE - keep this leg's dump (second attempt)
+        if: success() && steps.upload_2.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: host-dump-${{ matrix.leg }}
+          path: host-dump
+          retention-days: 14
+          overwrite: true
       # THE CORE'S REGRESSION TESTS (ci-14), on this leg. The core's registry (ci/regressions.json of the core's MAIN) lists the tests that closed a defect, and no round of
       # the candidate ran them: the core's own CI runs the core, not the candidate's pairing. The ids are read from that registry (never written here), for this system, and
       # run with pytest against the core at the commit of the wheel this job installed (refs.json of the wheelhouse: the core under test, asserted above to be core_ref's).
@@ -625,6 +760,10 @@ jobs:
       # so, on a clone with the whole history of the core (blobs on demand); a fix that is not in the core's history, or an ancestry git cannot read, stops the step. A row whose
       # fix is in another repository (the test lives in the core's registry, its fix may be elsewhere) is due here when its test file exists in the core under test: whether it is
       # due is then the checker's to say, and a row it calls due that did not run has no result and is red there. The rows that are not due are printed by name, and not run.
+      # A ROW THAT THE CORE UNDER TEST RENAMED runs under its new name, as the verdict judges it (`candidate --renames <main's>=<the core under test's>`, hook-tests-judge.yml):
+      # its heir is the row of the registry of the core under test (ci/regressions.json at that commit) whose `replaced.old` is the row's test, by the checker's own rule
+      # (`_valid_heir` of scripts/ci_regressions.py of the core's main this run pinned, imported and never written here), and the step prints "<old>: replaced by <new> in the
+      # core under test". A row that the core under test has neither under its name nor as a valid `replaced.old` runs under its own name: pytest finds no such test, and it is red.
       # No index: pytest is the core's own test environment's (the venv of the step before: the lock scripts/ci/locks/core-checks.txt, never the gate's lock), the core is fetched by git. The run starts in a folder that has the core at core/ and nothing else (not the wrapper's
       # checkout: its conftest is not the core's), with the core's own pytest settings but this folder as the rootdir, so every node id and every junit classname carries the
       # prefix core/ (core.tests.test_x): a wrapper test with the same path can never stand for a core id. The verdict reads this junit with
@@ -632,12 +771,27 @@ jobs:
       # THE CORE'S TEST ENVIRONMENT: a venv of its own with the lock of the core's checks (scripts/ci/locks/core-checks.txt, wheelhouse of the run's py-deps-gate-core job) and the wheel
       # of the core, by name, offline: the core's tests import what the core's dev set holds (PyYAML), which the gate's lock does not. The core in it must be the core under test: the
       # wheel of this wheelhouse is built from core_ref like the gate's, and refs.json of both must name the same commit and the same sha256.
+      # A red check before these steps does not hide the core's rows: they run whenever the gate's Python packages were installed (the wheelhouse, whose refs.json names the core under test, is there). The job stays red
+      # from the step that failed.
       - name: THE CORE'S TEST ENVIRONMENT - the wheelhouse of the run's py-deps-gate-core job
+        if: ${{ !cancelled() && steps.gate_python.outcome == 'success' }}
+        id: download_5
+        timeout-minutes: 5
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: py-deps-gate-core-${{ matrix.leg == 'linux-arm64' && 'arm64-linux' || (matrix.kind == 'win' && 'windows' || 'linux') }}
+          path: ${{ runner.temp }}/py-deps-core
+      - name: THE CORE'S TEST ENVIRONMENT - the wheelhouse of the run's py-deps-gate-core job (second attempt)
+        timeout-minutes: 5
+        if: ${{ !cancelled() && steps.gate_python.outcome == 'success' && steps.download_5.outcome == 'failure' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: py-deps-gate-core-${{ matrix.leg == 'linux-arm64' && 'arm64-linux' || (matrix.kind == 'win' && 'windows' || 'linux') }}
           path: ${{ runner.temp }}/py-deps-core
       - name: THE CORE'S TEST ENVIRONMENT - the venv of the core's tests, from the wheelhouse alone (no index)
+        if: ${{ !cancelled() && steps.gate_python.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -658,10 +812,12 @@ jobs:
           print("the core's tests run in %s, the core is %s" % (sys.prefix, core["commit"]))
           PY
       - name: THE CORE'S REGRESSION TESTS - the rows of the core's registry for this system that are due, against the core under test
+        if: ${{ !cancelled() && steps.gate_python.outcome == 'success' }}
         shell: bash
         env:
           LEG_OS: ${{ matrix.kind == 'linux' && 'linux' || 'windows' }}
           LEG: ${{ matrix.leg }}
+          CORE_MAIN: ${{ needs.assets.outputs.core_main }}
         run: |
           set -euo pipefail
           export INVISIBLE_CORE_AUTOFIX=off INVISIBLE_CORE_PIN=allow
@@ -680,17 +836,40 @@ jobs:
             sleep 10
           done
           git -C "$home/core" checkout -q "$commit"
-          git -C "$home/core" show origin/main:ci/regressions.json > "$home/regressions.json"
-          python - "$home/regressions.json" "$home/core" "$commit" > "$home/ids.txt" <<'PY'
+          # The registry of the core's main this run pinned. The clone holds the whole history of the core (a fetch one commit deep would cut the ancestry the rows are asked about
+          # below), and the pinned commit is in it: main only moves forward.
+          git -C "$home/core" cat-file -e "$CORE_MAIN^{commit}"
+          git -C "$home/core" show "$CORE_MAIN:ci/regressions.json" > "$home/regressions.json"
+          # The registry of the core under test, whose `replaced` rows name the new names of the rows of main it renamed, and the checker of the same main, whose rule
+          # follows them (a folder of its own, beside the run's folder: the run's folder has the core at core/ and nothing else).
+          git -C "$home/core" show "$commit:ci/regressions.json" > "$home/regressions-under-test.json"
+          judge="$RUNNER_TEMP/regressions-core-judge"
+          rm -rf "$judge"
+          mkdir -p "$judge"
+          for f in ci_regressions.py ci_skips.py; do git -C "$home/core" show "$CORE_MAIN:scripts/$f" > "$judge/$f"; done
+          python - "$home/regressions.json" "$home/core" "$commit" "$home/regressions-under-test.json" "$judge" > "$home/ids.txt" <<'PY'
           import json, os, re, subprocess, sys
-          registry, core, commit = sys.argv[1:4]
+          registry, core, commit, under_test, judge = sys.argv[1:6]
           rows = json.load(open(registry, encoding="utf-8"))
+          sys.path.insert(0, judge)
+          import ci_regressions  # the checker of the core's main: the heir of a renamed row is the one the verdict judges
+          if not hasattr(ci_regressions, "_valid_heir"):
+              sys.exit("the checker of the core's main has no _valid_heir: a row that the core under test renamed cannot be followed as the verdict follows it")
+          renamed, problems = ci_regressions.load_registry(under_test, "the registry of the core under test %s" % commit)
+          if renamed is None:
+              sys.exit("the registry of the core under test cannot be read, so its renames cannot be followed: %s" % "; ".join(problems))
           def git(*args):
               return subprocess.run(["git", "-C", core, *args], capture_output=True, text=True)
           for row in rows:
               if os.environ["LEG_OS"] not in (row.get("os") or ["linux", "windows"]):
                   continue
               test = row["test"]
+              heir, refused = ci_regressions._valid_heir(row, renamed)
+              if heir is not None:
+                  print("%s: replaced by %s in the core under test" % (test, heir["test"]), file=sys.stderr)
+                  test = heir["test"]
+              elif refused is not None:
+                  print("%s: runs under its own name: %s" % (test, refused), file=sys.stderr)
               if "::" not in test or test.startswith(("tree:", "gtest:", "xpcshell:")):
                   sys.exit("the core's registry has a row that is not a pytest id of the core: %s" % test)
               fix = re.fullmatch(r"([\w.-]+/[\w.-]+)@([0-9a-f]{40})", row.get("fix", ""))
@@ -722,11 +901,23 @@ jobs:
       - name: THE CORE'S REGRESSION TESTS - keep the junit (the part of this leg)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_3
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
         with:
           name: junitpart-regressions-core-${{ matrix.leg }}
           path: ${{ runner.temp }}/regressions-core/junit
           if-no-files-found: ignore
           retention-days: 14
+      - name: THE CORE'S REGRESSION TESTS - keep the junit (the part of this leg) (second attempt)
+        if: always() && steps.upload_3.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junitpart-regressions-core-${{ matrix.leg }}
+          path: ${{ runner.temp }}/regressions-core/junit
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
       # THE CORE'S OWN BROWSER TESTS, ON THE CANDIDATE BINARY (the core's `-m e2e`). The core's CI runs its e2e against the engine its seal names (the one already published), never
       # against the binary of a candidate: a change of the engine that breaks what the core's e2e assert (the engine's tree ends with its client, no crash reporter, no Run key at sign-in) was
       # seen by nobody before the release. Here the core is the commit of the wheel this job installed (refs.json, asserted above to be core_ref's) and the binary is the one this
@@ -767,30 +958,54 @@ jobs:
           if [ "${#files[@]}" = 0 ]; then echo "::error::no test file of the core under test is given the binary (INVPW_BINARY_PATH)"; exit 1; fi
           echo "the core's test files that are given the binary: ${files[*]}"
           export PYTHONPATH="$home/core/src" INVPW_BINARY_PATH="$ff" STEALTHFOX_E2E_BINARY="$ff" INVISIBLE_SEAL_FILE="$seal"
-          PREFIX=""; [ "$RUNNER_OS" = Linux ] && PREFIX="xvfb-run -a"
+          PREFIX=(); [ "$RUNNER_OS" = Linux ] && PREFIX=(xvfb-run -a -s "-screen 0 1280x1024x24 -noreset")
           opts=(-m e2e -o addopts= -o junit_family=xunit2 -p no:cacheprovider -p no:rerunfailures)
           python -m pytest "${opts[@]}" --collect-only -q "${files[@]}" > "$home/collected.txt"
           cat "$home/collected.txt"
           n="$(python -c 'import sys; ids = [l.rstrip("\r\n") for l in open(sys.argv[1], encoding="utf-8", errors="replace") if l.startswith("tests/") and "::" in l]; open(sys.argv[2], "w", encoding="utf-8", newline="\n").write("".join(i + "\n" for i in ids)); print(len(ids))' "$home/collected.txt" "$home/junit/$LEG.collected")"
           echo "the core's e2e tests collected: $n"
           if [ "$n" -lt 1 ]; then echo "::error::the selection collected no e2e test of the core"; exit 1; fi
-          $PREFIX python -m pytest "${opts[@]}" -v -rs --junitxml="$home/junit/$LEG.xml" "${files[@]}"
+          "${PREFIX[@]}" python -m pytest "${opts[@]}" -v -rs --junitxml="$home/junit/$LEG.xml" "${files[@]}"
       - name: THE CORE'S E2E TESTS - keep the junit and the collection (the part of this leg)
         if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_4
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
+        with:
+          name: junitpart-core-e2e-${{ matrix.leg }}
+          path: ${{ runner.temp }}/core-e2e/junit
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: THE CORE'S E2E TESTS - keep the junit and the collection (the part of this leg) (second attempt)
+        if: always() && steps.upload_4.outcome == 'failure'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: junitpart-core-e2e-${{ matrix.leg }}
           path: ${{ runner.temp }}/core-e2e/junit
           if-no-files-found: ignore
           retention-days: 14
+          overwrite: true
       - name: Upload the crash dumps of python.exe
         if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_5
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
+        with:
+          name: crash-dumps-gate-${{ matrix.leg }}
+          path: ${{ runner.temp }}/crash-dumps
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload the crash dumps of python.exe (second attempt)
+        if: always() && steps.upload_5.outcome == 'failure'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: crash-dumps-gate-${{ matrix.leg }}
           path: ${{ runner.temp }}/crash-dumps
           if-no-files-found: ignore
           retention-days: 14
+          overwrite: true
 
   # HOST GATE, the comparison. What a page reads is a function of the declared
   # identity and of Firefox's code: the same seed gives the same bytes on every
@@ -812,6 +1027,18 @@ jobs:
           ref: ${{ inputs.wrapper_ref }}
           fetch-depth: 1
       - name: Every leg's dump
+        id: download_14
+        timeout-minutes: 5
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: host-dump-*
+          merge-multiple: true
+          path: host-dump
+      - name: Every leg's dump (second attempt)
+        timeout-minutes: 5
+        if: success() && steps.download_14.outcome == 'failure'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: host-dump-*
@@ -832,17 +1059,17 @@ jobs:
           text = path.read_bytes().decode("utf-8")
           old = json.loads(text)
           webgl = ["control.webgl1", "control.webgl2"]
-          was, now = ["linux-x86_64", "linux-x86_64-debian12"], ["linux-x86_64", "linux-x86_64-debian12", "linux-arm64"]
+          was, now = ["linux-x86_64"], ["linux-x86_64", "linux-arm64"]
           hits = [i for i, e in enumerate(old.get("known_defects", [])) if e.get("keys") == webgl]
           if len(hits) != 1:
               sys.exit("exceptions.json: %d known_defects entries with keys %s, expected one" % (len(hits), webgl))
           legs = old["known_defects"][hits[0]].get("legs")
           if legs != was:
               sys.exit("exceptions.json: the WebGL entry's legs are %r, expected %r" % (legs, was))
-          literal = '"legs": ["linux-x86_64", "linux-x86_64-debian12"]'
+          literal = '"legs": ["linux-x86_64"]'
           if text.count(literal) != 1:
               sys.exit("exceptions.json: %r occurs %d times, expected once" % (literal, text.count(literal)))
-          edited = text.replace(literal, '"legs": ["linux-x86_64", "linux-x86_64-debian12", "linux-arm64"]')
+          edited = text.replace(literal, '"legs": ["linux-x86_64", "linux-arm64"]')
           expect = json.loads(text)
           expect["known_defects"][hits[0]]["legs"] = now
           if json.loads(edited) != expect:
@@ -857,6 +1084,11 @@ jobs:
           git diff > exceptions.diff
           { echo '### exceptions.diff'; echo '```diff'; cat exceptions.diff; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: HOST GATE - the same on every host, retail's where the identity does not decide
+        env:
+          # Every leg of the `gate` matrix: a leg that left no dump is red, not absent from the comparison (scripts/ci/test_gate_legs.py holds the two lists
+          # equal). A variable and not an argument, so that a wrapper_ref whose script is older than this still runs.
+          # The rows of the assets job: upstream's two legs, and linux-arm64 when there is an arm64 archive.
+          HOST_GATE_LEGS: ${{ needs.assets.outputs.arm64 == 'true' && 'linux-x86_64 win-x86_64 linux-arm64' || 'linux-x86_64 win-x86_64' }}
         shell: bash
         run: |
           set -o pipefail
@@ -867,11 +1099,23 @@ jobs:
       - name: HOST GATE - keep the junit
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_1
+        # continue-on-error: the second attempt right below carries the error (a first attempt that fails alone does not fail the job).
+        continue-on-error: true
         with:
           name: result-host-gate
           path: gate-junit
           if-no-files-found: ignore
           retention-days: 14
+      - name: HOST GATE - keep the junit (second attempt)
+        if: always() && steps.upload_1.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: result-host-gate
+          path: gate-junit
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
       - name: Keep the host gate's report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
