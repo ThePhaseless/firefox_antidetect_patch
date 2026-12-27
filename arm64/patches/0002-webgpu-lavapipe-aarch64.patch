@@ -26,11 +26,11 @@ index 728fa98356..0c0ae2ebf2 100644
  #endif  // defined(MOZ_WIDGET_ANDROID)
    RefPtr<GLContextEGL> gl = WithUseGles(preferGles);
  #if !defined(MOZ_WIDGET_ANDROID)
-diff --git a/scripts/ci/lavapipe/0010-gallivm-aarch64-fixed-profile.patch b/scripts/ci/lavapipe/0010-gallivm-aarch64-fixed-profile.patch
+diff --git a/scripts/ci/lavapipe/0011-gallivm-aarch64-fixed-profile.patch b/scripts/ci/lavapipe/0011-gallivm-aarch64-fixed-profile.patch
 new file mode 100644
 index 0000000000..e4f280dfaa
 --- /dev/null
-+++ b/scripts/ci/lavapipe/0010-gallivm-aarch64-fixed-profile.patch
++++ b/scripts/ci/lavapipe/0011-gallivm-aarch64-fixed-profile.patch
 @@ -0,0 +1,124 @@
 +diff --git a/src/gallium/auxiliary/gallivm/lp_bld_arit.c b/src/gallium/auxiliary/gallivm/lp_bld_arit.c
 +index 357204e..fb4af59 100644
@@ -157,10 +157,10 @@ index 0000000000..e4f280dfaa
 +    StringRef MCPU = llvm::sys::getHostCPUName();
 + #endif
 diff --git a/scripts/ci/lavapipe_build.py b/scripts/ci/lavapipe_build.py
-index 010a4894bf..936a878bc0 100644
+index 6334e84fdb..951451f755 100644
 --- a/scripts/ci/lavapipe_build.py
 +++ b/scripts/ci/lavapipe_build.py
-@@ -54,6 +54,7 @@ import hashlib
+@@ -56,6 +56,7 @@ import hashlib
  import io
  import json
  import os
@@ -168,7 +168,7 @@ index 010a4894bf..936a878bc0 100644
  import re
  import shutil
  import subprocess
-@@ -84,6 +85,9 @@ PROOF = PATCHES / "proof"
+@@ -86,6 +87,9 @@ PROOF = PATCHES / "proof"
  VERSIONS = PATCHES / "VERSIONS.json"
  # What the build tools resolve to, exactly: every file's sha256 (scripts/ci/py_deps.py lock lavapipe, from VERSIONS.json "pip").
  PIP_LOCK = HERE / "locks" / "lavapipe.txt"
@@ -178,7 +178,7 @@ index 010a4894bf..936a878bc0 100644
  LIB = "libvulkan_lvp.so"
  SONAME = "libvulkan.so.1"
  EXPORTS = ("vkGetInstanceProcAddr", "vk_icdGetInstanceProcAddr")
-@@ -93,12 +97,14 @@ GL_LIBS = ("libEGL.so.1", "libGLESv2.so.2")
+@@ -95,12 +99,14 @@ GL_LIBS = ("libEGL.so.1", "libGLESv2.so.2")
  GL_PROOF = PROOF / "gl_proof.c"
  # What the library may link against: the C runtime, nothing of the host's.
  NEEDED_OK = {"libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "librt.so.1",
@@ -195,7 +195,7 @@ index 010a4894bf..936a878bc0 100644
      "-DLLVM_ENABLE_PROJECTS=", "-DLLVM_ENABLE_RUNTIMES=", "-DBUILD_SHARED_LIBS=OFF",
      "-DLLVM_BUILD_LLVM_DYLIB=OFF", "-DLLVM_LINK_LLVM_DYLIB=OFF", "-DLLVM_ENABLE_PIC=ON",
      "-DLLVM_INCLUDE_TESTS=OFF", "-DLLVM_INCLUDE_EXAMPLES=OFF", "-DLLVM_INCLUDE_BENCHMARKS=OFF",
-@@ -228,13 +234,14 @@ def floor_problems(symbols: str) -> list:
+@@ -230,13 +236,14 @@ def floor_problems(symbols: str) -> list:
      undefined symbols only."""
      found = []
      above = {}
@@ -211,7 +211,7 @@ index 010a4894bf..936a878bc0 100644
              number = version[len(prefix) + 1:]
              if (version.startswith(prefix + "_") and re.fullmatch(r"[0-9]+(\.[0-9]+)*", number)
                      and version_tuple(number) > floor):
-@@ -242,7 +249,7 @@ def floor_problems(symbols: str) -> list:
+@@ -244,7 +251,7 @@ def floor_problems(symbols: str) -> list:
      for version in sorted(above):
          prefix = version.partition("_")[0]
          found.append("needs %s (%s), above Firefox's floor %s"
@@ -220,7 +220,7 @@ index 010a4894bf..936a878bc0 100644
      return found
  
  
-@@ -391,7 +398,7 @@ def build(out: Path, clang: Path, sysroot: Path, jobs: int, run=subprocess.run,
+@@ -393,7 +400,7 @@ def build(out: Path, clang: Path, sysroot: Path, jobs: int, run=subprocess.run,
      env = dict(os.environ, SOURCE_DATE_EPOCH="1767225600")
      # Nothing of the runner's: pkg-config sees the sysroot only.
      env["PKG_CONFIG_LIBDIR"] = ":".join(str(sysroot / d) for d in (
@@ -229,7 +229,7 @@ index 010a4894bf..936a878bc0 100644
      env["PKG_CONFIG_SYSROOT_DIR"] = str(sysroot)
      for var in [v for v in env if v.startswith(("LP_", "GALLIUM_", "GALLIVM_", "MESA_", "VK_"))]:
          env.pop(var)
-@@ -436,6 +443,10 @@ def build(out: Path, clang: Path, sysroot: Path, jobs: int, run=subprocess.run,
+@@ -438,6 +445,10 @@ def build(out: Path, clang: Path, sysroot: Path, jobs: int, run=subprocess.run,
              run(["git", "apply", str(patch)], check=True, cwd=mesa)
          native = tmp / "native.ini"
          flags = ["--sysroot=%s" % sysroot, "-ffile-prefix-map=%s=." % tmp]
@@ -240,7 +240,7 @@ index 010a4894bf..936a878bc0 100644
          native.write_text("\n".join([
              "[binaries]",
              "c = %s" % meson_list([cc] + flags),
-@@ -492,7 +503,7 @@ def build(out: Path, clang: Path, sysroot: Path, jobs: int, run=subprocess.run,
+@@ -494,7 +505,7 @@ def build(out: Path, clang: Path, sysroot: Path, jobs: int, run=subprocess.run,
  def main(argv=None) -> int:
      ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
      ap.add_argument("--clang", type=Path, default=Path.home() / ".mozbuild" / "clang")
@@ -250,11 +250,11 @@ index 010a4894bf..936a878bc0 100644
      ap.add_argument("--pip-house", type=Path, help="the wheelhouse of scripts/ci/locks/lavapipe.txt (py-deps.yml)")
      ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
 diff --git a/scripts/ci/package_linux.sh b/scripts/ci/package_linux.sh
-index 285b0db188..31e6ea8614 100644
+index 514de59073..f015f0cf1f 100644
 --- a/scripts/ci/package_linux.sh
 +++ b/scripts/ci/package_linux.sh
-@@ -19,8 +19,8 @@ N=$(find "$STAGING" -type l | wc -l)
- [ "$N" -eq 0 ] || { echo "ERROR: $N symlinks remain after cp -aL"; exit 1; }
+@@ -22,8 +22,8 @@ N=$(find "$STAGING" -type l | wc -l)
+ cp media/ffvpx/LICENSE.ffvpx.txt "$STAGING/LICENSE.ffvpx.txt"
  # WebGPU's Vulkan driver (scripts/ci/lavapipe_build.py), next to libxul where
  # the engine looks for it. Required: without it WebGPU answers null, never with a
 -# host driver.
@@ -265,10 +265,10 @@ index 285b0db188..31e6ea8614 100644
    mkdir -p "$STAGING/lavapipe"
    cp -a obj-rel/dist/bin/lavapipe/libvulkan_lvp.so obj-rel/dist/bin/lavapipe/VERSION.json "$STAGING/lavapipe/"
 diff --git a/scripts/ci/test_ci.py b/scripts/ci/test_ci.py
-index ded99f17dd..db028f3728 100644
+index 7ca34cd524..103212eae7 100644
 --- a/scripts/ci/test_ci.py
 +++ b/scripts/ci/test_ci.py
-@@ -575,6 +575,7 @@ def main() -> int:
+@@ -595,6 +595,7 @@ def main() -> int:
                        and len(pins["mesa"]["sha256"]) == 64 and len(pins["llvm"]["commit"]) == 40
                        and len(sorted((HERE / "lavapipe").glob("*.patch"))) >= 4))
          import lavapipe_build
