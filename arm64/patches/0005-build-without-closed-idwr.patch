@@ -11,3 +11,31 @@ index 31322425c1..55c3763d98 100644
  TEST_DIRS += ["tests/gtest"]
  
  if CONFIG["FUZZING_INTERFACES"]:
+diff --git a/modules/libpref/Preferences.cpp b/modules/libpref/Preferences.cpp
+index 17f989b59c..e2ee91daa8 100644
+--- a/modules/libpref/Preferences.cpp
++++ b/modules/libpref/Preferences.cpp
+@@ -119,7 +119,6 @@
+ #  include "ChannelPrefsUtil.h"
+ #endif
+ 
+-#include "StealthLibraries.h"  // STEALTH-HOOK(fingerprint/fonts/idwr)
+ #include "StealthPrefSanitize.h"  // STEALTH-HOOK(platform/prefs)
+ 
+ using namespace mozilla;
+@@ -4663,7 +4662,6 @@ already_AddRefed<Preferences> Preferences::GetInstanceForService() {
+       Preferences::SetPreference(gChangedDomPrefs->ElementAt(i));
+     }
+     gChangedDomPrefs = nullptr;
+-    mozilla::StealthBindMath();  // STEALTH-HOOK(fingerprint/fonts/idwr)
+   } else {
+     // Check if there is a deployment configuration file. If so, set up the
+     // pref config machinery, which will actually read the file.
+@@ -5031,7 +5029,6 @@ void Preferences::InitializeUserPrefs() {
+ 
+   // Don't set mCurrentFile until we're done so that dirty flags work properly.
+   sPImpl->mCurrentFile = std::move(prefsFile);
+-  mozilla::StealthBindMath();  // STEALTH-HOOK(fingerprint/fonts/idwr)
+ }
+ 
+ /* static */

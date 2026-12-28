@@ -14,7 +14,7 @@ Upstream's patch series stays byte-identical. The fork's changes are an overlay 
 | `0002-webgpu-lavapipe-aarch64.patch` | Builds two Mesa drivers natively for aarch64: lavapipe for WebGPU and the llvmpipe that WebGL renders on (`llvmpipe/` in the archive). Both use a fixed CPU profile (`generic`, ARMv8.0 baseline), so no host CPU feature reaches LLVM. On top of that the patch reproduces two of x86's results. A multiply and an add are never fused, in the shader JIT or in Mesa's own C, because upstream's x86-64 profile has no FMA. Float `min` and `max` flush a subnormal operand to a signed zero, as x86's `minps` and `maxps` do under DAZ. One hunk in `gfx/gl/GLContextProviderEGL.cpp` asks WebGL's llvmpipe for desktop GL, as on x86. See [The WebGL context](#the-webgl-context). |
 | `0003-canvas-aarch64-x86-arithmetic.patch` | Three NEON-only Skia paths (lowp `div255`, the `s32a_opaque` row blit, and the NEON-only legacy filter for rotated image shaders) are turned off on aarch64, so it runs the arithmetic x86 runs. Unchanged from firefox-58. |
 | `0004-audio-fft-aarch64-x86-codelets.patch` | ffvpx's FFT codelets for 8, 16 and 32 points and the split-radix combine are ported from x86's FMA3 assembly instruction by instruction, so WebAudio's FFT gives the same bits as on x86. Unchanged from firefox-58. |
-| `0005-build-without-closed-idwr.patch` | Removes the one `gfx/moz.build` line that enters `gfx/idwr`, a directory the fork does not have. |
+| `0005-build-without-closed-idwr.patch` | Removes what needs `gfx/idwr`, a directory the fork does not have: the `gfx/moz.build` line that enters it, and in `Preferences.cpp` one include and the two calls of `StealthBindMath()`, which only idwr defines. |
 | `0006-bundled-h264-aac-aarch64.patch` | New at firefox-79. Builds upstream's bundled H.264 and AAC decoders on linux-arm64 as upstream builds them on Linux x86_64, with the six aarch64 files of FFmpeg that Mozilla's ffvpx lacks. See [The bundled H.264 and AAC decoders](#the-bundled-h264-and-aac-decoders). |
 
 The fork's workflows:
@@ -31,14 +31,22 @@ GitHub can disable a workflow only after its first run. `release.yml`, `theta-sw
 
 ### The closed gfx/idwr
 
-At firefox-73 upstream moved `gfx/idwr` into a private repository (`fingerprint/fonts/idwr/CLOSED.json`). Upstream's release fetches it with a deploy key and materializes with it. The fork has no access, so it builds the tree upstream publishes for that case: `exported_tree_open` in `UPSTREAM.json`, the series without its closed directories (tree `0ecfd65fba3c517fffe632afa62fd52618937e85` at firefox-79). `gfx/moz.build` in that tree still enters `gfx/idwr`, which is not there, and `0005` removes that line. It is the fork's only hunk in a Mozilla file without an aarch64 guard. It applies only to the fork's own build: the x86 archives are upstream's.
+At firefox-73 upstream moved `gfx/idwr` into a private repository (`fingerprint/fonts/idwr/CLOSED.json`). Upstream's release fetches it with a deploy key and materializes with it. The fork has no access, so it builds the tree upstream publishes for that case: `exported_tree_open` in `UPSTREAM.json`, the series without its closed directories (tree `0ecfd65fba3c517fffe632afa62fd52618937e85` at firefox-79). `gfx/moz.build` in that tree still enters `gfx/idwr`, which is not there, and since firefox-78 `Preferences.cpp` calls `StealthBindMath()`, which only idwr defines, so libxul does not link. `0005` removes both. Its hunks are the fork's only ones in Mozilla files without an aarch64 guard. It applies only to the fork's own build: the x86 archives are upstream's.
 
-The fork's archive therefore has no idwr code. Two things say this changes nothing a page can read:
+The fork's archive therefore has no idwr code. For text that changes nothing the gate can see. For math it does change what a page can read.
 
-- In the last public copy of idwr, its only includer is its own gtest. Upstream's `fingerprint/fonts/idwr/FEATURE.md` says: "Canvas and page text do not go through it: on Windows the system DWrite.dll rasterizes, on Linux FreeType does". The closed copy differs from the last public one, so this reading alone does not cover it.
-- Upstream's linux-x86_64 archive is built with the closed idwr. The leaf diff compares the fork's arm64 build, built without it, against that archive. At firefox-73 it found 0 differences, with all 75294 `text.*` leaves and all 144 `blend.*` leaves compared and none excused. The firefox-79 run has to show the same again.
+**Text.** Upstream's `fingerprint/fonts/idwr/FEATURE.md` says that canvas and page text do not go through idwr. At firefox-73 the leaf diff compared the arm64 build without idwr against upstream's linux-x86_64 archive with it, and found 0 differences in 75294 `text.*` and 144 `blend.*` leaves. The firefox-79 run has to show the same again. Closed code that neither dump reaches stays unproven.
 
-The proof covers what the gate's pages draw and read. Closed idwr code that neither dump reaches stays unproven.
+**Math.** idwr now also carries the math of Windows' ucrtbase.dll, and upstream's x86_64 libxul computes with it. The arm64 build uses the host's libm. Computed with glibc 2.43 on aarch64 and compared with the wrapper's readings of retail Firefox on Windows (`ci/retail-math.json`, 2000 inputs per function):
+
+| Function | Results that differ in the last bits |
+| --- | --- |
+| `sin` | 66 |
+| `cos` | 76 |
+| `tan` | 96 |
+| `pow` | 0, but `Math.pow(29.5, -4.75)`, the wrapper's own witness, differs |
+
+The CSS math functions and rotation matrices use libm too. The gate's `surface.math` leaf reads one input per function, and `sin`, `cos` and `tan` agree on theirs, so a green gate does not mean the math is equal.
 
 The `Idwr` gtest suite is not built: its sources live in the closed directory, and the fork builds no gtests (see [Not run on arm64](#not-run-on-arm64)).
 
@@ -166,7 +174,7 @@ The gate, the leaf diff and the two harnesses measure only what their scenes dra
 - Only one arm CPU model was tested: Neoverse-N2, GitHub's `ubuntu-24.04-arm` runner. In the firefox-73 release run the x86 gate legs ran on an Intel Xeon 6975P-C (Linux) and an AMD EPYC 9V45 (Windows). Push run 49738917172, on an Intel Xeon Platinum 8573C and an AMD EPYC 9V74, gave a byte-identical leaf diff.
 - Android, macOS and Windows on aarch64 are not built.
 - Constant expressions that LLVM or Mesa fold at shader compile time with the host's libm (for example `sin` of a constant). The harness feeds only runtime inputs.
-- Closed `gfx/idwr` code that the gate's pages do not reach (see [The closed gfx/idwr](#the-closed-gfxidwr)).
+- The Windows math of the closed `gfx/idwr`, which a page can tell apart, and its other code that the gate's pages do not reach (see [The closed gfx/idwr](#the-closed-gfxidwr)).
 
 ## Using the engine
 
