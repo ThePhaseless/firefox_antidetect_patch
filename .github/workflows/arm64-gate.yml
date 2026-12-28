@@ -54,13 +54,11 @@ jobs:
       core_main: ${{ steps.pins.outputs.core_main }}
     steps:
       # upstream's plan pins the mains a run reads (scripts/ci/main_pins.py); of the three, the jobs kept here read the core's (the registry of its regression tests).
-      - name: The core's main this run reads, pinned once
+      # Pinned to that main as it was when upstream released firefox-79, not today's: the registry of 2026-12-26 names a test v79.93.0 does not have,
+      # and its 324 Windows rows do not fit in one command line. Move it with the tag of a new port.
+      - name: The core's main this run reads, as it was at upstream's release
         id: pins
-        run: |
-          set -euo pipefail
-          SHA="$(git ls-remote https://github.com/oss-invisible/core refs/heads/main | cut -f1)"
-          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: git ls-remote gave no main of oss-invisible/core: '$SHA'"; exit 1; }
-          echo "core_main=$SHA" | tee -a "$GITHUB_OUTPUT"
+        run: echo "core_main=0f404757c8a9aabfe3f4ce5ddf8b17c8fe5eecc6" | tee -a "$GITHUB_OUTPUT"
       - name: Upstream's x86 archives of the tag
         run: |
           gh release download "$TAG" -R oss-invisible/firefox_antidetect_patch \
