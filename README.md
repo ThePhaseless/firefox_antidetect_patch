@@ -4,7 +4,7 @@ This fork of [oss-invisible/firefox_antidetect_patch](https://github.com/oss-inv
 
 ## What this fork is, and what it is not
 
-It contains only the changes an aarch64 build needs to draw, compute and report what upstream's linux-x86_64 build does. One piece of upstream's firefox-79 is still x86_64 only here; see [The bundled H.264 and AAC decoders](#the-bundled-h264-and-aac-decoders). It adds no features and no fixes that upstream lacks, and it leaves the x86 builds as they are. Every hunk in a Mozilla, Skia, ffvpx or Mesa source file sits under an aarch64-only guard (`__aarch64__`, `SK_CPU_ARM64`, `DETECT_ARCH_AARCH64`) or in a file only the aarch64 build compiles. There are two exceptions. `0005` has no guard; see [The closed gfx/idwr](#the-closed-gfxidwr). And `0002` adds a Mesa patch file, `scripts/ci/lavapipe/0011-gallivm-aarch64-fixed-profile.patch`. Its hunks are guarded, but `lavapipe_build.py` applies every patch in that directory and hashes each into `lavapipe/VERSION.json` and the cache key. An x86 lavapipe built from the overlaid tree would therefore differ in that metadata. The fork never builds one: the x86 archives are upstream's, used as they are. The guards test only the CPU, so an Android, macOS or Windows aarch64 build of this tree would take them too; none is built.
+It contains only the changes an aarch64 build needs to draw, compute and report what upstream's linux-x86_64 build does. It adds no features and no fixes that upstream lacks, and it leaves the x86 builds as they are. Every hunk in a Mozilla, Skia, ffvpx or Mesa source file sits under an aarch64-only guard (`__aarch64__`, `SK_CPU_ARM64`, `DETECT_ARCH_AARCH64`) or in a file only the aarch64 build compiles. `0006` also widens four of upstream's own tests from x86_64 to x86_64 or aarch64, and on x86_64 each answers as before. There are two exceptions. `0005` has no guard; see [The closed gfx/idwr](#the-closed-gfxidwr). And `0002` adds a Mesa patch file, `scripts/ci/lavapipe/0011-gallivm-aarch64-fixed-profile.patch`. Its hunks are guarded, but `lavapipe_build.py` applies every patch in that directory and hashes each into `lavapipe/VERSION.json` and the cache key. An x86 lavapipe built from the overlaid tree would therefore differ in that metadata. The fork never builds one: the x86 archives are upstream's, used as they are. The guards test only the CPU, so an Android, macOS or Windows aarch64 build of this tree would take them too; none is built.
 
 Upstream's patch series stays byte-identical. The fork's changes are an overlay in `arm64/patches/`, applied in order by `arm64/apply.sh` after `tools/engine.py materialize`:
 
@@ -15,6 +15,7 @@ Upstream's patch series stays byte-identical. The fork's changes are an overlay 
 | `0003-canvas-aarch64-x86-arithmetic.patch` | Three NEON-only Skia paths (lowp `div255`, the `s32a_opaque` row blit, and the NEON-only legacy filter for rotated image shaders) are turned off on aarch64, so it runs the arithmetic x86 runs. Unchanged from firefox-58. |
 | `0004-audio-fft-aarch64-x86-codelets.patch` | ffvpx's FFT codelets for 8, 16 and 32 points and the split-radix combine are ported from x86's FMA3 assembly instruction by instruction, so WebAudio's FFT gives the same bits as on x86. Unchanged from firefox-58. |
 | `0005-build-without-closed-idwr.patch` | Removes the one `gfx/moz.build` line that enters `gfx/idwr`, a directory the fork does not have. |
+| `0006-bundled-h264-aac-aarch64.patch` | New at firefox-79. Builds upstream's bundled H.264 and AAC decoders on linux-arm64 as upstream builds them on Linux x86_64, with the six aarch64 files of FFmpeg that Mozilla's ffvpx lacks. See [The bundled H.264 and AAC decoders](#the-bundled-h264-and-aac-decoders). |
 
 The fork's workflows:
 
@@ -57,11 +58,21 @@ Mozilla's `gfx.egl.prefer-gles.enabled` is true only on aarch64 GTK, so the arm6
 
 ### The bundled H.264 and AAC decoders
 
-At firefox-79 upstream compiles FFmpeg's H.264 and AAC decoders into ffvpx and makes the module of the system libavcodec refuse both codecs (`fingerprint/media/bundled-h264-aac`). Upstream builds that piece on Linux x86_64 only: its three `stealth.build` files test `TARGET_CPU == 'x86_64'`, and `StealthConfigH264Aac.h` and `StealthFfvpxDecodes.h` test `__x86_64__`. This branch leaves those tests as they are. The arm64 build therefore decodes H.264 and AAC as the firefox-73 one did, with the host's libavcodec, and plays neither on a host that has none. The x86 build no longer depends on the host for either. The fork has not closed this difference, and the gate does not see it: its page reads what the browser says it can play, which is the same on both.
+At firefox-79 upstream compiles FFmpeg's H.264 and AAC decoders into ffvpx and makes the module of the system libavcodec refuse both codecs (`fingerprint/media/bundled-h264-aac`), so a page gets the same decoder on every host and a host without libavcodec still plays both. Upstream builds that piece on Linux x86_64 only. `0006` builds it on linux-arm64 too, by upstream's own switches:
 
-What a port needs was measured on an aarch64 host. With the two preprocessor tests widened, the 44 decoder sources of `libavcodec/stealth.build` compile against the tree's `config_unix_aarch64.h`. Mozilla's own aarch64 ffvpx already builds the NEON code for H.264 chroma, DSP, IDCT and prediction. Three init functions are missing from the tree: `ff_h264qpel_init_aarch64`, `ff_psdsp_init_aarch64` and `ff_sbrdsp_init_aarch64`.
+- The `stealth.build` files of `libavcodec` and `libavutil` test `TARGET_CPU == 'x86_64'`; `0006` makes that `in ('x86_64', 'aarch64')`. The aarch64 build then compiles the same 44 and 3 sources with the same defines as x86_64.
+- `StealthConfigH264Aac.h` and `StealthFfvpxDecodes.h` test `__x86_64__`; `0006` adds `|| defined(__aarch64__)`. Android, macOS and Windows stay off, as before.
+- Upstream adds FFmpeg's x86 assembly through `libavcodec/x86/stealth.build`. `0006` adds `libavcodec/aarch64/stealth.build` the same way, with what FFmpeg's own `libavcodec/aarch64/Makefile` builds for `CONFIG_H264QPEL` and `CONFIG_AAC_DECODER` and Mozilla's list does not have: `h264qpel_init_aarch64.c`, `h264qpel_neon.S`, `aacpsdsp_init_aarch64.c`, `aacpsdsp_neon.S`, `sbrdsp_init_aarch64.c` and `sbrdsp_neon.S`. They hold the three init functions the decoders call on aarch64 (`ff_h264qpel_init_aarch64`, `ff_psdsp_init_aarch64`, `ff_sbrdsp_init_aarch64`) and their NEON code. Mozilla's aarch64 ffvpx already builds the rest (H.264 chroma, DSP, IDCT and prediction, and the half-pel code qpel uses).
 
-H.264 decoding is exact integer arithmetic, so its pictures do not depend on which routines run. AAC decoding is in floats. On x86 it runs FFmpeg's SSE, AVX and FMA3 routines for the inverse MDCT, the window products and the SBR and parametric-stereo filters. None of those has an aarch64 port that rounds as x86 does, and `0004` covers only the FFT codelets Web Audio uses. Decoded AAC samples equal to x86's would need such a port and a harness that decodes on both architectures.
+The six files are copied unchanged from FFmpeg n9.0.1 (`bf1b838f2ab88b4f8fd83443325c782ea0e0f7fa`), the revision upstream copied its x86 files from, and each has the git blob id that revision has. FFmpeg's own code was taken over empty init functions because it is what FFmpeg builds for this target, as the x86 assembly is for upstream's.
+
+On x86_64 nothing changes: read in mozbuild's sandbox for Linux x86_64, the five ffvpx build files list the same sources and defines with and without `0006`, and both preprocessor tests evaluate as before.
+
+H.264 decoding is exact integer arithmetic, so its pictures do not depend on which routines run. On an aarch64 host the five H.264 streams of the wrapper's `tests/data/webcodecs_h264_times.json` (136 pictures, with P and B frames) decode to the same bytes with NEON and with every CPU flag off.
+
+AAC decoding is in floats, and its samples can differ from x86's in the last bits. On x86 it runs FFmpeg's SSE, AVX and FMA3 routines for the inverse MDCT, the window products and the SBR and parametric-stereo filters; on aarch64 it runs FFmpeg's NEON routines, and `0004` makes only the FFT codelets Web Audio uses round as x86 does. The fork accepts this difference and does not measure it against x86. On the same aarch64 host, the tree's two ADTS files (`dom/media/test/adts.aac`, `adts-cbr.aac`, both AAC-LC) decode whole, 31 and 705 frames of 1024 samples, and NEON and plain C already differ from each other there. Neither file is HE-AAC, so the SBR and parametric-stereo NEON code was linked and not run.
+
+The `StealthBundledCodecs` gtests keep their x86_64 test, because the fork builds no gtests.
 
 ## Results
 
@@ -69,11 +80,12 @@ This branch has had no run, so it has no release and no numbers. The firefox-73 
 
 Checked on an aarch64 workstation, without a build:
 
-- `arm64/apply.sh` applies the five patches to the materialized firefox-79 open tree.
+- `arm64/apply.sh` applies the six patches to the materialized firefox-79 open tree.
 - With the patches applied, `scripts/ci/test_ci.py` passes 2043 of its 2044 cases and `scripts/test_upstream_toolchain.py` all 35. The one failure also fails on the unpatched tree there: it compares the text of an apt error, and the workstation's apt is newer than Ubuntu 24.04's.
 - `tools/engine.py check` passes with upstream's `firefox-79` as `origin/main`, as the plan job sets it.
 - `arm64/tools/leaf_diff.py --selftest` passes against wrapper `v79.67.0`, and the host-gate job's exceptions step makes its one-line change on that wrapper's `exceptions.json`.
 - `invisible-core 79.93.0` loads a seal of the form the publish job makes and returns its arm64 asset for `('linux', 'aarch64')`.
+- With `0006`, the 255 sources mozbuild lists for `mozavutil` and `mozavcodec` on Linux aarch64 compile there with gcc 15 and link. `mozavcodec` then needs nothing new from outside but libc, libm and seven fdlibm functions the tree's fdlibm has, and no symbol of FFmpeg's that `mozavutil` does not export.
 - Upstream's new library gate, run on the firefox-73-arm64 archive, finds the fork-built `lavapipe/` and `llvmpipe/` libraries within the symbol versions of Mozilla's aarch64 Firefox 159.0 (GLIBC 2.28, GLIBCXX 3.4.21, CXXABI 1.3.7, GCC 4.5.0).
 
 The gate's defaults are wrapper `invisible-playwright v79.67.0` and core `invisible-core v79.93.0`. A different wrapper ref needs a new proof, because the leaf diff follows that wrapper's compare.
@@ -145,9 +157,9 @@ The gate, the leaf diff and the two harnesses measure only what their scenes dra
 - Decoded audio bits (`decodeAudioData`). They were measured on the firefox-58 build in [run 46063377712](https://github.com/ThePhaseless/firefox_antidetect_patch/actions/runs/46063377712) and not again since. MP3, Vorbis, FLAC and WAV decoded to the same bits at the clip's own sample rate. The last bits differed (at most about 5e-7) in three cases:
   - whenever the decode resamples: x86 compiles the Speex resampler's `resample_sse.c`, and aarch64 runs its scalar loop (`media/libspeex_resampler/src/moz.build` enables NEON only for 32-bit arm);
   - for Opus at any rate: libopus has aarch64 NEON code for the inverse MDCT, the comb filter and de-emphasis, where x86 runs C and SSE;
-  - for AAC, which the arm64 build decodes with the host's own libavcodec, not engine code (see [The bundled H.264 and AAC decoders](#the-bundled-h264-and-aac-decoders)).
+  - for AAC, decoded at firefox-58 by the host's own libavcodec. From firefox-79 on the engine decodes it itself, with NEON routines where x86 has SSE, AVX and FMA3 ones (see [The bundled H.264 and AAC decoders](#the-bundled-h264-and-aac-decoders)).
 
-  No upstream patch touches the first two paths, so the fork leaves them.
+  No upstream patch touches the first two paths, so the fork leaves them. The AAC difference is accepted.
 - Colour-managed images. Upstream's `fingerprint/canvas/color-profile`, new since firefox-73, gives every host the same output profile, and Mozilla's qcms converts tagged images to it. qcms rounds to nearest in its SSE2 and AVX code (`_mm_cvtps_epi32`) and truncates in its NEON code (`vcvtq_s32_f32`), so a converted channel can land one table entry apart. No upstream patch touches qcms, and the gate draws no tagged image, so the fork leaves it.
 - The six blend modes that go through x86's approximate `RCPPS` reciprocal: `color-dodge`, `color-burn`, `hue`, `saturation`, `color` and `luminosity`. The gate's composite scenes draw all six (`control.composite.*`), and they are equal between the Linux legs there. Other inputs are unproven, because x86's `RCPPS` result depends on the CPU vendor.
 - Skia's `rcp_precise` and `rsqrt` stages. x86 AVX2 uses `RCPPS` plus one fused Newton step and `RSQRTPS`; NEON uses `vrecpe` plus two `vrecps` steps and `vrsqrte` plus one step. They are reached by perspective transforms and SkSL `inverse()` of a 2x2 matrix, which canvas 2D cannot reach.

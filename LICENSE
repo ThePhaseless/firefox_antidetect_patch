@@ -28,7 +28,8 @@ It does not cover anything else:
 
 - A patch hunk to a third-party file keeps that file's license: MPL-2.0 for
   Mozilla files, BSD-3-Clause for Skia (gfx/skia), LGPL-2.1-or-later for ffvpx
-  (media/ffvpx, including the new tx_float_x86eq.c, a port of ffvpx code) and
+  (media/ffvpx, including the new tx_float_x86eq.c, a port of ffvpx code, and
+  the six files 0006 copies unchanged from FFmpeg n9.0.1) and
   MIT for Mesa (the lavapipe patch).
 - Upstream's own files (oss-invisible/firefox_antidetect_patch), and the parts
   of the fork's workflows copied from them, are not relicensed. They stay
